@@ -289,7 +289,7 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
     }
 
     private void updateMeshSend() {
-        meshSend.setEnabled(!meshSending && mesh.snapshot().running() && PublicMesh.canSend(meshInput.getText(), nicknameValue));
+        meshSend.setEnabled(!meshSending && mesh.running() && PublicMesh.canSend(meshInput.getText(), nicknameValue));
     }
 
     private void sendMesh() {
@@ -362,6 +362,9 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         page.add(transports);
         devicesDialog = new JDialog(this, false);
         devicesDialog.setDefaultCloseOperation(HIDE_ON_CLOSE);
+        devicesDialog.addWindowListener(new WindowAdapter() {
+            @Override public void windowClosing(WindowEvent e) { if (scanning) stopBluetoothScan(); }
+        });
         devicesDialog.setContentPane(page);
         devicesDialog.setSize(700, 500);
         translations.add(() -> devicesDialog.setTitle(strings.text("findNearby")));
@@ -403,7 +406,6 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         receipts.addActionListener(e->{readVisibility.clear();receipts.setEnabled(false);client.setReadReceiptsEnabled(receipts.isSelected()).whenComplete((v,error)->SwingUtilities.invokeLater(()->{receipts.setEnabled(true);receipts.setSelected(client.readReceiptsEnabled());if(error!=null)notice("settingsSaveFailed");}));});content.add(receipts);content.add(note("readReceiptsSummary",translations));
         content.add(section("connectionsSection")); content.add(settingAction("trustedDevices",this::manageTrust));
         content.add(settingAction("attachmentQuota",()->{long[] choices={16,32,64,128};String[] labels=new String[choices.length];String current="";for(int i=0;i<choices.length;i++){labels[i]=strings.text("attachmentQuotaGiB",choices[i]);if(client.attachmentQuota()==choices[i]*1024*1024*1024)current=labels[i];}Object result=JOptionPane.showInputDialog(this,strings.text("attachmentQuota"),strings.text("attachmentQuota"),JOptionPane.PLAIN_MESSAGE,null,labels,current);for(int i=0;i<labels.length;i++)if(labels[i].equals(result)){handle(client.attachmentQuota(choices[i]*1024*1024*1024),"attachmentQuotaInUse");break;}}));
-        content.add(settingAction("stopAll", () -> { discovery.stop(); discovered.clear(); refreshNearby(); stopBluetoothScan(); handle(client.stopListening(),"error"); handle(client.stopBluetoothListening(),"error"); handle(client.disconnect(),"error"); }));
         content.add(section("dataLocation")); JTextArea data=new JTextArea(path.toString()); data.setEditable(false); data.setLineWrap(true); data.setWrapStyleWord(false); data.setOpaque(false); data.setBorder(BorderFactory.createEmptyBorder(0,4,0,4)); translations.add(() -> data.getAccessibleContext().setAccessibleName(strings.text("dataLocation"))); content.add(data);
         content.add(note("dataSummary")); content.add(settingAction("openData", () -> { try { Desktop.getDesktop().open(path.toFile()); } catch(Exception e) { notice("openDataFailed"); } }));
         content.add(section("appSection")); content.add(settingAction("help", () -> information("help",DesktopPlatform.key("helpBody")))); content.add(settingAction("about", () -> information("about",DesktopPlatform.key("aboutBody"))));
@@ -710,7 +712,7 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         return options("app", text, targets, "yes", "cancel") == 0;
     }
     void startNetworking() {
-        mesh.start();
+        if (!DesktopIdentity.windows()) mesh.start();
         client.listen().whenComplete((value, error) -> SwingUtilities.invokeLater(() -> {
             if (error != null) notice("listenFailed");
             else if (!shuttingDown) startDiscovery(value.port());
@@ -719,7 +721,8 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
     }
 
     private void showDevices() {
-        refreshBluetoothStatus();
+        if (state == null || !state.bluetoothListening()) client.listenBluetooth().whenComplete((value, error) -> refreshBluetoothStatus());
+        else refreshBluetoothStatus();
         if (!devicesDialog.isVisible()) devicesDialog.setLocationRelativeTo(this);
         devicesDialog.setVisible(true);
     }

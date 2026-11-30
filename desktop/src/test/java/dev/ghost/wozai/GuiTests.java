@@ -62,7 +62,7 @@ public final class GuiTests {
             store.setSetting("language", "en"); store.peer(new DesktopStore.Peer(id, "Phone", "", "")); store.draft(id, "saved draft");
             for (int i = 0; i < 35; i++) store.save(id, new DesktopStore.Message(UUID.randomUUID().toString(), "Earlier chat message " + i, 1_700_000_000_000L + i * 60_000L, false, "received"));
             DesktopIdentity.Identity identity = DesktopIdentity.load(root.resolve("identity.properties"));
-            window = edt(() -> { AppTheme.install(false); DesktopWindow w = new DesktopWindow(store, identity, root, DesktopBluetooth::openInquiry, ()->Locale.getDefault(Locale.Category.DISPLAY)); w.setVisible(true); return w; });
+            window = edt(() -> { AppTheme.install(false); DesktopWindow w = new DesktopWindow(store, identity, root, DesktopBluetooth::openInquiry, ()->Locale.getDefault(Locale.Category.DISPLAY)); w.setVisible(true); w.startNetworking(); return w; });
             DesktopWindow w = window;
             if (!w.getIconImages().stream().map(image -> image.getWidth(null)).toList().equals(DesktopIdentity.windows()
                     ? List.of(16, 24, 32, 48, 64, 128, 256) : List.of(16, 22, 24, 32, 48, 64, 96, 128, 256, 512)))
@@ -84,9 +84,17 @@ public final class GuiTests {
             float original = edt(() -> area(w, "Type a message").getFont().getSize2D());
             edt(() -> { components(w).stream().filter(c -> c instanceof JComboBox<?> b && "Standard".equals(b.getItemAt(0))).forEach(c -> ((JComboBox<?>) c).setSelectedIndex(2)); return null; });
             if (edt(() -> area(w, "Type a message").getFont().getSize2D()) <= original) throw new AssertionError("Text scaling did not affect composer");
-            edt(() -> { ((JTabbedPane) components(w).stream().filter(c -> c instanceof JTabbedPane).findFirst().orElseThrow()).setSelectedIndex(1); button(w, "Start LAN reception").doClick(); return null; });
-            await(() -> area(w, "My connection addresses").getText().contains(":"), "GUI reception did not start");
-            String address = edt(() -> area(w, "My connection addresses").getText().split("\n")[0]);
+            String deviceTitle = new Strings("en").text("findNearby");
+            JDialog deviceWindow = edt(() -> {
+                button(w, deviceTitle).doClick();
+                return dialog(w, deviceTitle);
+            });
+            await(() -> area(deviceWindow, "My connection addresses").getText().contains(":"), "Automatic LAN reception did not start");
+            String address = edt(() -> {
+                String endpoint = area(deviceWindow, "My connection addresses").getText().split("\n")[0];
+                deviceWindow.setVisible(false);
+                return endpoint;
+            });
             LocalEndpoint endpoint;
             try { endpoint = LocalEndpoint.parse(address); }
             catch (IllegalArgumentException e) { throw new AssertionError("Displayed address is not connectable: " + address, e); }
@@ -243,7 +251,11 @@ public final class GuiTests {
                 result.setVisible(true); return result;
             });
             DesktopWindow w = window; Strings text = new Strings("en");
-            JButton scan = edt(() -> button(w, text.text("searchBluetooth")));
+            JDialog deviceWindow = edt(() -> {
+                button(w, text.text("findNearby")).doClick();
+                return dialog(w, text.text("findNearby"));
+            });
+            JButton scan = edt(() -> button(deviceWindow, text.text("searchBluetooth")));
             edt(() -> { scan.doClick(); return null; });
             TestInquiry first = inquiries.get(0);
             if (!first.started.await(2, TimeUnit.SECONDS)) throw new AssertionError("Bluetooth scan did not start");
@@ -252,22 +264,22 @@ public final class GuiTests {
             first.finish.countDown(); TestInquiry second = inquiries.get(1);
             if (!second.started.await(2, TimeUnit.SECONDS)) throw new AssertionError("Restart waited for the old inquiry timeout");
             edt(() -> { return null; });
-            JList<?> devices = edt(() -> components(w).stream().filter(c -> c instanceof JList<?> l && text.text("bluetoothDevices").equals(l.getAccessibleContext().getAccessibleName())).map(c -> (JList<?>)c).findFirst().orElseThrow());
+            JList<?> devices = edt(() -> components(deviceWindow).stream().filter(c -> c instanceof JList<?> l && text.text("bluetoothDevices").equals(l.getAccessibleContext().getAccessibleName())).map(c -> (JList<?>)c).findFirst().orElseThrow());
             if (!edt(() -> scan.getText().equals(text.text("stopSearch")) && devices.getModel().getSize() == 0)) throw new AssertionError("Stale completion reset or populated the new scan");
             second.finish.countDown();
             await(() -> devices.getModel().getSize() == 1 && ((DesktopBluetooth.Device)devices.getModel().getElementAt(0)).name().equals("Current scan"), "Restart did not publish fresh results");
             edt(() -> { scan.doClick(); return null; });
             TestInquiry third = inquiries.get(2);
             if (!third.started.await(2, TimeUnit.SECONDS)) throw new AssertionError("Third scan did not start");
-            edt(() -> { button(w, text.text("stopAll")).doClick(); return null; });
-            if (third.closed.getCount() != 0) throw new AssertionError("Stop all left the Bluetooth inquiry running");
-            edt(() -> { scan.doClick(); return null; });
+            edt(() -> { deviceWindow.dispatchEvent(new WindowEvent(deviceWindow, WindowEvent.WINDOW_CLOSING)); return null; });
+            if (third.closed.getCount() != 0) throw new AssertionError("Closing devices left the Bluetooth inquiry running");
+            edt(() -> { button(w, text.text("findNearby")).doClick(); scan.doClick(); return null; });
             TestInquiry fourth = inquiries.get(3);
-            if (!fourth.started.await(2, TimeUnit.SECONDS)) throw new AssertionError("Restart after Stop all failed");
+            if (!fourth.started.await(2, TimeUnit.SECONDS)) throw new AssertionError("Restart after closing devices failed");
             edt(() -> { w.dispatchEvent(new WindowEvent(w, WindowEvent.WINDOW_CLOSING)); return null; });
             if (fourth.closed.getCount() != 0) throw new AssertionError("Exit left the Bluetooth inquiry running");
             await(() -> !w.isDisplayable(), "Bluetooth scan prevented exit");
-            System.out.println("GuiTests: Bluetooth Stop, immediate restart, stale completion, Stop all and exit cancellation passed");
+            System.out.println("GuiTests: Bluetooth Stop, immediate restart, stale completion, device window close and exit cancellation passed");
         } finally {
             for (TestInquiry inquiry : inquiries) { inquiry.close(); inquiry.finish.countDown(); }
             DesktopWindow w = window;

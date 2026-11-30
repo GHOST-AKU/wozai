@@ -75,6 +75,8 @@ final class PublicMesh implements AutoCloseable {
         }
     }
 
+    synchronized boolean running() { return running; }
+
     synchronized Snapshot snapshot() {
         return new Snapshot(starting, running, neighbors.size(), List.copyOf(messages.values()));
     }
