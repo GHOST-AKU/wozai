@@ -2,14 +2,14 @@
 
 独立 Rust 终端客户端，主命令 **`nearbyim`**（Windows：`nearbyim.exe`），使用生产 **NIM4**。运行无需 Java/JRE、GUI 或 Android SDK；无账户、无遥测、无云端聊天服务器。
 
-新源码构建统一为 **0.3.3-preview.2**；已发布 preview.1 的内部 `0.1.0-dev` 版本保持不变。参见 [0.3.3 更新规划](../docs/releases/0.3.3.md)。实现对应 [Issue #38](https://github.com/GHOST-AKU/wozai/issues/38)、[PR #41](https://github.com/GHOST-AKU/wozai/pull/41) 与用户提供的[设计手册 v0.2](docs/design-v0.2.md)。已有可运行代码和互通测试，但尚未完成真机、全部终端环境与性能验收。原有 GUI 和 v0.3.2 附件独立维护。
+终端处于开发预览阶段，`nearbyim --version` 显示仓库统一版本。[Issue #38](https://github.com/GHOST-AKU/wozai/issues/38) · [PR #41](https://github.com/GHOST-AKU/wozai/pull/41) · [设计手册 v0.2](docs/design-v0.2.md)
 
 
 ### 附近公共聊天
 
 在 TUI 的输入区外按 `2`，或在命令面板输入 `public` 打开「附近」。按 `4` 查找私聊设备。`nearbyim nearby` 可直接进入前台聊天室。客户端通过局域网发现并自动中继，支持签名昵称，TUI 运行期间保留最近 200 条公开消息。局域网广播被限制时可用 `nearbyim nearby --peer IP:端口`。按 Ctrl+C 退出。新 TUI 配置默认开启私聊接收，已有配置保留自己的接收设置。空闲时，向已记住的设备发送文字会自动重连。首次私聊仍需明确认可。双方支持并开启 NIM4 已读回执时，私聊面板中的 `read` 可把最近最多 32 条收到的文字标记为已读。`set read_receipts false` 可关闭回执。脚本 `send` 仍以保存回执作为完成条件。
 
-macOS 14 及以上使用通用包，支持 Apple Silicon 和 Intel。解压后运行 `./nearbyim` 进入 TUI，运行 `./nearbyim nearby` 进入公共 Mesh。终端通过系统 Bonjour 发现局域网 Mesh，使用独立的数据目录。
+macOS 14 及以上使用通用包，支持 Apple Silicon 和 Intel。解压后运行 `./nearbyim` 进入 TUI，运行 `./nearbyim nearby` 进入公共 Mesh。终端通过系统 Bonjour 在局域网发现私聊设备和公共 Mesh，使用独立的数据目录。
 
 ## 构建与启动
 
@@ -21,7 +21,7 @@ cargo install --path terminal --locked
 nearbyim
 ```
 
-首次 TUI 启动说明独立身份与本地数据，询问昵称、接收目录及监听策略。**默认不开启 LAN 监听，不自动接收文件。** CLI 查询可以创建身份，但不会开启监听。设置可以通过 `config list/get/set` 管理。
+首次启动 TUI 时可以设置昵称、接收目录和监听策略。新配置默认开启 LAN 监听，接收文件前会询问。CLI 查询可以创建身份，监听由 `listen` 命令开启。通过 `config list/get/set` 管理设置。
 
 有线电脑和 Wi-Fi 设备可以使用同一个 LAN。多地址发现优先选择普通网卡的最长匹配网段，每次解析输出一个稳定地址，保留私有路由地址后备。参见[有线/Wi-Fi 局域网排查](../docs/lan-discovery.md)；真实路由器上的互发现与通信验收仍由 Issue #5 跟进。
 

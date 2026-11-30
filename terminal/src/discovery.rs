@@ -4,8 +4,6 @@ use anyhow::Result;
 #[cfg(not(target_os = "macos"))]
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use serde::Serialize;
-#[cfg(not(target_os = "macos"))]
-use std::collections::HashMap;
 use std::{
     cmp::Reverse,
     net::Ipv4Addr,
@@ -15,8 +13,9 @@ use std::{
         mpsc::{self, Receiver},
     },
     thread,
-    time::Duration,
 };
+#[cfg(not(target_os = "macos"))]
+use std::{collections::HashMap, time::Duration};
 #[cfg(not(target_os = "macos"))]
 const TYPE: &str = "_nearbyim._tcp.local.";
 #[derive(Clone, Debug, Serialize)]
@@ -343,7 +342,7 @@ mod tests {
         use std::{
             io::{Read, Write},
             net::{SocketAddr, TcpListener, TcpStream},
-            time::Instant,
+            time::{Duration, Instant},
         };
         let root = tempfile::tempdir().unwrap();
         let a = crate::profile::Profile::open(root.path().join("a"), Some("设备 A 🍎")).unwrap();
