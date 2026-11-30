@@ -74,7 +74,7 @@ class NextFeatureUiTest {
         assertTrue("The dock must fit below the visible composer", dock.top >= composer.bottom && dock.height > 0)
         compose.onNodeWithTag("emoji-search").assertDoesNotExist()
         compose.onNodeWithContentDescription("键盘").performClick()
-        compose.onNodeWithTag("emoji-dock").assertDoesNotExist()
+        compose.waitUntil(2_000) { compose.onAllNodesWithTag("emoji-dock").fetchSemanticsNodes().isEmpty() }
     }
     @Test fun shortBubbleShrinksAndLongBubbleStaysWithinViewport() {
         fun message(id: String, body: String): ChatStore.Message {

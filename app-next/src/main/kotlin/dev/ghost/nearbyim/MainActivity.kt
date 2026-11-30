@@ -463,10 +463,12 @@ class MainActivity : ComponentActivity() {
         if (TextLimits.draftBytes(value) > TextLimits.DRAFT_BYTES) {
             showNotice(text("draftEditTooLarge", TextLimits.DRAFT_BYTES)); return
         }
-        if (queuedText?.body != value) queuedText = null
+        val canceledDeferredSend = queuedText != null && queuedText?.body != value
+        if (canceledDeferredSend) queuedText = null
         draft = value
         AndroidDrafts.get(this).save(peer, value) { error -> if (error != null) showNotice(text("draftSaveFailed")) }
-        refresh()
+        state = state.copy(draft = value, sendingAfterConnect = queuedText != null)
+        if (canceledDeferredSend) controller?.let(::schedulePrivateWork)
     }
     fun retryDraft() { loadDraft(draftPeer); refresh() }
     fun sendText() {

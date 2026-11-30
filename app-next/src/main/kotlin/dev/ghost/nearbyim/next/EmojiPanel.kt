@@ -1,5 +1,6 @@
 package dev.ghost.nearbyim.next
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -17,10 +18,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -42,6 +43,8 @@ import dev.ghost.nearbyim.AppLanguage
 import dev.ghost.nearbyim.R
 import dev.ghost.nearbyim.core.EmojiCatalog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -66,36 +69,59 @@ private data class EmojiBubbleSelection(
     val variants: List<EmojiCatalog.Entry>,
 )
 
+internal class EmojiPickerCatalog private constructor(val data: EmojiCatalog) {
+    val categories = EmojiCatalog.CATEGORIES.map { data.browse(it, "", Locale.ROOT, "") }
+
+    companion object {
+        @Volatile private var cached: EmojiPickerCatalog? = null
+        private val loader = Mutex()
+
+        suspend fun load(context: Context): EmojiPickerCatalog? = cached ?: withContext(Dispatchers.Default) {
+            loader.withLock {
+                cached ?: runCatching {
+                    context.resources.openRawResource(R.raw.emoji_catalog).use { EmojiPickerCatalog(EmojiCatalog(it)) }
+                }.getOrNull()?.also { cached = it }
+            }
+        }
+    }
+}
+
+private class EmojiAnchor {
+    var coordinates: LayoutCoordinates? = null
+}
+
 @Composable
-internal fun EmojiPanel(height: Dp, onPick: (String) -> Unit) {
+internal fun EmojiPanel(
+    height: Dp,
+    searchState: MutableState<Boolean> = remember { mutableStateOf(false) },
+    onPick: (String) -> Unit,
+) {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("ui", 0) }
-    var catalog by remember { mutableStateOf<EmojiCatalog?>(null) }
+    var catalog by remember { mutableStateOf<EmojiPickerCatalog?>(null) }
     var failed by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
+    var searching by searchState
     var category by remember { mutableIntStateOf(0) }
     var recent by remember { mutableStateOf(preferences.getString("emojiRecent", "") ?: "") }
     var bubble by remember { mutableStateOf<EmojiBubbleSelection?>(null) }
-    var origin by remember { mutableStateOf(Offset.Zero) }
+    val origin = remember { EmojiAnchor() }
     BackHandler(bubble != null) { bubble = null }
     val searchFocus = remember { FocusRequester() }
     val locale = AppLanguage.locale(context)
-    LaunchedEffect(Unit) {
-        catalog = withContext(Dispatchers.IO) {
-            runCatching { context.resources.openRawResource(R.raw.emoji_catalog).use(::EmojiCatalog) }.getOrNull()
-        }
+    LaunchedEffect(context) {
+        catalog = EmojiPickerCatalog.load(context.applicationContext)
         failed = catalog == null
     }
     fun pick(entry: EmojiCatalog.Entry) {
-        val data = catalog ?: return
+        val data = catalog?.data ?: return
         recent = data.remember(recent, entry)
         preferences.edit().putString("emojiRecent", recent).apply()
         onPick(entry.text)
     }
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(height).testTag("emoji-dock")
-            .onGloballyPositioned { origin = it.positionInRoot() }) {
+            .onGloballyPositioned { origin.coordinates = it }) {
             Column(Modifier.fillMaxSize()) {
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -117,20 +143,28 @@ internal fun EmojiPanel(height: Dp, onPick: (String) -> Unit) {
                         failed -> Text(t("emojiLoadFailed"), Modifier.padding(horizontal = 16.dp))
                         data == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                         else -> {
-                            val entries = remember(data, query, category, recent, locale) {
-                                val group = if (category == 0) "recent" else EmojiCatalog.CATEGORIES[category - 1]
-                                val choices = data.browse(group, query, locale, recent)
-                                if (category == 0 && query.isBlank()) {
-                                    (choices + data.browse(EmojiCatalog.CATEGORIES.first(), "", locale, recent)).distinctBy { it.text }
-                                } else choices
+                            val activeQuery = query.takeIf { searching }.orEmpty()
+                            val results by produceState<Pair<String, List<EmojiCatalog.Entry>>?>(null, data, activeQuery, locale) {
+                                if (activeQuery.isBlank()) value = null
+                                else value = activeQuery to withContext(Dispatchers.Default) {
+                                    data.data.browse("recent", activeQuery, locale, "")
+                                }
                             }
-                            if (entries.isEmpty()) Text(t("emojiNoResults"), Modifier.padding(horizontal = 16.dp))
-                            key(category) {
+                            val entries = if (activeQuery.isNotBlank()) results?.takeIf { it.first == activeQuery }?.second
+                            else remember(data, category, recent) {
+                                if (category == 0)
+                                    (data.data.browse("recent", "", Locale.ROOT, recent) + data.categories.first()).distinctBy { it.text }
+                                else data.categories[category - 1]
+                            }
+                            if (entries?.isEmpty() == true) Text(t("emojiNoResults"), Modifier.padding(horizontal = 16.dp))
+                            if (entries != null) key(category) {
                                 LazyVerticalGrid(GridCells.Adaptive(48.dp), Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(horizontal = 4.dp)) {
                                     items(entries, key = { it.text }) { entry ->
                                         EmojiCell(entry, locale, onPick = { pick(entry) }) { rect ->
-                                            bubble = EmojiBubbleSelection(rect.translate(-origin), entry, data.variants(entry))
+                                            val position = origin.coordinates?.takeIf { it.isAttached }?.positionInRoot()
+                                            if (position != null)
+                                                bubble = EmojiBubbleSelection(rect.translate(-position), entry, data.data.variants(entry))
                                         }
                                     }
                                 }
@@ -165,11 +199,14 @@ internal fun EmojiPanel(height: Dp, onPick: (String) -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EmojiCell(entry: EmojiCatalog.Entry, locale: Locale, onPick: () -> Unit, onLongPress: (Rect) -> Unit) {
-    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val anchor = remember { EmojiAnchor() }
+    val label = remember(entry, locale) { entry.label(locale) }
     Box(
-        Modifier.height(48.dp).fillMaxWidth().onGloballyPositioned { bounds = it.boundsInRoot() }
-            .combinedClickable(role = Role.Button, onClick = onPick, onLongClick = { onLongPress(bounds) })
-            .semantics { contentDescription = entry.label(locale) },
+        Modifier.height(48.dp).fillMaxWidth().onGloballyPositioned { anchor.coordinates = it }
+            .combinedClickable(role = Role.Button, onClick = onPick, onLongClick = {
+                anchor.coordinates?.takeIf { it.isAttached }?.boundsInRoot()?.let(onLongPress)
+            })
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         Text(entry.text, style = MaterialTheme.typography.headlineSmall)

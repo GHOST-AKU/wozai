@@ -154,7 +154,7 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
                             }
                             if (showChat) ChatScreen(state, host, Modifier.weight(1f), showBack = !wide, onBack = { detail = false },
                                 meshDeviceCount = meshDeviceCount, onOpenPrivateDevices = openPrivateDevices,
-                                onVerifyIdentity = { verificationPeer = state.selectedId })
+                                onVerifyIdentity = { verificationPeer = state.selectedId }, consumedInsets = contentWindowInsets)
                             else if (wide && page == 0) Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                                 EmptyState(R.drawable.outline_chat_bubble_24, t("chats"), t("emptyChat"))
                             }

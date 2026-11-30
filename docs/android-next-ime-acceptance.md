@@ -2,6 +2,8 @@
 
 Preview.17 adds coverage for the Nearby chat. Its compact navigation bar is hidden while the IME is visible so the Scaffold can apply the bottom keyboard inset to the composer. The navigation bar returns when the keyboard closes.
 
+Preview.18 adds a private chat regression for switching between the IME and the emoji dock. During the handoff, the dock reserves only the height the IME has left available. The fixture checks the composer while the IME is fully visible, partly hidden, and hidden, and checks that switching back preserves the draft and the composer position until the keyboard takes over.
+
 ## Inset ownership
 
 `MainActivity` enables edge to edge; the manifest uses `adjustResize`.

@@ -88,6 +88,43 @@ class NextUiTest {
 
     @Test fun phoneComposerTracksIme() = assertImeGeometry()
 
+    @Test fun emojiDockReplacesKeyboardWithoutMovingComposerTwice() {
+        val ime = mutableIntStateOf(0)
+        val host = compose.activity
+        host.setContent {
+            NextTheme { NextApp(NextState(ready = true, selectedId = "fixture", selectedName = "Fixture",
+                openedPrivateChat = "fixture-chat", draft = "Keep this draft"), host,
+                contentWindowInsets = WindowInsets(top = 24.dp, bottom = maxOf(24, ime.intValue).dp)) }
+        }
+        fun composerBottom() = compose.onNodeWithTag("chat-composer").fetchSemanticsNode().boundsInRoot.bottom
+        val density = host.resources.displayMetrics.density
+        fun keyboard(height: Int) = compose.runOnIdle {
+            ime.intValue = height
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, (height * density).toInt()))
+                .setVisible(WindowInsetsCompat.Type.ime(), height > 0)
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, (24 * density).toInt()))
+                .setVisible(WindowInsetsCompat.Type.navigationBars(), true).build()
+            ViewCompat.dispatchApplyWindowInsets(host.window.decorView, insets)
+        }
+        keyboard(320)
+        val keyboardBottom = composerBottom()
+        compose.onNodeWithContentDescription("表情").performClick()
+        assertEquals("A raised keyboard must not stack with the emoji dock", keyboardBottom, composerBottom(), density)
+        keyboard(200)
+        val partiallyHidden = composerBottom()
+        keyboard(0)
+        compose.onNodeWithTag("emoji-dock").assertIsDisplayed()
+        val emojiBottom = composerBottom()
+        assertEquals("The dock should already hold the composer as the keyboard finishes hiding",
+            emojiBottom, partiallyHidden, density)
+        compose.onNodeWithContentDescription("键盘").performClick()
+        assertEquals("Keep the dock occupied until the keyboard starts replacing it", emojiBottom, composerBottom(), density)
+        keyboard(320)
+        assertEquals(keyboardBottom, composerBottom(), density)
+        compose.onNode(hasSetTextAction()).assertTextContains("Keep this draft")
+    }
+
     @Test fun nearbyComposerTracksImeInsteadOfTheBottomNavigation() {
         val ime = mutableIntStateOf(0)
         compose.activity.setContent {
