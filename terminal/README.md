@@ -4,6 +4,11 @@ Independent native terminal client for **我在 / NearbyIM**, executable **`near
 
 New source builds use **0.3.3-preview.2**, shared with the other clients; the already published preview.1 retains its original internal `0.1.0-dev` version. See the [0.3.3 plan](../docs/releases/0.3.3.md). The client was implemented under [PR #41](https://github.com/GHOST-AKU/wozai/pull/41), based on [Issue #38](https://github.com/GHOST-AKU/wozai/issues/38) and the supplied [design v0.2](docs/design-v0.2.md). It is not a completed device/platform acceptance or a stable terminal release. Existing GUI clients and v0.3.2 release assets remain separate.
 
+
+### Public Nearby
+
+In the TUI, press `2` outside the composer or enter `public` in the command palette. Press `4` to discover private-chat devices. `nearbyim nearby` opens the same public room in the foreground. It discovers and relays over the local network, carries signed public nicknames and keeps up to 200 public messages in the running TUI. Use `nearbyim nearby --peer HOST:PORT` when local multicast discovery is unavailable. Press Ctrl+C to exit. Private inbox reception is enabled by default on new TUI profiles, and existing explicit listener settings are retained. Typing and sending to a remembered private chat reconnects when the client is idle. New identities still need explicit approval.
+
 ## Build and install
 
 Requires Rust 1.88+ and a C compiler for bundled SQLite. Run from the repository root:

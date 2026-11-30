@@ -24,6 +24,15 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
     private final DesktopStore store;
     private final DesktopIdentity.Identity identity;
     private final DesktopClient client;
+    private final PublicMesh mesh;
+    private final JTextArea meshHistory = new JTextArea(), meshInput = new JTextArea(3, 24);
+    private final JLabel meshStatus = plainLabel("");
+    private JButton meshSend;
+    private JScrollPane meshScroll;
+    private JDialog devicesDialog;
+    private boolean meshSending, privateSending;
+    private List<PublicMesh.Message> meshRendered = List.of();
+    private Locale meshLocale;
     private final DesktopAvatars avatars;
     private final AppTheme.Avatar ownAvatar=new AppTheme.Avatar(null),chatAvatar=new AppTheme.Avatar(null);
     private AvatarDialog avatarDialog;
@@ -45,7 +54,7 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
     private final JTextArea feedback = new JTextArea(2, 40);
     private final JLabel status = plainLabel(""), chatTitle = plainLabel("");
     private final JLabel composerNotice=plainLabel("");
-    private final JButton listenButton = new JButton(), send = new JButton(),sendFile=new JButton(),sendPhoto=new JButton(),attach=new JButton(),emoji=new JButton();
+    private final JButton send = new JButton(),sendFile=new JButton(),sendPhoto=new JButton(),attach=new JButton(),emoji=new JButton();
     private final java.util.concurrent.ThreadPoolExecutor attachmentWorker=new java.util.concurrent.ThreadPoolExecutor(1,1,0,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.ArrayBlockingQueue<>(16),r->{Thread t=new Thread(r,"attachment-ui");t.setDaemon(true);return t;},new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
     private final Map<String,java.awt.image.BufferedImage> thumbnails=new LinkedHashMap<>();
     private final Set<String> loadingThumbnails=new HashSet<>();
@@ -84,7 +93,7 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
     private float fontScale = 1;
     private final DefaultListModel<DesktopBluetooth.Device> bluetoothModel = new DefaultListModel<>();
     private final JList<DesktopBluetooth.Device> bluetoothDevices = new JList<>(bluetoothModel);
-    private final JButton bluetoothListen = new JButton(), bluetoothScan = new JButton();
+    private final JButton bluetoothScan = new JButton();
     private final JTextArea bluetoothStatus = new JTextArea();
     private final java.util.concurrent.ExecutorService bluetoothWorker = java.util.concurrent.Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "wozai-bluetooth-ui"); t.setDaemon(true); return t; });
     private long scanGeneration;
@@ -107,12 +116,14 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         strings = new Strings(language,systemLocale); nicknameValue = store.nickname();
         setIconImages(AppIcons.load());
         client = new DesktopClient(store, identity, this);
+        mesh = new PublicMesh(dataPath.resolve("Mesh"), this::renderMesh);
         avatars = new DesktopAvatars(client::avatar,this::refreshAvatarViews);
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         setMinimumSize(new Dimension(760, 540)); setSize(1060, 730); setLocationByPlatform(true);
         draftTimer = new javax.swing.Timer(450, e -> saveDraft()); draftTimer.setRepeats(false);
         tabs.setTabPlacement(JTabbedPane.BOTTOM);
-        buildChat(); buildNearby(); buildSettings(dataPath);
+        buildChat(); buildPublicMesh(); buildNearby(); buildSettings(dataPath);
+        tabs.addChangeListener(event -> renderMesh());
         readVisibilityTimer=new javax.swing.Timer(250,e->{
             boolean eligible=isFocused()&&isShowing()&&tabs.getSelectedIndex()==0&&selected!=null&&client.canObserveMessages(selected)&&!shuttingDown;
             List<String> ids=readVisibility.update(selected,eligible?transcript.visibleIncomingText():List.of(),eligible,System.nanoTime());
@@ -161,6 +172,7 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         JPanel top = new JPanel(new BorderLayout(12,0)); JPanel title=new JPanel(new GridLayout(2,1,0,4)); title.add(chatTitle); status.setForeground(AppTheme.muted); status.setFont(status.getFont().deriveFont(12f)); title.add(status); top.add(title,BorderLayout.CENTER);
         chatAvatar.setName("avatar.header");JButton details=new JButton();details.setLayout(new BorderLayout());details.add(chatAvatar);details.setPreferredSize(new Dimension(56,56));details.putClientProperty("JButton.buttonType","toolBarButton");details.addActionListener(e->peerDetails());translations.add(()->{details.setToolTipText(strings.text("avatarDetails"));details.getAccessibleContext().setAccessibleName(strings.text("avatarDetails"));});top.add(details,BorderLayout.LINE_START);
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.TRAILING, 8, 0));
+        actions.add(button("findNearby", this::showDevices));
         actions.add(button("reconnect", this::reconnect));
         JPopupMenu menu = new JPopupMenu();
         JMenuItem verify=new JMenuItem();verify.setIcon(AppTheme.icon("lock"));translations.add(()->verify.setText(strings.text("verifyIdentity")));verify.addActionListener(e->openVerification());menu.add(verify);
@@ -191,15 +203,8 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         capsule.add(emoji,BorderLayout.LINE_START);capsule.add(attach,BorderLayout.LINE_END);input.add(capsule,BorderLayout.CENTER);
         JPanel sendHolder=new JPanel(new BorderLayout());sendHolder.setOpaque(false);sendHolder.add(send,BorderLayout.SOUTH);input.add(sendHolder,BorderLayout.LINE_END);
         emoji.addActionListener(e -> {
-            if(emojiPicker!=null&&emojiPicker.isDisplayable()){emojiPicker.toFront();return;}
-            String target=selected;
-            try {
-                EmojiPicker picker=new EmojiPicker(this,strings,store.setting("emojiRecent",""),
-                    value->handle(client.setting("emojiRecent",value),"emojiRecentFailed"),value->{if(Objects.equals(target,selected)&&composer.isEnabled())composer.replaceSelection(value);});
-                emojiPicker=picker;
-                picker.addWindowListener(new WindowAdapter(){@Override public void windowClosed(WindowEvent e){emojiPicker=null;composer.requestFocusInWindow();}});
-                picker.setVisible(true);
-            } catch(IOException failure){notice("emojiLoadFailed");}
+            String target = selected;
+            openEmoji(composer, () -> Objects.equals(target, selected) && composer.isEnabled());
         });
         composer.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "send");
         composer.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.SHIFT_DOWN_MASK), "insert-break");
@@ -223,23 +228,127 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         search.setPreferredSize(new Dimension(220,48)); translations.add(() -> { search.putClientProperty("JTextField.placeholderText",strings.text("searchChats")); search.getAccessibleContext().setAccessibleName(strings.text("searchChats")); });
         search.getDocument().addDocumentListener(new DocumentListener() { public void insertUpdate(DocumentEvent e) { refreshHistory(); } public void removeUpdate(DocumentEvent e) { refreshHistory(); } public void changedUpdate(DocumentEvent e) { refreshHistory(); } });
         conversations.add(search,BorderLayout.NORTH); JScrollPane historyScroll=AppTheme.scroll(history); conversations.add(historyScroll,BorderLayout.CENTER);
-        JButton newChat=button("newChat", () -> tabs.setSelectedIndex(1)); newChat.setIcon(AppTheme.icon("add")); AppTheme.primary(newChat); newChat.setPreferredSize(new Dimension(150,48)); conversations.add(newChat,BorderLayout.SOUTH);
+        JButton newChat=button("newChat", this::showDevices); newChat.setIcon(AppTheme.icon("add")); AppTheme.primary(newChat); newChat.setPreferredSize(new Dimension(150,48)); conversations.add(newChat,BorderLayout.SOUTH);
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, conversations, chat); split.setDividerLocation(310); split.setResizeWeight(0.28); split.setBorder(BorderFactory.createEmptyBorder());
         JPanel page = new JPanel(new BorderLayout()); page.add(split); tab(page, "chats");
     }
+    private void openEmoji(JTextArea input, java.util.function.BooleanSupplier current) {
+        if (emojiPicker != null && emojiPicker.isDisplayable()) { emojiPicker.toFront(); return; }
+        try {
+            EmojiPicker picker = new EmojiPicker(this, strings, store.setting("emojiRecent", ""),
+                    value -> handle(client.setting("emojiRecent", value), "emojiRecentFailed"),
+                    value -> { if (current.getAsBoolean()) input.replaceSelection(value); });
+            emojiPicker = picker;
+            picker.addWindowListener(new WindowAdapter() {
+                @Override public void windowClosed(WindowEvent event) {
+                    emojiPicker = null;
+                    if (current.getAsBoolean()) input.requestFocusInWindow();
+                }
+            });
+            picker.setVisible(true);
+        } catch (IOException failure) { notice("emojiLoadFailed"); }
+    }
+
+    private void buildPublicMesh() {
+        JPanel page = padded(new BorderLayout(10, 12));
+        JPanel header = new JPanel(new BorderLayout(0, 5));
+        header.add(label("nearby"), BorderLayout.NORTH);
+        header.add(note("meshPublic"));
+        header.add(meshStatus, BorderLayout.SOUTH);
+        page.add(header, BorderLayout.NORTH);
+        meshHistory.setEditable(false);
+        meshHistory.setLineWrap(true);
+        meshHistory.setWrapStyleWord(true);
+        meshHistory.setMargin(new Insets(12, 12, 12, 12));
+        meshHistory.setName("mesh.history");
+        meshScroll = AppTheme.scroll(meshHistory);
+        page.add(meshScroll);
+        JPanel footer = new JPanel(new BorderLayout(8, 0));
+        meshInput.setLineWrap(true);
+        meshInput.setWrapStyleWord(true);
+        meshInput.setName("mesh.input");
+        translations.add(() -> meshInput.getAccessibleContext().setAccessibleName(strings.text("meshInput")));
+        footer.add(AppTheme.scroll(meshInput));
+        footer.add(button("emoji", () -> openEmoji(meshInput, () -> tabs.getSelectedIndex() == 1)), BorderLayout.LINE_START);
+        meshSend = button("send", this::sendMesh);
+        AppTheme.primary(meshSend);
+        footer.add(meshSend, BorderLayout.LINE_END);
+        meshInput.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "sendMesh");
+        meshInput.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.SHIFT_DOWN_MASK), "insert-break");
+        meshInput.getActionMap().put("sendMesh", new AbstractAction() {
+            public void actionPerformed(ActionEvent event) { sendMesh(); }
+        });
+        meshInput.getDocument().addDocumentListener(new DocumentListener() {
+            public void insertUpdate(DocumentEvent event) { updateMeshSend(); }
+            public void removeUpdate(DocumentEvent event) { updateMeshSend(); }
+            public void changedUpdate(DocumentEvent event) { updateMeshSend(); }
+        });
+        page.add(footer, BorderLayout.SOUTH);
+        tab(page, "nearby");
+        updateMeshSend();
+    }
+
+    private void updateMeshSend() {
+        meshSend.setEnabled(!meshSending && mesh.snapshot().running() && PublicMesh.canSend(meshInput.getText(), nicknameValue));
+    }
+
+    private void sendMesh() {
+        if (!meshSend.isEnabled()) return;
+        String draft = meshInput.getText();
+        meshSending = true;
+        updateMeshSend();
+        mesh.send(draft, nicknameValue).whenComplete((accepted, error) -> SwingUtilities.invokeLater(() -> {
+            meshSending = false;
+            if (Boolean.TRUE.equals(accepted) && draft.equals(meshInput.getText())) meshInput.setText("");
+            if (!Boolean.TRUE.equals(accepted)) notice("meshSendFailed");
+            updateMeshSend();
+        }));
+    }
+
+    private void renderMesh() {
+        if (shuttingDown || tabs.getSelectedIndex() != 1) return;
+        PublicMesh.Snapshot state = mesh.snapshot();
+        meshStatus.setText(strings.text(state.running() ? "meshLooking" : state.starting() ? "meshStarting" : "meshOff")
+                + " · " + strings.text("deviceCount", state.neighbors()));
+        updateMeshSend();
+        if (meshRendered.equals(state.messages()) && Objects.equals(meshLocale, strings.locale())) return;
+        meshRendered = state.messages();
+        meshLocale = strings.locale();
+        JScrollBar bar = meshScroll.getVerticalScrollBar();
+        int offset = bar.getValue();
+        boolean follow = bar.getMaximum() - bar.getVisibleAmount() - offset < 25;
+        var text = new StringBuilder();
+        var zone = java.time.ZoneId.systemDefault();
+        java.time.LocalDate previousDay = null;
+        for (PublicMesh.Message message : meshRendered) {
+            Date timestamp = new Date(message.time());
+            var day = timestamp.toInstant().atZone(zone).toLocalDate();
+            if (!day.equals(previousDay)) {
+                text.append(strings.text("messageDate", timestamp)).append("\n\n");
+                previousDay = day;
+            }
+            text.append(message.own() ? strings.text("meshMe") : message.nickname())
+                    .append("  ").append(strings.text("messageTime", timestamp));
+            if (message.own()) text.append(" · ").append(strings.text(message.status()));
+            text.append('\n').append(message.body()).append("\n\n");
+        }
+        meshHistory.setText(text.toString());
+        SwingUtilities.invokeLater(() -> bar.setValue(follow ? bar.getMaximum() : offset));
+    }
+
     private void buildNearby() {
         JPanel page = padded(new BorderLayout(12, 12));
         JTabbedPane transports=new JTabbedPane();
         JPanel lan=padded(new BorderLayout(12,12)); JPanel controls=new JPanel(new BorderLayout(8,12));
         controls.add(note("nearbyHint"),BorderLayout.NORTH); JPanel buttons=new JPanel(new FlowLayout(FlowLayout.LEADING,8,0));
-        listenButton.addActionListener(e -> toggleListening()); AppTheme.primary(listenButton); buttons.add(listenButton); buttons.add(button("direct",this::direct)); buttons.add(button("lanDiagnostics",this::copyDiagnostics)); controls.add(buttons,BorderLayout.CENTER);
+        buttons.add(button("direct",this::direct)); buttons.add(button("lanDiagnostics",this::copyDiagnostics)); controls.add(buttons,BorderLayout.CENTER);
         addresses.setEditable(false); addresses.setLineWrap(true); addresses.setWrapStyleWord(true); addresses.setMargin(new Insets(12,12,12,12));
         translations.add(() -> addresses.getAccessibleContext().setAccessibleName(strings.text("myAddress"))); controls.add(new JScrollPane(addresses),BorderLayout.SOUTH); lan.add(controls,BorderLayout.NORTH);
         nearby.setSelectionMode(ListSelectionModel.SINGLE_SELECTION); lan.add(AppTheme.scroll(nearby));
         JButton connect=button("connect", () -> { var peer=nearby.getSelectedValue(); if(peer!=null) connect(peer.endpoint(),peer.id()); }); AppTheme.primary(connect); lan.add(connect,BorderLayout.SOUTH);
         JPanel bt=padded(new BorderLayout(12,12)); JPanel btTop=new JPanel(new BorderLayout(8,12)); btTop.add(note(DesktopPlatform.key("bluetoothHint")),BorderLayout.NORTH);
-        JPanel btButtons=new JPanel(new FlowLayout(FlowLayout.LEADING,8,0)); bluetoothListen.addActionListener(e -> toggleBluetooth()); bluetoothScan.addActionListener(e -> scanBluetooth());
-        AppTheme.primary(bluetoothListen); btButtons.add(bluetoothListen); btButtons.add(bluetoothScan); btButtons.add(button(DesktopPlatform.key("bluetoothSettings"),this::openBluetoothSettings)); btTop.add(btButtons,BorderLayout.CENTER);
+        JPanel btButtons=new JPanel(new FlowLayout(FlowLayout.LEADING,8,0)); bluetoothScan.addActionListener(e -> scanBluetooth());
+        btButtons.add(bluetoothScan); btButtons.add(button(DesktopPlatform.key("bluetoothSettings"),this::openBluetoothSettings)); btTop.add(btButtons,BorderLayout.CENTER);
         bluetoothStatus.setEditable(false); bluetoothStatus.setOpaque(false); bluetoothStatus.setLineWrap(true); bluetoothStatus.setWrapStyleWord(true); bluetoothStatus.setRows(3); btTop.add(bluetoothStatus,BorderLayout.SOUTH); bt.add(btTop,BorderLayout.NORTH);
         bluetoothDevices.setSelectionMode(ListSelectionModel.SINGLE_SELECTION); bluetoothDevices.setCellRenderer(new DefaultListCellRenderer() {
             public Component getListCellRendererComponent(JList<?> list,Object value,int index,boolean selected,boolean focused) {
@@ -250,7 +359,13 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         JButton btConnect=button("connect", () -> { var device=bluetoothDevices.getSelectedValue(); if(device!=null) connect("bluetooth:"+device.address(),null); }); AppTheme.primary(btConnect); bt.add(btConnect,BorderLayout.SOUTH);
         transports.addTab("",AppTheme.icon("wifi_tethering"),lan); transports.addTab("",AppTheme.icon("bluetooth"),bt);
         translations.add(() -> { transports.setTitleAt(0,strings.text("lan")); transports.setTitleAt(1,strings.text("bluetooth")); refreshBluetoothText(); });
-        page.add(transports); tab(page,"nearby"); refreshBluetoothStatus();
+        page.add(transports);
+        devicesDialog = new JDialog(this, false);
+        devicesDialog.setDefaultCloseOperation(HIDE_ON_CLOSE);
+        devicesDialog.setContentPane(page);
+        devicesDialog.setSize(700, 500);
+        translations.add(() -> devicesDialog.setTitle(strings.text("findNearby")));
+        refreshBluetoothStatus();
     }
     private void buildSettings(Path path) throws IOException {
         JPanel page=new JPanel(new BorderLayout()); ResponsiveColumn content=new ResponsiveColumn();
@@ -368,8 +483,9 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         applyComponentOrientation(orientation()); renderedMessages = null;
         feedback.setText(strings.text(feedbackText));
         updateRequestText(); refreshHistory(); nearby.repaint(); bluetoothDevices.repaint();
-        if (state != null) renderState(); else { status.setText(strings.text("idle")); listenButton.setText(strings.text("listen")); addresses.setText(strings.text("notListening")); chatTitle.setText(strings.text("selectChat")); }
+        if (state != null) renderState(); else { status.setText(strings.text("idle")); addresses.setText(strings.text("notListening")); chatTitle.setText(strings.text("selectChat")); }
         if (selected != null) renderMessages();
+        renderMesh();
         revalidate(); repaint();
         SwingUtilities.invokeLater(() -> positions.forEach((scroll, position) -> scroll.getViewport().setViewPosition(position)));
     }
@@ -388,12 +504,13 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         status.setToolTipText(state.phase().equals("ready")?strings.text(state.transport().equals("lan")?"pathDetailsLan":"pathDetailsBluetooth"):null);
         if(encrypted)status.setText(status.getText()+" · "+strings.text(client.identityVerified(state.peer().id())?"identityVerified":"identityUnverified"));
         if(securityDialog!=null&&securityDialog.isDisplayable())securityDialog.refresh();
-        listenButton.setText(strings.text(state.listening() == null ? "listen" : "stopListen"));
         addresses.setText(state.listening() == null ? strings.text("notListening") : state.listening().endpoints().isEmpty() ? strings.text("noAddress") : String.join("\n", state.listening().endpoints()));
         DesktopStore.Peer peer = selectedPeer(); chatTitle.setText(peer == null ? strings.text("selectChat") : peer.name());
         refreshAvatarViews();
         int limit=client.textLimit(),bytes=TextLimits.utf8Bytes(composer.getText());
-        send.setEnabled(selected != null && state.peer() != null && selected.equals(state.peer().id()) && state.phase().equals("ready") && TextLimits.canSend(composer.getText(),limit));
+        boolean ready = selected != null && state.peer() != null && selected.equals(state.peer().id()) && state.phase().equals("ready");
+        boolean reconnect = peer != null && !peer.publicKey().isEmpty() && state.phase().equals("idle") && !preferredEndpoint(peer).isBlank();
+        send.setEnabled(!privateSending && (ready || reconnect) && TextLimits.canSend(composer.getText(), limit));
         String notice=bytes>limit?strings.text("messageTooLong"):bytes<0?strings.text("messageIncomplete"):"";
         composerNotice.setText(notice);composerNotice.setVisible(!notice.isEmpty());
         boolean fileReady=selected!=null&&state.peer()!=null&&selected.equals(state.peer().id())&&state.phase().equals("ready");sendFile.setEnabled(fileReady);sendPhoto.setEnabled(fileReady);attach.setEnabled(fileReady);emoji.setEnabled(selected!=null);
@@ -576,8 +693,11 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         String text = composer.getText(), id = selected;
         try { ProtocolV4.encode(new Frame(Frame.TEXT, UUID.randomUUID().toString(), text, System.currentTimeMillis()),client.textLimit()); }
         catch (IOException e) { notice("invalidMessage"); return; }
-        send.setEnabled(false); client.send(text).whenComplete((sent, error) -> SwingUtilities.invokeLater(() -> {
-            if (error != null) notice("storageFailure");
+        privateSending = true; send.setEnabled(false);
+        DesktopStore.Peer peer = selectedPeer();
+        client.sendWhenReady(id, text, peer == null ? "" : preferredEndpoint(peer)).whenComplete((sent, error) -> SwingUtilities.invokeLater(() -> {
+            privateSending = false;
+            if (error != null) notice(errorText(error, "connectFailed"));
             else if (Boolean.TRUE.equals(sent) && id.equals(selected) && composer.getText().equals(text)) {
                 loadingDraft = true; composer.setText(""); loadingDraft = false; saveDraft();
             } else if (!Boolean.TRUE.equals(sent)) notice("notConnected");
@@ -589,16 +709,21 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         List<Runnable> targets = new ArrayList<>(); JTextArea text = note(key, targets, peer.name()); text.setColumns(38);
         return options("app", text, targets, "yes", "cancel") == 0;
     }
-    private void toggleListening() {
-        if (state != null && state.listening() != null) { discovery.stop(); discovered.clear(); nearbyModel.clear(); handle(client.stopListening(), "error"); }
-        else {
-            listenButton.setEnabled(false);
-            client.listen().whenComplete((value, error) -> SwingUtilities.invokeLater(() -> {
-                listenButton.setEnabled(true);
-                if (error != null) notice("listenFailed"); else if (!shuttingDown) startDiscovery(value.port());
-            }));
-        }
+    void startNetworking() {
+        mesh.start();
+        client.listen().whenComplete((value, error) -> SwingUtilities.invokeLater(() -> {
+            if (error != null) notice("listenFailed");
+            else if (!shuttingDown) startDiscovery(value.port());
+        }));
+        client.listenBluetooth().whenComplete((value, error) -> refreshBluetoothStatus());
     }
+
+    private void showDevices() {
+        refreshBluetoothStatus();
+        if (!devicesDialog.isVisible()) devicesDialog.setLocationRelativeTo(this);
+        devicesDialog.setVisible(true);
+    }
+
     private void startDiscovery(int port) {
         discovery.start(identity.id(), nicknameValue, port, new LanDiscovery.Listener() {
             public void found(LanDiscovery.Nearby peer) { SwingUtilities.invokeLater(() -> { if (state == null || state.listening() == null || shuttingDown) return; if (discovered.size() < 128 || discovered.containsKey(peer.service())) { discovered.put(peer.service(), peer); refreshNearby(); } }); }
@@ -617,16 +742,21 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
     private void refreshNearby() {
         nearbyModel.clear(); for (var peer : discovered.values()) nearbyModel.addElement(peer);
         nearby.getAccessibleContext().setAccessibleDescription(strings.text("deviceCount", nearbyModel.size()));
+        if (state != null) renderState();
     }
     private void connect(String endpoint, String id) {
         if (state != null && !state.phase().equals("idle")) { notice("busy"); return; }
         try { if(endpoint.startsWith("bluetooth:")) DesktopBluetooth.normalizeAddress(endpoint.substring(10)); else LocalEndpoint.parse(endpoint); }
         catch (IllegalArgumentException e) { notice(errorText(e, "endpointHint")); return; }
-        handle(client.connect(endpoint, id), "connectFailed"); tabs.setSelectedIndex(0);
+        handle(client.connect(endpoint, id), "connectFailed"); devicesDialog.setVisible(false); tabs.setSelectedIndex(0);
+    }
+    private String preferredEndpoint(DesktopStore.Peer peer) {
+        return discovered.values().stream().filter(candidate -> candidate.id().equals(peer.id()))
+                .map(LanDiscovery.Nearby::endpoint).findFirst().orElse(peer.endpoint());
     }
     private void reconnect() {
         DesktopStore.Peer peer = selectedPeer(); if (peer == null) return;
-        String endpoint = discovered.values().stream().filter(p -> p.id().equals(peer.id())).map(LanDiscovery.Nearby::endpoint).findFirst().orElse(peer.endpoint());
+        String endpoint = preferredEndpoint(peer);
         if (endpoint.isEmpty()) directFor(peer.id()); else connect(endpoint, peer.id());
     }
     private void direct() { directFor(null); }
@@ -695,7 +825,7 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
     private void shutdown() {
         if (shuttingDown) return; saveDraft(); shuttingDown = true;readVisibilityTimer.stop();readVisibility.clear();avatarEditorGeneration++;avatars.close();if(avatarDialog!=null)avatarDialog.dispose(); stopBluetoothScan(); draftTimer.stop(); localeTimer.stop(); setEnabled(false);
         new Thread(() -> {
-            attachmentWorker.shutdownNow();bluetoothWorker.shutdownNow(); discovery.close(); client.close(); try { store.close(); } catch (IOException ignored) { }
+            mesh.close(); attachmentWorker.shutdownNow();bluetoothWorker.shutdownNow(); discovery.close(); client.close(); try { store.close(); } catch (IOException ignored) { }
             SwingUtilities.invokeLater(() -> { for (Window window : getOwnedWindows()) window.dispose(); dispose(); });
         }, "wozai-shutdown").start();
     }
@@ -717,7 +847,7 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         }
     }
     private void refreshBluetoothText() {
-        bluetoothListen.setText(strings.text(state!=null && state.bluetoothListening()?"stopBluetooth":"listenBluetooth")); bluetoothScan.setText(strings.text(scanning?"stopSearch":"searchBluetooth"));
+        bluetoothScan.setText(strings.text(scanning?"stopSearch":"searchBluetooth"));
         bluetoothDevices.getAccessibleContext().setAccessibleName(strings.text("bluetoothDevices"));
         bluetoothDevices.getAccessibleContext().setAccessibleDescription(strings.text("deviceCount", bluetoothModel.size()));
         bluetoothStatus.setText(strings.text(bluetoothText));
@@ -728,10 +858,6 @@ final class DesktopWindow extends JFrame implements DesktopClient.Listener {
         java.util.concurrent.CompletableFuture.supplyAsync(DesktopBluetooth::status).whenComplete((value,error) -> SwingUtilities.invokeLater(() -> {
             if (shuttingDown || scanning) return; bluetoothText = UiText.of(error == null && value.available() ? "bluetoothAvailable" : DesktopPlatform.key("bluetoothUnavailable")); refreshBluetoothText();
         }));
-    }
-    private void toggleBluetooth() {
-        if(state!=null && state.bluetoothListening())handle(client.stopBluetoothListening(),"bluetoothFailed");
-        else handle(client.listenBluetooth(),"bluetoothFailed"); refreshBluetoothStatus();
     }
     private void scanBluetooth() {
         if(scanning) { stopBluetoothScan(); return; }

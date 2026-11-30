@@ -134,9 +134,10 @@ public sealed partial class MainWindow : Window
             if (_mesh is not null) _ = _mesh.StartAsync();
             try
             {
-                // Fixture profiles retain their explicit private-kernel startup contract.
-                // Normal public Mesh use does not start the separate Java private-chat runtime.
-                if (_startupProfile is not null) await StartPrivateAsync();
+                await StartPrivateAsync();
+                await Call("listen", new { mode = "lan", enabled = true });
+                try { await Call("listen", new { mode = "bluetooth", enabled = true }); }
+                catch (Exception) { /* An unavailable Bluetooth radio leaves LAN reception active. */ }
             }
             catch (Exception e) { ReportError(e.Message); }
         };
@@ -170,11 +171,13 @@ public sealed partial class MainWindow : Window
         _readTimer.Start();
     }
 
+    private string NavigationTitle(string tag) => T(tag == "mesh" ? "nearby" : tag == "nearby" ? "devices" : tag);
+
     private void AddNav(string tag, string glyph, string id, bool footer = false)
     {
-        var item = new NavigationViewItem { Tag = tag, Content = T(tag), Icon = new FontIcon { Glyph = glyph } };
+        var item = new NavigationViewItem { Tag = tag, Content = NavigationTitle(tag), Icon = new FontIcon { Glyph = glyph } };
         AutomationProperties.SetAutomationId(item, id);
-        ToolTipService.SetToolTip(item, T(tag));
+        ToolTipService.SetToolTip(item, NavigationTitle(tag));
         if (footer) _nav.FooterMenuItems.Add(item); else _nav.MenuItems.Add(item);
     }
 
@@ -192,12 +195,13 @@ public sealed partial class MainWindow : Window
         _titleStatus.Text = string.IsNullOrWhiteSpace(state.ConnectedPeerId) ? T("privateLocal") : T("encrypted") + " · " + TransportName(state.Transport);
         foreach (var item in _nav.MenuItems.Concat(_nav.FooterMenuItems).OfType<NavigationViewItem>())
         {
-            item.Content = T((string)item.Tag);
+            item.Content = NavigationTitle((string)item.Tag);
             ToolTipService.SetToolTip(item, item.Content);
         }
         if (changed) RenderPage();
         else if (_tab == "chats") { RenderPeers(); RenderChat(); }
         else if (_tab == "nearby") RenderNearby();
+        else if (_tab == "mesh") UpdateMeshControls();
         if (state.Approval is { } approval && approval.Token != _approvalShown)
         {
             _approvalShown = approval.Token;
@@ -221,6 +225,7 @@ public sealed partial class MainWindow : Window
         _messages = null;
         _messageStack = null;
         _chatPanel = null;
+        _meshPresence = null;
         if (_tab == "mesh") RenderMesh();
         else if (_tab == "settings") RenderSettings();
         else if (_tab == "nearby") RenderNearby();
@@ -323,6 +328,17 @@ public sealed partial class MainWindow : Window
         if (!CurrentSession(peer, generation)) throw new InvalidOperationException(T("sessionChanged"));
     }
     private static string Size(long bytes) => bytes >= 1024L * 1024 * 1024 ? $"{bytes / (1024d * 1024 * 1024):0.#} GB" : bytes >= 1024 * 1024 ? $"{bytes / (1024d * 1024):0.#} MB" : bytes >= 1024 ? $"{bytes / 1024d:0.#} KB" : $"{bytes} B";
+    private static DateTime LocalDay(long millis)
+        => DateTimeOffset.FromUnixTimeMilliseconds(millis).LocalDateTime.Date;
+
+    private TextBlock DateHeading(DateTime date)
+    {
+        var heading = Text(date == DateTime.Today ? T("today") : date.ToString("D"), 12, true);
+        heading.HorizontalAlignment = HorizontalAlignment.Center;
+        heading.Margin = new Thickness(0, 10, 0, 4);
+        return heading;
+    }
+
     private static string Time(long millis)
     {
         if (millis <= 0) return "";

@@ -577,5 +577,17 @@
   "messageSendFailed": "전송 실패",
   "read": "읽음",
   "readReceipts": "읽음 확인",
-  "readReceiptsSummary": "양쪽 모두 켜면 실제로 표시된 메시지의 읽음 확인을 보냅니다. 끄면 새로운 읽음 확인을 보내거나 받지 않습니다. 이미 확인된 기록은 유지됩니다."
+  "readReceiptsSummary": "양쪽 모두 켜면 실제로 표시된 메시지의 읽음 확인을 보냅니다. 끄면 새로운 읽음 확인을 보내거나 받지 않습니다. 이미 확인된 기록은 유지됩니다.",
+  "meshPublic": "주변 기기가 공개 메시지를 읽을 수 있습니다. 자동으로 중계하며 앱을 실행하는 동안 최근 메시지 200개를 보관합니다.",
+  "meshLooking": "주변 노드 자동 검색 및 연결 중",
+  "meshStarting": "주변 시작 중…",
+  "meshOff": "주변을 사용할 수 없음",
+  "meshInput": "공개 메시지",
+  "meshSendFailed": "전송 미확인. 입력한 메시지는 유지됩니다.",
+  "meshQueued": "이 기기에서 대기 중",
+  "meshHanded": "이웃에게 전달됨; 전체 전달 미확인",
+  "meshExpired": "만료됨; 전달 미확인",
+  "meshStopped": "중지됨; 전달 미확인",
+  "meshReceived": "검증된 공개 메시지",
+  "meshMe": "나"
 }

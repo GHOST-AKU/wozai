@@ -577,5 +577,17 @@
   "messageSendFailed": "发送失败",
   "read": "已读",
   "readReceipts": "已读回执",
-  "readReceiptsSummary": "双方开启后，实际显示的消息才发送已读回执。关闭后停止发送和接收新的已读回执，已确认的历史状态保留。"
+  "readReceiptsSummary": "双方开启后，实际显示的消息才发送已读回执。关闭后停止发送和接收新的已读回执，已确认的历史状态保留。",
+  "meshPublic": "附近设备可以阅读公开消息。自动转发，应用运行期间保留最近 200 条消息。",
+  "meshLooking": "正在自动寻找或连接附近节点",
+  "meshStarting": "正在启动附近…",
+  "meshOff": "附近暂不可用",
+  "meshInput": "公开消息",
+  "meshSendFailed": "发送未确认，消息草稿已保留。",
+  "meshQueued": "本机已排队",
+  "meshHanded": "已交邻居，未确认全网送达",
+  "meshExpired": "已过期，未确认送达",
+  "meshStopped": "已停止，未确认送达",
+  "meshReceived": "已验证的公共消息",
+  "meshMe": "我"
 }

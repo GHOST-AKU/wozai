@@ -3,6 +3,7 @@ use crate::{
     config::Config,
     discovery::{Discovery, Found},
     files::Saved,
+    nearby::Room,
     network::{Command, Consent, Event, Runtime},
     profile::{Message, Peer, Profile},
     safe,
@@ -156,6 +157,9 @@ struct App {
     connections: HashMap<String, SyncSender<Command>>,
     ready: std::collections::HashSet<String>,
     text_limits: HashMap<String, usize>,
+    activity: HashMap<String, u64>,
+    pending_text: Option<(String, String, String, Instant)>,
+    room: Option<Room>,
     selected: usize,
     selection: Option<String>,
     focus: u8,
@@ -213,7 +217,60 @@ impl App {
             .collect();
         ids.sort();
         ids.dedup();
+        ids.sort_by_key(|id| std::cmp::Reverse(self.activity.get(id).copied().unwrap_or_default()));
         ids
+    }
+    fn active_editor(&mut self) -> &mut Editor {
+        if self.view == "public"
+            && !self.palette
+            && let Some(room) = &mut self.room
+        {
+            return &mut room.editor;
+        }
+        &mut self.editor
+    }
+    fn selected_index(&self) -> usize {
+        self.ids()
+            .iter()
+            .position(|id| Some(id) == self.selection.as_ref())
+            .unwrap_or(self.selected)
+    }
+    fn send_text(&mut self, runtime: &Runtime, text: &str) -> Result<()> {
+        let id = self.current().context("select a peer first")?;
+        crate::wire::text_valid_limit(
+            text,
+            self.text_limits
+                .get(&id)
+                .copied()
+                .unwrap_or(crate::wire::LEGACY_TEXT),
+        )?;
+        if self.ready.contains(&id) {
+            return self.submit_text(&id, text);
+        }
+        let peer = self
+            .peers
+            .get(&id)
+            .filter(|peer| peer.remembered)
+            .context("connect to this peer first")?;
+        ensure!(self.pending_text.is_none(), "waiting for the connection");
+        self.connect(runtime, &id)?;
+        self.pending_text = Some((id, peer.root.clone(), text.into(), Instant::now()));
+        self.status = self.t("status.connecting");
+        Ok(())
+    }
+    fn submit_text(&mut self, id: &str, text: &str) -> Result<()> {
+        self.connections
+            .get(id)
+            .context("connect to this peer first")?
+            .try_send(Command::Text(text.into()))?;
+        let profile = self.store.lock().unwrap();
+        if !self.palette && self.selection.as_deref() == Some(id) && self.editor.text == text {
+            self.editor = Editor::default();
+            profile.save_draft(id, "")?;
+        } else if self.selection.as_deref() != Some(id) && profile.draft(id)? == text {
+            profile.save_draft(id, "")?;
+        }
+        Ok(())
     }
     fn current(&self) -> Option<String> {
         self.selection.clone()
@@ -282,7 +339,12 @@ impl App {
                 }
                 return Ok(true);
             }
-            "scan" | "nearby" => {
+            "public" => {
+                self.view = "public".into();
+                self.scroll = 0;
+                self.focus = 2;
+            }
+            "scan" | "devices" => {
                 self.scan_request = true;
                 self.view = "nearby".into();
                 self.focus = 0;
@@ -570,7 +632,7 @@ impl App {
                 let id = p.id.clone();
                 self.connections.insert(p.id.clone(), tx);
                 self.peers.insert(p.id.clone(), p);
-                if self.selection.is_none() || outgoing {
+                if self.selection.is_none() || (outgoing && self.pending_text.is_none()) {
                     let index = self.ids().iter().position(|i| i == &id).unwrap();
                     self.switch(index)?;
                     self.focus = 2;
@@ -580,10 +642,37 @@ impl App {
                 self.text_limits.insert(id, limit);
             }
             Event::Ready(id) => {
-                self.ready.insert(id);
+                self.ready.insert(id.clone());
                 self.status = self.t("status.ready");
+                if self
+                    .pending_text
+                    .as_ref()
+                    .is_some_and(|(peer, _, _, _)| *peer == id)
+                {
+                    let (_, root, text, since) = self.pending_text.take().unwrap();
+                    if since.elapsed() < Duration::from_secs(12)
+                        && self
+                            .peers
+                            .get(&id)
+                            .is_some_and(|peer| peer.remembered && peer.root == root)
+                    {
+                        let limit = self
+                            .text_limits
+                            .get(&id)
+                            .copied()
+                            .unwrap_or(crate::wire::LEGACY_TEXT);
+                        if let Err(e) = crate::wire::text_valid_limit(&text, limit)
+                            .and_then(|_| self.submit_text(&id, &text))
+                        {
+                            self.status =
+                                crate::i18n::diagnostic(&self.cfg.language, &e.to_string());
+                        }
+                    }
+                }
             }
             Event::Message(m) => {
+                let time = self.activity.entry(m.peer.clone()).or_default();
+                *time = (*time).max(m.time);
                 if self.scroll > 0 && self.current().as_ref() == Some(&m.peer) {
                     let width = self.last_message_width.max(1) as usize;
                     let rows = safe(&m.body)
@@ -623,6 +712,13 @@ impl App {
                 self.files.insert(s.info.id.clone(), s);
             }
             Event::Disconnected(id, why) => {
+                if self
+                    .pending_text
+                    .as_ref()
+                    .is_some_and(|(peer, _, _, _)| *peer == id)
+                {
+                    self.pending_text.take();
+                }
                 self.text_limits.remove(&id);
                 self.connections.remove(&id);
                 self.ready.remove(&id);
@@ -666,7 +762,10 @@ impl App {
                     )
                 };
             }
-            Event::Error(e) => self.status = crate::i18n::diagnostic(&self.cfg.language, &e),
+            Event::Error(e) => {
+                self.pending_text.take();
+                self.status = crate::i18n::diagnostic(&self.cfg.language, &e);
+            }
         }
         Ok(())
     }
@@ -709,16 +808,23 @@ impl App {
         muted: Style,
     ) {
         let input_width = area.width.saturating_sub(2).max(1) as usize;
-        let (composer, cursor_row, cursor_col) = editor_lines(&self.editor, input_width);
+        let room = self.room.as_ref().filter(|_| self.view == "public");
+        let editor = room.map_or(&self.editor, |room| &room.editor);
+        let (composer, cursor_row, cursor_col) = editor_lines(editor, input_width);
         let input_height = area.height.saturating_sub(2).max(1) as usize;
         let input_scroll = cursor_row.saturating_sub(input_height - 1);
         let limit = self
             .current()
             .and_then(|id| self.text_limits.get(&id).copied())
             .unwrap_or(crate::wire::LEGACY_TEXT);
-        let warning = if self.editor.rejected {
+        let limit = if room.is_some() {
+            Room::limit(&self.cfg.nickname)
+        } else {
+            limit
+        };
+        let warning = if editor.rejected {
             self.t("composer.rejected")
-        } else if self.editor.text.len() > limit {
+        } else if editor.text.len() > limit {
             self.t("composer.too_long")
         } else {
             String::new()
@@ -734,7 +840,7 @@ impl App {
                         "label.input"
                     }),
                 ),
-                ("used", &self.editor.text.len().to_string()),
+                ("used", &editor.text.len().to_string()),
                 ("limit", &limit.to_string()),
                 ("warning", &warning),
             ],
@@ -762,6 +868,82 @@ impl App {
                 area.y + 1 + (cursor_row - input_scroll) as u16,
             ));
         }
+    }
+    fn draw_nearby(
+        &self,
+        f: &mut ratatui::Frame,
+        area: Rect,
+        base: Style,
+        accent: Style,
+        muted: Style,
+    ) {
+        let parts = Layout::vertical([
+            Constraint::Length(4),
+            Constraint::Min(3),
+            Constraint::Length(4),
+        ])
+        .split(area);
+        let Some(room) = &self.room else {
+            return;
+        };
+        let status = self.fmt(
+            "mesh.nodes",
+            &[("count", &room.neighbors.len().to_string())],
+        );
+        f.render_widget(
+            Paragraph::new(format!(
+                "{} · {}\n{}",
+                self.t(room.phase),
+                status,
+                self.t("mesh.public")
+            ))
+            .style(muted)
+            .wrap(Wrap { trim: false }),
+            parts[0],
+        );
+        let mut lines = Vec::new();
+        let mut day = String::new();
+        for message in &room.messages {
+            let stamp = crate::iso(message.time);
+            let date = stamp.get(..10).unwrap_or(&stamp);
+            if day != date {
+                date.clone_into(&mut day);
+                lines.push(Line::styled(format!("{date} UTC"), accent));
+            }
+            let author = if message.author.is_empty() {
+                self.t("chat.you")
+            } else {
+                safe(&message.author)
+            };
+            lines.push(Line::styled(
+                format!(
+                    "{}  {} · {}",
+                    author,
+                    stamp.get(11..16).unwrap_or(&stamp),
+                    self.t(message.state)
+                ),
+                muted,
+            ));
+            lines.extend(
+                safe(&message.text)
+                    .split('\n')
+                    .map(|text| Line::styled(text.to_owned(), base)),
+            );
+            lines.push(Line::raw(""));
+        }
+        let width = parts[1].width.max(1) as usize;
+        let height: usize = lines
+            .iter()
+            .map(|line| line.width().max(1).div_ceil(width))
+            .sum();
+        let offset = height.saturating_sub(parts[1].height as usize + self.scroll as usize);
+        f.render_widget(
+            Paragraph::new(lines)
+                .wrap(Wrap { trim: false })
+                .scroll((offset.min(u16::MAX as usize) as u16, 0)),
+            parts[1],
+        );
+        self.draw_composer(f, parts[2], base, accent, muted);
     }
     fn draw(&self, f: &mut ratatui::Frame) {
         let area = f.area();
@@ -856,8 +1038,9 @@ impl App {
         );
         let nav = [
             ("chats", "1"),
-            ("nearby", "2"),
+            ("public", "2"),
             ("transfers", "3"),
+            ("nearby", "4"),
             ("help", "?"),
         ]
         .into_iter()
@@ -886,7 +1069,9 @@ impl App {
         let ids = self.ids();
         let selected = self.current();
         let peer = selected.as_ref().and_then(|id| self.peers.get(id));
-        if matches!(self.view.as_str(), "chats" | "nearby") && ids.is_empty() {
+        if self.view == "public" {
+            self.draw_nearby(f, center, base, accent, muted);
+        } else if matches!(self.view.as_str(), "chats" | "nearby") && ids.is_empty() {
             let welcome = Text::from(vec![
                 Line::styled(self.t("empty.title"), base.bold()),
                 Line::raw(""),
@@ -1033,12 +1218,18 @@ impl App {
                     chatrows[0],
                 );
                 let mut lines = vec![];
+                let mut day = String::new();
                 for m in self.messages.iter().filter(|m| {
                     Some(&m.peer) == selected.as_ref()
                         && (self.search.is_empty() || m.body.contains(&self.search))
                 }) {
                     let who = self.t(if m.outgoing { "chat.you" } else { "chat.peer" });
                     let timestamp = crate::iso(m.time);
+                    let date = timestamp.get(..10).unwrap_or(&timestamp);
+                    if day != date {
+                        date.clone_into(&mut day);
+                        lines.push(Line::styled(format!("{date} UTC"), accent));
+                    }
                     lines.push(Line::styled(
                         format!(
                             "{}  {} UTC · {}",
@@ -1549,6 +1740,8 @@ pub fn run(
         .map(|p| (p.id.clone(), p))
         .collect();
     let messages = store.lock().unwrap().history(None)?;
+    let activity = store.lock().unwrap().activity()?;
+    let mesh_state = store.lock().unwrap().path.join("Mesh");
     let files = store
         .lock()
         .unwrap()
@@ -1563,6 +1756,9 @@ pub fn run(
         connections: HashMap::new(),
         ready: Default::default(),
         text_limits: Default::default(),
+        activity,
+        pending_text: None,
+        room: Some(Room::start(mesh_state)),
         selected: 0,
         selection: None,
         focus: 0,
@@ -1657,6 +1853,18 @@ pub fn run(
     let mut dirty = true;
     let outcome = (|| -> Result<()> {
         loop {
+            if let Some(room) = &mut app.room {
+                dirty |= room.poll();
+            }
+            if app
+                .pending_text
+                .as_ref()
+                .is_some_and(|(_, _, _, since)| since.elapsed() >= Duration::from_secs(12))
+            {
+                app.pending_text.take();
+                app.status = app.t("mesh.unconfirmed");
+                dirty = true;
+            }
             if app.listen_request {
                 app.listen_request = false;
                 advertising.take();
@@ -1830,13 +2038,13 @@ pub fn run(
                                 }
                                 KeyCode::Char('j') => {
                                     app.focus = 2;
-                                    app.editor.insert("\n");
+                                    app.active_editor().insert("\n");
                                 }
                                 KeyCode::Char('l') => {
                                     app.focus = 2;
                                     app.view = "chats".into();
                                 }
-                                KeyCode::Char('u') => app.editor = Editor::default(),
+                                KeyCode::Char('u') => *app.active_editor() = Editor::default(),
                                 _ => {}
                             }
                             return Ok(false);
@@ -1870,11 +2078,14 @@ pub fn run(
                                     app.view = "chats".into();
                                 }
                             }
-                            KeyCode::Char('1' | '2' | '3') if app.focus != 2 && !app.palette => {
+                            KeyCode::Char('1' | '2' | '3' | '4')
+                                if app.focus != 2 && !app.palette =>
+                            {
                                 let action = match k.code {
                                     KeyCode::Char('1') => "chats",
-                                    KeyCode::Char('2') => "scan",
-                                    _ => "transfers",
+                                    KeyCode::Char('2') => "public",
+                                    KeyCode::Char('3') => "transfers",
+                                    _ => "scan",
                                 };
                                 app.execute(&runtime, action)?;
                             }
@@ -1928,12 +2139,12 @@ pub fn run(
                                 }
                             }
                             KeyCode::Up | KeyCode::Char('k') if app.focus == 0 => {
-                                app.switch(app.selected.saturating_sub(1))?
+                                app.switch(app.selected_index().saturating_sub(1))?
                             }
                             KeyCode::Down | KeyCode::Char('j') if app.focus == 0 => app.switch(
-                                (app.selected + 1).min(app.ids().len().saturating_sub(1)),
+                                (app.selected_index() + 1).min(app.ids().len().saturating_sub(1)),
                             )?,
-                            KeyCode::Enter if app.focus == 0 => {
+                            KeyCode::Enter if app.focus == 0 && app.view != "public" => {
                                 if let Some(id) = app.current() {
                                     if !app.ready.contains(&id) {
                                         app.connect(&runtime, &id)?;
@@ -1945,7 +2156,7 @@ pub fn run(
                             KeyCode::PageUp => app.page(true),
                             KeyCode::PageDown => app.page(false),
                             KeyCode::Enter if k.modifiers.contains(KeyModifiers::ALT) => {
-                                app.editor.insert("\n")
+                                app.active_editor().insert("\n")
                             }
                             KeyCode::Enter => {
                                 let text = app.editor.text.clone();
@@ -1956,26 +2167,28 @@ pub fn run(
                                         return Ok(true);
                                     }
                                 } else {
-                                    crate::wire::text_valid_limit(
-                                        &text,
-                                        app.current()
-                                            .and_then(|id| app.text_limits.get(&id).copied())
-                                            .unwrap_or(crate::wire::LEGACY_TEXT),
-                                    )?;
-                                    app.command(Command::Text(text))?;
-                                    app.editor = Editor::default();
-                                    if let Some(id) = app.current() {
-                                        app.store.lock().unwrap().save_draft(&id, "")?;
+                                    if app.view == "public" {
+                                        if let Some(room) = &mut app.room {
+                                            room.send(&app.cfg.nickname)?;
+                                        }
+                                        app.scroll = 0;
+                                    } else {
+                                        app.send_text(&runtime, &text)?;
                                     }
                                 }
                             }
-                            KeyCode::Char(c) if app.focus == 2 => app.editor.insert(&c.to_string()),
-                            KeyCode::Left => app.editor.left(),
-                            KeyCode::Right => app.editor.right(),
-                            KeyCode::Backspace => app.editor.backspace(),
-                            KeyCode::Delete => app.editor.delete(),
-                            KeyCode::Home => app.editor.cursor = 0,
-                            KeyCode::End => app.editor.cursor = app.editor.text.len(),
+                            KeyCode::Char(c) if app.focus == 2 => {
+                                app.active_editor().insert(&c.to_string())
+                            }
+                            KeyCode::Left => app.active_editor().left(),
+                            KeyCode::Right => app.active_editor().right(),
+                            KeyCode::Backspace => app.active_editor().backspace(),
+                            KeyCode::Delete => app.active_editor().delete(),
+                            KeyCode::Home => app.active_editor().cursor = 0,
+                            KeyCode::End => {
+                                let editor = app.active_editor();
+                                editor.cursor = editor.text.len();
+                            }
                             _ => {}
                         }
                         Ok(false)
@@ -1991,7 +2204,7 @@ pub fn run(
                 }
                 InputEvent::Paste(s) => {
                     app.focus = 2;
-                    app.editor.insert(&s);
+                    app.active_editor().insert(&s);
                 }
                 _ => {}
             }
@@ -2063,6 +2276,9 @@ mod render_tests {
             connections: HashMap::new(),
             ready: Default::default(),
             text_limits: Default::default(),
+            activity: Default::default(),
+            pending_text: None,
+            room: None,
             selected: 0,
             selection: Some(peer.id.clone()),
             focus: 2,

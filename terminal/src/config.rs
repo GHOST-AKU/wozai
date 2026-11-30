@@ -25,7 +25,7 @@ impl Default for Config {
             receive_dir: dirs::download_dir()
                 .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
                 .join("NearbyIM Terminal"),
-            lan_listen: false,
+            lan_listen: true,
             auto_receive_trusted: false,
             listen: "0.0.0.0:47832".into(),
             theme: "midnight".into(),

@@ -20,7 +20,7 @@ public sealed partial class MainWindow
         _nearbyRefreshPending = false;
         _page.Children.Clear();
         var body = Stack(22); body.MaxWidth = 930; body.HorizontalAlignment = HorizontalAlignment.Stretch; body.Margin = new Thickness(30, 20, 30, 30);
-        body.Children.Add(Heading(T("nearby")));
+        body.Children.Add(Heading(T("devices")));
         body.Children.Add(Text(T("nearbySummary"), 14, true));
         var connection = Stack(14);
         var top = new Grid(); top.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) }); top.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -36,10 +36,11 @@ public sealed partial class MainWindow
             var row = new Grid { ColumnSpacing = 14 };
             row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) }); row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             var labels = Stack(4); labels.Children.Add(Text(label, 15)); labels.Children.Add(Text(explanation, 12, true)); row.Children.Add(labels);
-            var toggle = new ToggleSwitch { IsOn = listening, OnContent = T("receiving"), OffContent = T("off"), VerticalAlignment = VerticalAlignment.Center };
-            AutomationProperties.SetName(toggle, label + " " + T("receive")); AutomationProperties.SetAutomationId(toggle, mode == "lan" ? "LanListening" : "BluetoothListening");
-            toggle.Toggled += (_, _) => Run(() => Call("listen", new { mode, enabled = toggle.IsOn }));
-            Grid.SetColumn(toggle, 1); row.Children.Add(toggle); radio.Children.Add(row);
+            var state = Text(T(listening ? "autoReceiving" : "receiverUnavailable"), 12, true);
+            state.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(state, 1);
+            row.Children.Add(state);
+            radio.Children.Add(row);
             var actions = Row();
             actions.Children.Add(Command(T(searching ? "stopSearch" : "searchDevices"), searching ? "stopSearch" : "search", new { mode }, searching ? "\uE71A" : "\uE721"));
             if (mode == "bluetooth") actions.Children.Add(Button(T("bluetoothSettings"), () => Run(async () => { await Launcher.LaunchUriAsync(new Uri("ms-settings:bluetooth")); }), "\uE713"));

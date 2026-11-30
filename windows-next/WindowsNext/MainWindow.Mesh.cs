@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Windows.System;
 using WoZai.Next.Mesh;
+using WoZai.Next.Services;
 
 namespace WoZai.Next;
 
@@ -13,8 +14,8 @@ public sealed partial class MainWindow
     private ScrollViewer? _meshScroll;
     private TextBlock? _meshStatus;
     private TextBox? _meshInput;
-    private Button? _meshSend, _meshToggle;
-    private ToggleSwitch? _meshRelay;
+    private Button? _meshSend, _meshPresence;
+    private MeshMessage[] _renderedMesh = [];
     private string _meshDraft = "";
     private bool _meshSending;
     private void InitializeMesh()
@@ -29,21 +30,10 @@ public sealed partial class MainWindow
         pane.RowDefinitions.Add(new() { Height = new GridLength(1,GridUnitType.Star) });
         pane.RowDefinitions.Add(new() { Height = GridLength.Auto });
         var body = Stack(16); pane.Children.Add(body);
-        body.Children.Add(Heading(T("mesh")));
+        body.Children.Add(Heading(T("nearby")));
+        _renderedMesh = [];
         body.Children.Add(Text(T("meshPublic"), 13, true));
         _meshStatus = Text("", 14); body.Children.Add(_meshStatus);
-        var controls = Row();
-        _meshToggle = Button(T("meshStart"), () => Run(async () => {
-            if (_mesh is null) return;
-            if (_mesh.Running || _mesh.Starting) await _mesh.StopAsync(); else await _mesh.StartAsync();
-        }), id: "MeshStartStop");
-        controls.Children.Add(_meshToggle);
-        controls.Children.Add(Button(T("bluetoothSettings"), () => Run(async () => { await Launcher.LaunchUriAsync(new Uri("ms-settings:bluetooth")); })));
-        _meshRelay = new ToggleSwitch { Header = T("meshRelay"), OnContent = T("meshRelayOn"), OffContent = T("meshRelayOff") };
-        AutomationProperties.SetAutomationId(_meshRelay, "MeshRelay");
-        _meshRelay.Toggled += (_, _) => { if (_mesh?.Running == true && _meshRelay.IsOn != _mesh.Relay) Run(() => _mesh.RelayAsync(_meshRelay.IsOn)); };
-        controls.Children.Add(_meshRelay); body.Children.Add(controls);
-        body.Children.Add(Text(T("meshRelayHint"), 12, true));
         _meshMessages = Stack(12);
         _meshScroll = new ScrollViewer { Content = _meshMessages, Margin = new Thickness(0,16,0,16), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Grid.SetRow(_meshScroll,1); pane.Children.Add(_meshScroll);
@@ -51,9 +41,20 @@ public sealed partial class MainWindow
         _meshInput = new TextBox { Text = _meshDraft, PlaceholderText = T("meshInput"), AcceptsReturn = true, MaxLength = 4096, MinHeight = 72, MaxHeight = 160, TextWrapping = TextWrapping.Wrap };
         AutomationProperties.SetAutomationId(_meshInput, "MeshInput");
         _meshInput.TextChanged += (_, _) => { _meshDraft = _meshInput.Text; UpdateMeshControls(); };
+        _meshInput.KeyDown += (_, e) => {
+            if (e.Key == VirtualKey.Enter &&
+                (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) & Windows.UI.Core.CoreVirtualKeyStates.Down) == 0) {
+                e.Handled = true;
+                if (_meshSend?.IsEnabled == true) Run(SendMeshAsync);
+            }
+        };
         footer.Children.Add(_meshInput);
+        var actions = Row();
+        var input = _meshInput;
+        actions.Children.Add(Button(T("emoji"), () => ShowEmoji(input), id: "MeshEmoji"));
         _meshSend = Button(T("send"), () => Run(SendMeshAsync), id: "MeshSend");
-        footer.Children.Add(_meshSend);
+        actions.Children.Add(_meshSend);
+        footer.Children.Add(actions);
         AutomationProperties.SetAutomationId(pane, "MeshPage"); _page.Children.Add(pane);
         UpdateMesh();
     }
@@ -62,30 +63,51 @@ public sealed partial class MainWindow
         if (_mesh is null || _meshSending) return;
         var text = _meshDraft; _meshSending = true; UpdateMeshControls();
         try {
-            await _mesh.SendAsync(text);
+            await _mesh.SendAsync(text, _state.Nickname);
             if (_meshDraft == text) { _meshDraft = ""; if (_meshInput is not null) _meshInput.Text = ""; }
         } catch { ShowNotice(T("meshSendFailed")); } finally { _meshSending = false; UpdateMeshControls(); }
     }
     private void UpdateMeshControls()
     {
         if (_tab != "mesh" || _mesh is null) return;
-        if (_meshSend is not null) _meshSend.IsEnabled = _mesh.Running && !_meshSending && !string.IsNullOrWhiteSpace(_meshDraft) && System.Text.Encoding.UTF8.GetByteCount(_meshDraft) <= 2048;
+        if (_meshSend is not null) _meshSend.IsEnabled = _mesh.Running && !_meshSending && TextInput.CanSend(_meshDraft, MeshClient.BodyLimit(_state.Nickname));
     }
     private void UpdateMesh()
     {
+        if (_meshPresence is not null)
+        {
+            _meshPresence.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6,
+                Children = { new FontIcon { Glyph = "\uE701", FontSize = 16 }, Text(_mesh?.Neighbors.ToString() ?? "0", 13) } };
+        }
         if (_tab != "mesh" || _mesh is null || _meshStatus is null || _meshMessages is null) return;
-        _meshStatus.Text = (_mesh.Error.Length > 0 ? T(_mesh.Error) : T(_mesh.Starting ? "meshStarting" : _mesh.Running ? "meshLooking" : "meshOff")) + " · " + T("meshNeighbors") + ": " + _mesh.Neighbors;
-        if (_meshToggle is not null) _meshToggle.Content = T(_mesh.Running || _mesh.Starting ? "meshStop" : "meshStart");
-        if (_meshRelay is not null) { _meshRelay.IsEnabled = _mesh.Running; _meshRelay.IsOn = _mesh.Relay; }
+        _meshStatus.Text = (_mesh.Error.Length > 0 ? T(_mesh.Error) : T(_mesh.Starting ? "meshStarting" : _mesh.Running ? "meshLooking" : "meshOff"))
+            + " · " + T("meshNeighbors") + " " + _mesh.Neighbors
+            + (_mesh.Running ? " · " + T("lan") + (_mesh.BluetoothAvailable ? " + " + T("bluetooth") : "") : "");
+        UpdateMeshControls();
+        if (_meshMessages.Children.Count > 0 && _renderedMesh.SequenceEqual(_mesh.Messages)) return;
+        _renderedMesh = _mesh.Messages.ToArray();
         bool follow = _meshScroll is null || _meshScroll.ScrollableHeight - _meshScroll.VerticalOffset < 32;
         _meshMessages.Children.Clear();
-        foreach (var message in _mesh.Messages) {
-            var content = Stack(5); content.Children.Add(Text(message.Own ? T("meshMe") : T("meshPeer"),12,true));
+        DateTime? day = null;
+        foreach (var message in _renderedMesh) {
+            if (day != message.Time.Date)
+            {
+                day = message.Time.Date;
+                _meshMessages.Children.Add(DateHeading(day.Value));
+            }
+            var content = Stack(5);
+            content.Children.Add(Text((message.Own ? T("meshMe") : message.Nickname) + " · " + message.Time.ToString("t"), 12, true));
             var text = Text(message.Body,15); text.IsTextSelectionEnabledCompat(); content.Children.Add(text);
-            content.Children.Add(Text(T(message.State),12,true)); _meshMessages.Children.Add(Card(content));
+            if (message.Own) content.Children.Add(Text(T(message.State), 12, true));
+            var bubble = Card(content);
+            bubble.HorizontalAlignment = message.Own ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            _meshMessages.Children.Add(bubble);
         }
-        if (_mesh.Messages.Count == 0) _meshMessages.Children.Add(Text(T("meshEmpty"),14,true));
-        if (follow && _meshScroll is not null) DispatcherQueue.TryEnqueue(() => { _meshScroll.UpdateLayout(); _meshScroll.ChangeView(null,_meshScroll.ScrollableHeight,null); });
-        UpdateMeshControls();
+        if (_renderedMesh.Length == 0) _meshMessages.Children.Add(Text(T("meshEmpty"),14,true));
+        if (follow && _meshScroll is { } viewport) DispatcherQueue.TryEnqueue(() => {
+            if (!ReferenceEquals(_meshScroll, viewport) || _tab != "mesh") return;
+            viewport.UpdateLayout();
+            viewport.ChangeView(null, viewport.ScrollableHeight, null, true);
+        });
     }
 }

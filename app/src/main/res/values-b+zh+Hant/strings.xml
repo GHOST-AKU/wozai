@@ -376,6 +376,18 @@
     <string name="local_address" formatted="false">"本機位址"</string>
     <string name="local_address_only" formatted="false">"僅支援區域網路 IP 位址。"</string>
     <string name="local_history_disconnected" formatted="false">"未連線 · 本機記錄"</string>
+    <string name="mesh_expired" formatted="false">"已過期，未確認送達"</string>
+    <string name="mesh_handed" formatted="false">"已交鄰居，未確認全網送達"</string>
+    <string name="mesh_input" formatted="false">"公開訊息"</string>
+    <string name="mesh_looking" formatted="false">"正在自動尋找或連線附近節點"</string>
+    <string name="mesh_me" formatted="false">"我"</string>
+    <string name="mesh_off" formatted="false">"附近暫不可用"</string>
+    <string name="mesh_public" formatted="false">"附近裝置可以閱讀公開訊息。自動轉送，應用程式執行期間保留最近 200 則訊息。"</string>
+    <string name="mesh_queued" formatted="false">"本機已排隊"</string>
+    <string name="mesh_received" formatted="false">"已驗證的公共訊息"</string>
+    <string name="mesh_send_failed" formatted="false">"傳送未確認，訊息草稿已保留。"</string>
+    <string name="mesh_starting" formatted="false">"正在啟動附近…"</string>
+    <string name="mesh_stopped" formatted="false">"已停止，未確認送達"</string>
     <string name="message_date" formatted="false">"{0,date,long}"</string>
     <string name="message_incomplete" formatted="false">"這則訊息尚未編輯完整，請繼續輸入。"</string>
     <string name="message_queue_full" formatted="false">"訊息處理佇列已滿，請重新連線。"</string>

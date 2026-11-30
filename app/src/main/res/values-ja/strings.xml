@@ -376,6 +376,18 @@
     <string name="local_address" formatted="false">"自分のアドレス"</string>
     <string name="local_address_only" formatted="false">"LAN の IP アドレスのみ利用できます。"</string>
     <string name="local_history_disconnected" formatted="false">"未接続 · ローカル履歴"</string>
+    <string name="mesh_expired" formatted="false">"期限切れ・到達未確認"</string>
+    <string name="mesh_handed" formatted="false">"隣接ノードへ転送済み・全体への到達は未確認"</string>
+    <string name="mesh_input" formatted="false">"公開メッセージ"</string>
+    <string name="mesh_looking" formatted="false">"近くのノードを自動検出・接続中"</string>
+    <string name="mesh_me" formatted="false">"自分"</string>
+    <string name="mesh_off" formatted="false">"近くは利用できません"</string>
+    <string name="mesh_public" formatted="false">"近くのデバイスは公開メッセージを読めます。自動で中継し、アプリの実行中は直近200件を保持します。"</string>
+    <string name="mesh_queued" formatted="false">"この端末で送信待ち"</string>
+    <string name="mesh_received" formatted="false">"検証済みの公開メッセージ"</string>
+    <string name="mesh_send_failed" formatted="false">"送信未確認。下書きは保存されています。"</string>
+    <string name="mesh_starting" formatted="false">"近くを起動中…"</string>
+    <string name="mesh_stopped" formatted="false">"停止済み・到達未確認"</string>
     <string name="message_date" formatted="false">"{0,date,long}"</string>
     <string name="message_incomplete" formatted="false">"入力を完了してから送信してください。"</string>
     <string name="message_queue_full" formatted="false">"メッセージの処理待ちが上限に達しました。再接続してください。"</string>

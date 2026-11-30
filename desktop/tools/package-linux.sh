@@ -16,7 +16,8 @@ locales=$(python3 -c 'import json; print(",".join(x["tag"] for x in json.load(op
 case $(uname -m) in x86_64) architecture=x64; deb_arch=amd64;; aarch64) architecture=arm64; deb_arch=arm64;; *) echo 'Unsupported Linux architecture.' >&2; exit 1;; esac
 mkdir -p build/package-input build/package
 rm -rf build/package-input/* build/package/NearbyIM
-cp build/lib/*.jar build/lib/libwozai_bluetooth.so build/package-input/
+cargo build --manifest-path ../mesh/Cargo.toml --locked --release
+cp build/lib/*.jar build/lib/libwozai_bluetooth.so ../mesh/target/release/mesh-lab build/package-input/
 # Constant-pool sharing raised Idle/Connected RSS in the matched Linux trials
 # (docs/performance.md). Keep modules uncompressed; tar/deb still compress them.
 jpackage --type app-image --name NearbyIM --app-version "$native_version" --vendor GHOST-AKU \
@@ -34,6 +35,8 @@ cp ../docs/linux-verification.md "$image/linux-verification.md"
 # runtime requirements must participate in apt dependencies, not just a report.
 native_dependencies=$(python3 tools/linux-runtime-dependencies.py "$image")
 cp -R ../licenses "$image/"
+cp ../mesh/THIRD_PARTY.md "$image/licenses/MESH-THIRD-PARTY.md"
+cp -R ../mesh/vendor-licenses "$image/licenses/mesh"
 cp ../docs/licenses/material-icons-LICENSE.txt "$image/licenses/"
 mkdir -p "$image/share/icons"
 cp -R assets/icons/linux/hicolor "$image/share/icons/"

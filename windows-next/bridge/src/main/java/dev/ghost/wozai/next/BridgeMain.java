@@ -281,10 +281,11 @@ public final class BridgeMain implements AutoCloseable {
 
     private Object send(JsonObject args) throws Exception {
         String peer = requireSelected(args), text = required(args, "text");
-        requireReady(peer);
         if (text.isBlank()) throw localized("emptyMessage");
         String draft = await(client.draft(peer));
-        boolean sent = await(client.send(text));
+        String endpoint = lanPeers.values().stream().filter(discovered -> discovered.id().equals(peer))
+                .map(LanDiscovery.Nearby::endpoint).findFirst().orElse("");
+        boolean sent = await(client.sendWhenReady(peer, text, endpoint));
         if (!sent) throw localized("notConnected");
         // Only the exact draft submitted by this send is cleared, after the kernel's durable save.
         if (draft.equals(text) && await(client.draft(peer)).equals(text)) await(client.draft(peer, ""));

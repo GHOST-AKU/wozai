@@ -376,6 +376,18 @@
     <string name="local_address" formatted="false">"내 주소"</string>
     <string name="local_address_only" formatted="false">"LAN IP 주소만 지원합니다."</string>
     <string name="local_history_disconnected" formatted="false">"연결 안 됨 · 로컬 기록"</string>
+    <string name="mesh_expired" formatted="false">"만료됨; 전달 미확인"</string>
+    <string name="mesh_handed" formatted="false">"이웃에게 전달됨; 전체 전달 미확인"</string>
+    <string name="mesh_input" formatted="false">"공개 메시지"</string>
+    <string name="mesh_looking" formatted="false">"주변 노드 자동 검색 및 연결 중"</string>
+    <string name="mesh_me" formatted="false">"나"</string>
+    <string name="mesh_off" formatted="false">"주변을 사용할 수 없음"</string>
+    <string name="mesh_public" formatted="false">"주변 기기가 공개 메시지를 읽을 수 있습니다. 자동으로 중계하며 앱을 실행하는 동안 최근 메시지 200개를 보관합니다."</string>
+    <string name="mesh_queued" formatted="false">"이 기기에서 대기 중"</string>
+    <string name="mesh_received" formatted="false">"검증된 공개 메시지"</string>
+    <string name="mesh_send_failed" formatted="false">"전송 미확인. 입력한 메시지는 유지됩니다."</string>
+    <string name="mesh_starting" formatted="false">"주변 시작 중…"</string>
+    <string name="mesh_stopped" formatted="false">"중지됨; 전달 미확인"</string>
     <string name="message_date" formatted="false">"{0,date,long}"</string>
     <string name="message_incomplete" formatted="false">"입력을 완료한 후 전송하세요."</string>
     <string name="message_queue_full" formatted="false">"메시지 처리 대기열이 가득 찼습니다. 다시 연결하세요."</string>

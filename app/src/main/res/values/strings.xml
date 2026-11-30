@@ -376,6 +376,18 @@
     <string name="local_address" formatted="false">"My addresses"</string>
     <string name="local_address_only" formatted="false">"Only local network IP addresses are supported."</string>
     <string name="local_history_disconnected" formatted="false">"Disconnected · Local history"</string>
+    <string name="mesh_expired" formatted="false">"Expired; delivery unconfirmed"</string>
+    <string name="mesh_handed" formatted="false">"Handed to a neighbor; network delivery unconfirmed"</string>
+    <string name="mesh_input" formatted="false">"Public message"</string>
+    <string name="mesh_looking" formatted="false">"Automatically finding and connecting nearby nodes"</string>
+    <string name="mesh_me" formatted="false">"Me"</string>
+    <string name="mesh_off" formatted="false">"Nearby unavailable"</string>
+    <string name="mesh_public" formatted="false">"Nearby devices can read public messages. Relay is automatic. The last 200 messages are available while the app is open."</string>
+    <string name="mesh_queued" formatted="false">"Queued locally"</string>
+    <string name="mesh_received" formatted="false">"Verified public message"</string>
+    <string name="mesh_send_failed" formatted="false">"Send unconfirmed. Your draft is retained."</string>
+    <string name="mesh_starting" formatted="false">"Starting Nearby…"</string>
+    <string name="mesh_stopped" formatted="false">"Stopped; delivery unconfirmed"</string>
     <string name="message_date" formatted="false">"{0,date,long}"</string>
     <string name="message_incomplete" formatted="false">"Finish editing this message before sending."</string>
     <string name="message_queue_full" formatted="false">"The message queue is full. Connect again."</string>

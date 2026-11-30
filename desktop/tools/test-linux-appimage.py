@@ -110,6 +110,9 @@ def main():
             assert (extracted / "usr/licenses/AppImage-runtime-LICENSE.txt").is_file()
             assert (extracted / "usr/lib/runtime/legal/java.base/LICENSE").is_file()
             assert (extracted / "usr/lib/app/libwozai_bluetooth.so").is_file()
+            mesh = extracted / "usr/lib/app/mesh-lab"
+            assert mesh.is_file() and os.access(mesh, os.X_OK), "Bundled Nearby engine missing"
+            assert (extracted / "usr/licenses/MESH-THIRD-PARTY.md").is_file()
             shutil.copyfile(extracted / "usr/runtime-requirements.txt", BUILD / "linux-appimage-runtime-requirements.txt")
             # Reuse the production encrypted LAN/consent/storage regression with
             # the extracted AppImage's JVM and JARs, never the build-host JDK.
@@ -135,6 +138,7 @@ def main():
                 identity = profile / "identity.properties"
                 smoke.await_condition(identity.is_file, "AppImage did not create an XDG identity")
                 before = identity.read_bytes()
+                smoke.await_condition((profile / "Mesh/identity.seed").is_file, "AppImage did not start its Nearby engine")
                 assert stat.S_IMODE(profile.stat().st_mode) == 0o700
                 assert stat.S_IMODE(identity.stat().st_mode) == 0o600
                 report = profile / "text-rendering.txt"

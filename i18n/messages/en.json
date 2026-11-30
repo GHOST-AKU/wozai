@@ -577,5 +577,17 @@
   "messageSendFailed": "Send failed",
   "read": "Read",
   "readReceipts": "Read receipts",
-  "readReceiptsSummary": "When both people enable this, visible messages send read receipts. Turning this off stops sending and receiving new read receipts. Previously confirmed receipts stay in history."
+  "readReceiptsSummary": "When both people enable this, visible messages send read receipts. Turning this off stops sending and receiving new read receipts. Previously confirmed receipts stay in history.",
+  "meshPublic": "Nearby devices can read public messages. Relay is automatic. The last 200 messages are available while the app is open.",
+  "meshLooking": "Automatically finding and connecting nearby nodes",
+  "meshStarting": "Starting Nearby…",
+  "meshOff": "Nearby unavailable",
+  "meshInput": "Public message",
+  "meshSendFailed": "Send unconfirmed. Your draft is retained.",
+  "meshQueued": "Queued locally",
+  "meshHanded": "Handed to a neighbor; network delivery unconfirmed",
+  "meshExpired": "Expired; delivery unconfirmed",
+  "meshStopped": "Stopped; delivery unconfirmed",
+  "meshReceived": "Verified public message",
+  "meshMe": "Me"
 }

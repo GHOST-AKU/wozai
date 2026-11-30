@@ -1,4 +1,4 @@
-//! Optional LAN DNS-SD runs in a separate Linux process with an address-space limit.
+//! Optional LAN DNS-SD runs in a separate process with a memory limit.
 //! Discovery only produces untrusted addresses; peer possession is checked by the handshake.
 use anyhow::{Result, bail};
 use std::{
@@ -9,21 +9,23 @@ use std::{
     thread,
 };
 
+pub const WORKER_COMMAND: &str = "discovery-worker";
+
 pub struct Discovery {
     child: Child,
     events: Receiver<SocketAddr>,
 }
 impl Discovery {
     pub fn start(port: u16) -> Result<Self> {
-        if !cfg!(target_os = "linux") {
+        if !cfg!(any(target_os = "linux", windows)) {
             bail!(
-                "bounded discovery currently requires Linux; use native discovery candidates on other platforms"
+                "bounded discovery requires Linux or Windows; use native discovery candidates on other platforms"
             );
         }
         let mut child = Command::new(std::env::current_exe()?)
-            .arg("discovery-worker")
+            .arg(WORKER_COMMAND)
             .arg(port.to_string())
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
@@ -74,25 +76,64 @@ pub fn worker(port: u16) -> Result<()> {
     if port == 0 {
         bail!("discovery_port");
     }
-    #[cfg(not(target_os = "linux"))]
-    bail!("bounded discovery requires Linux");
-    #[cfg(target_os = "linux")]
-    linux_worker(port)
+    #[cfg(not(any(target_os = "linux", windows)))]
+    bail!("bounded discovery requires Linux or Windows");
+    #[cfg(any(target_os = "linux", windows))]
+    {
+        let _limit = limit_worker_memory()?;
+        // The only writer belongs to the parent; close promptly on parent exit.
+        thread::spawn(|| {
+            let mut sentinel = [0];
+            let _ = std::io::stdin().read(&mut sentinel);
+            std::process::exit(0);
+        });
+        advertise(port)
+    }
 }
 
 #[cfg(target_os = "linux")]
-fn linux_worker(port: u16) -> Result<()> {
-    use std::time::{Duration, Instant};
-    {
-        // mdns-sd has dynamic caches; the OS limit isolates that upstream allocation surface.
-        let limit = libc::rlimit {
-            rlim_cur: 96 * 1024 * 1024,
-            rlim_max: 96 * 1024 * 1024,
-        };
-        if unsafe { libc::setrlimit(libc::RLIMIT_AS, &limit) } != 0 {
-            bail!("discovery memory limit unavailable");
-        }
+fn limit_worker_memory() -> Result<()> {
+    let limit = libc::rlimit {
+        rlim_cur: 96 * 1024 * 1024,
+        rlim_max: 96 * 1024 * 1024,
+    };
+    if unsafe { libc::setrlimit(libc::RLIMIT_AS, &limit) } != 0 {
+        bail!("discovery memory limit unavailable");
     }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn limit_worker_memory() -> Result<std::os::windows::io::OwnedHandle> {
+    use std::{mem, os::windows::io::FromRawHandle, ptr};
+    use windows_sys::Win32::System::{JobObjects::*, Threading::GetCurrentProcess};
+    // Fail closed if the host forbids nested jobs. The UI and transport are independent.
+    unsafe {
+        let job = CreateJobObjectW(ptr::null(), ptr::null());
+        if job.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let owner = std::os::windows::io::OwnedHandle::from_raw_handle(job);
+        let mut limit = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+        limit.ProcessMemoryLimit = 96 * 1024 * 1024;
+        if SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            (&limit as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            mem::size_of_val(&limit) as u32,
+        ) == 0
+            || AssignProcessToJobObject(job, GetCurrentProcess()) == 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(owner)
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn advertise(port: u16) -> Result<()> {
+    use std::time::{Duration, Instant};
     let daemon = mdns_sd::ServiceDaemon::new()?;
     let instance = format!("mesh-{}", crate::protocol::nonce());
     let service_type = "_nearby-mesh._tcp.local.";
@@ -135,6 +176,18 @@ fn linux_worker(port: u16) -> Result<()> {
     let _ = daemon.unregister(&own);
     let _ = daemon.shutdown();
     Ok(())
+}
+
+/// Only accept IPv4 peers on a directly attached subnet in discovery mode.
+pub fn local_peer(ip: std::net::IpAddr, interfaces: &[if_addrs::Interface]) -> bool {
+    let std::net::IpAddr::V4(ip) = ip else {
+        return false;
+    };
+    ip.is_loopback()
+        || interfaces.iter().any(|interface| match &interface.addr {
+            if_addrs::IfAddr::V4(v4) => on_link(ip, v4.ip, v4.netmask),
+            _ => false,
+        })
 }
 
 pub fn on_link(

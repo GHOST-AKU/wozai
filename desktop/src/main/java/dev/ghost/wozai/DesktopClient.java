@@ -41,6 +41,9 @@ public final class DesktopClient implements AutoCloseable {
     private volatile DesktopBluetooth.Connection connectingBluetooth;
     private volatile DesktopBluetooth.Server bluetoothServer;
     private String connectingPeer;
+    private PendingText pendingText;
+    private record PendingText(String peerId, String root, String text, CompletableFuture<Boolean> result) { }
+
     private long generation;
     private volatile Session current;
     private Listening listening;
@@ -121,7 +124,7 @@ public final class DesktopClient implements AutoCloseable {
     }
     public CompletableFuture<Listening> listen() {
         return submit(() -> {
-            stopServer();
+            if (listening != null) return listening;
             ServerSocket opened = new ServerSocket(0); server = opened;
             listening = new Listening(opened.getLocalPort(), lanEndpoints(opened.getLocalPort()));
             daemon(() -> {
@@ -159,28 +162,32 @@ public final class DesktopClient implements AutoCloseable {
         if (previous != null) try { previous.close(); } catch (IOException ignored) { }
     }
     public CompletableFuture<Void> connect(String text, String expectedId) {
-        final String canonicalId = expectedId == null ? null : DesktopStore.uuid(expectedId);
-        if(text.startsWith("bluetooth:")) return connectBluetooth(text.substring(10),canonicalId);
-        return submit(() -> {
-            LocalEndpoint target = LocalEndpoint.parse(text);
-            if (current != null || phase.equals("connecting")) throw new LocalizedIOException(UiText.of("busy"));
-            long attempt = ++generation, trustVersion = policy.version(); phase = "connecting"; publish();
-            Socket socket = new Socket(); connecting = socket; connectingPeer = canonicalId;
-            daemon(() -> {
-                try {
-                    socket.connect(new InetSocketAddress(target.address, target.port), 8000);
-                    socket.setTcpNoDelay(true); socket.setKeepAlive(true);
-                    event(() -> {
-                        if (attempt != generation || closed) { closeSocket(socket); return; }
-                        connecting = null; connectingPeer = null; attach(socket, false, canonicalId, text, trustVersion);
-                    });
-                } catch (IOException e) {
-                    closeSocket(socket);
-                    event(() -> { if (attempt == generation) { connecting = null; connectingPeer = null; phase = "idle"; publish(); listener.notice(UiText.of("connectFailed")); } });
-                }
-            }, "wozai-connect").start();
-            return null;
-        });
+        String canonicalId = expectedId == null ? null : DesktopStore.uuid(expectedId);
+        return submit(() -> { dial(text, canonicalId); return null; });
+    }
+    private void dial(String text, String expectedId) throws IOException {
+        if (current != null || phase.equals("connecting")) throw new LocalizedIOException(UiText.of("busy"));
+        if (text.startsWith("bluetooth:")) {
+            dialBluetooth(text.substring(10), expectedId);
+            return;
+        }
+        LocalEndpoint target = LocalEndpoint.parse(text);
+        long attempt = ++generation, trustVersion = policy.version();
+        Socket socket = new Socket(); connecting = socket; connectingPeer = expectedId;
+        phase = "connecting"; publish();
+        daemon(() -> {
+            try {
+                socket.connect(new InetSocketAddress(target.address, target.port), 8000);
+                socket.setTcpNoDelay(true); socket.setKeepAlive(true);
+                event(() -> {
+                    if (attempt != generation || closed) { closeSocket(socket); return; }
+                    connecting = null; connectingPeer = null; attach(socket, false, expectedId, text, trustVersion);
+                });
+            } catch (IOException e) {
+                closeSocket(socket);
+                event(() -> { if (attempt == generation) { disconnectNow(); publish(); listener.notice(UiText.of("connectFailed")); } });
+            }
+        }, "wozai-connect").start();
     }
     private final class Session implements FramedSession.Listener {
         final long token = ++generation;
@@ -272,6 +279,7 @@ public final class DesktopClient implements AutoCloseable {
                 identityVerified=store.isVerified(peer.id(),identity.signer().publicKey(),authorization.publicKey);
                 phase = "ready";
                 for(DesktopStore.Message message:store.messages(peer.id()))if(message.attachment()!=null)files.rememberHistory(message.attachment());files.attachFiles(transfers);files.start();startAvatars();publish();
+                sendPending(this);
             } catch (IOException e) { failure(); }
         }); }
         public void onReadReceiptPolicy(){if(readPolicyNoticeQueued.compareAndSet(false,true))event(()->{readPolicyNoticeQueued.set(false);flushReadReceipts();});}
@@ -338,7 +346,7 @@ public final class DesktopClient implements AutoCloseable {
     }
     private void attach(StreamConnection connection,boolean incoming,String expectedId,String target,long trustVersion) {
         try { current = new Session(connection, incoming, expectedId, target, trustVersion); phase = "handshake"; current.wire.start(); publish(); }
-        catch (IOException | RuntimeException e) { closeConnection(connection); phase = "idle"; publish(); listener.notice(UiText.of("connectFailed")); }
+        catch (IOException | RuntimeException e) { closeConnection(connection); disconnectNow(); publish(); listener.notice(UiText.of("connectFailed")); }
     }
     public CompletableFuture<Void> approve(Request request, boolean remember) { return submit(() -> {
         if (current != null && current.token == request.token() && policy.approve(current.authorization, remember)) current.approveAfterFiles();
@@ -348,18 +356,74 @@ public final class DesktopClient implements AutoCloseable {
         if (current != null && current.token == request.token()) { disconnectNow(); publish(); }
         return null;
     }); }
-    public CompletableFuture<Boolean> send(String text) { return submit(() -> {
+    public CompletableFuture<Boolean> send(String text) {
+        return submit(() -> sendNow(null, text));
+    }
+
+    /** Reconnects only to a remembered root. Text remains a draft until local send admission. */
+    public CompletableFuture<Boolean> sendWhenReady(String peerId, String text, String discoveredEndpoint) {
+        String expected = DesktopStore.uuid(peerId);
+        CompletableFuture<Boolean> result = new CompletableFuture<>();
+        submit(() -> {
+            if (current != null) {
+                result.complete(sendNow(expected, text));
+                return null;
+            }
+            if (!phase.equals("idle") || pendingText != null) {
+                result.complete(false);
+                return null;
+            }
+            DesktopStore.Peer saved = store.peer(expected);
+            if (saved == null || saved.publicKey().isEmpty()) {
+                result.complete(false);
+                return null;
+            }
+            String endpoint = discoveredEndpoint == null || discoveredEndpoint.isBlank() ? saved.endpoint() : discoveredEndpoint;
+            if (endpoint.isBlank()) {
+                result.complete(false);
+                return null;
+            }
+            ProtocolV4.encode(new Frame(Frame.TEXT, UUID.randomUUID().toString(), text, System.currentTimeMillis()), textLimit());
+            pendingText = new PendingText(expected, saved.publicKey(), text, result);
+            try { dial(endpoint, expected); }
+            catch (IOException | RuntimeException error) { pendingText = null; throw error; }
+            CompletableFuture.delayedExecutor(12, TimeUnit.SECONDS).execute(() -> event(() -> {
+                if (pendingText != null && pendingText.result() == result) {
+                    disconnectNow();
+                    publish();
+                }
+            }));
+            return null;
+        }).whenComplete((unused, error) -> { if (error != null) result.completeExceptionally(error); });
+        return result;
+    }
+
+    private void sendPending(Session session) {
+        PendingText pending = pendingText;
+        pendingText = null;
+        if (pending == null || pending.result().isDone()) return;
+        if (session.incoming || !pending.peerId().equals(session.peer.id()) || !pending.root().equals(session.authorization.publicKey)) {
+            pending.result().complete(false);
+            return;
+        }
+        try { pending.result().complete(sendNow(pending.peerId(), pending.text())); }
+        catch (IOException error) { pending.result().completeExceptionally(error); }
+    }
+
+    private boolean sendNow(String expected, String text) throws IOException {
         Session session = current;
-        if (session == null || !phase.equals("ready") || !session.wire.isReady()) return false;
+        if (session == null || !phase.equals("ready") || !session.wire.isReady()
+                || !policy.ready(session.authorization) || (expected != null && !expected.equals(session.peer.id()))) return false;
         Frame frame = new Frame(Frame.TEXT, UUID.randomUUID().toString(), text, System.currentTimeMillis());
-        ProtocolV4.encode(frame,session.wire.textLimit()); // Validate before saving or clearing the draft.
+        ProtocolV4.encode(frame, session.wire.textLimit());
         try {
             store.save(session.peer.id(), new DesktopStore.Message(frame.id, text, frame.timestamp, true, "pending"));
             boolean sent = session.wire.send(frame);
             if (!sent) store.status(session.peer.id(), frame.id, "unknown");
-            publish(); return sent;
+            publish();
+            return sent;
         } catch (IOException e) { failure(); throw e; }
-    }); }
+    }
     private <T> CompletableFuture<T> withFiles(Session session,Callable<CompletableFuture<T>> operation){return withFiles(session,false,operation);}
     private <T> CompletableFuture<T> withFiles(Session session,boolean fresh,Callable<CompletableFuture<T>> operation){
         AutomaticFileRoutes routes=session.files;
@@ -559,6 +623,9 @@ public final class DesktopClient implements AutoCloseable {
     public CompletableFuture<Void> clear(String id) { return submit(() -> {if(current!=null&&current.peer!=null&&current.peer.id().equals(id))disconnectNow();attachmentsStopped.handle((value,failure)->null).get(5,TimeUnit.SECONDS);store.clear(id); publish(); return null; }); }
     public CompletableFuture<Void> disconnect() { return submit(() -> { disconnectNow(); publish(); return null; }); }
     private void disconnectNow() {
+        PendingText pending = pendingText;
+        pendingText = null;
+        if (pending != null) pending.result().complete(false);
         ++generation; closeSocket(connecting); connecting = null; closeConnection(connectingBluetooth); connectingBluetooth=null; connectingPeer = null;
         Session previous = current; current = null; phase = "idle";
         transferProgress.clear();
@@ -581,7 +648,8 @@ public final class DesktopClient implements AutoCloseable {
         Map<String,DesktopStore.Message> values=new HashMap<>(); for(var peer:store.peers()) { var messages=store.messages(peer.id()); if(!messages.isEmpty())values.put(peer.id(),messages.get(messages.size()-1)); } return values;
     }); }
     public CompletableFuture<Void> listenBluetooth() { return submit(() -> {
-        stopBluetoothServer(); DesktopBluetooth.Server opened=DesktopBluetooth.listen(); bluetoothServer=opened;
+        if (bluetoothServer != null) return null;
+        DesktopBluetooth.Server opened=DesktopBluetooth.listen(); bluetoothServer=opened;
         daemon(() -> {
             try { while(bluetoothServer==opened && !closed) {
                 DesktopBluetooth.Connection connection=opened.accept();
@@ -592,16 +660,15 @@ public final class DesktopClient implements AutoCloseable {
     }); }
     public CompletableFuture<Void> stopBluetoothListening() { return submit(() -> { stopBluetoothServer(); publish(); return null; }); }
     private void stopBluetoothServer() { var previous=bluetoothServer; bluetoothServer=null; if(previous!=null)try { previous.close(); } catch(IOException ignored) { } }
-    private CompletableFuture<Void> connectBluetooth(String address,String expectedId) { return submit(() -> {
+    private void dialBluetooth(String address, String expectedId) throws IOException {
         String normalized=DesktopBluetooth.normalizeAddress(address);
-        if(current!=null||phase.equals("connecting"))throw new LocalizedIOException(UiText.of("busy"));
         DesktopBluetooth.Connection connection=DesktopBluetooth.openConnection(normalized);
         long attempt=++generation, trustVersion=policy.version(); connectingBluetooth=connection; connectingPeer=expectedId; phase="connecting"; publish();
         daemon(() -> {
             try { connection.connect(30000); event(() -> { if(attempt!=generation||closed) { closeConnection(connection); return; } connectingBluetooth=null; connectingPeer=null; attach(connection,false,expectedId,connection.routeKey(),trustVersion); }); }
-            catch(IOException e) { closeConnection(connection); event(() -> { if(attempt==generation) { connectingBluetooth=null; connectingPeer=null; phase="idle"; publish(); listener.notice(UiText.of("bluetoothFailed")); } }); }
-        },"wozai-bluetooth-connect").start(); return null;
-    }); }
+            catch(IOException e) { closeConnection(connection); event(() -> { if(attempt==generation) { disconnectNow(); publish(); listener.notice(UiText.of("bluetoothFailed")); } }); }
+        },"wozai-bluetooth-connect").start();
+    }
     // All byte transports enter the same signed identity, consent and receipt pipeline.
     CompletableFuture<Void> acceptConnection(StreamConnection connection,String route) { return submit(() -> {
         if(current!=null||phase.equals("connecting"))closeConnection(connection); else attach(connection,true,null,route,policy.version()); return null;

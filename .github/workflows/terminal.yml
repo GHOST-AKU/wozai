@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'terminal/**'
+      - 'mesh/**'
       - 'i18n/config.json'
       - 'tools/version.py'
       - 'app/src/main/java/dev/ghost/nearbyim/core/**'

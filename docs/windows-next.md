@@ -4,7 +4,15 @@
 
 本实验以 Windows 原生 WinUI 3 重建当前桌面客户端的功能，使用独立数据目录 `%LOCALAPPDATA%\WoZaiNext`。原客户端的密钥、信任和记录不会自动导入。Windows 10 19041 及以上、Windows 11，当前目标 Windows x64。
 
-## 0.4.0-preview.7 公共 Mesh
+## 0.4.0-preview.22 桌面候选
+
+启动后自动接收局域网私聊；支持经典蓝牙的电脑也启动蓝牙接收。已记住的设备断开后，可直接在聊天页发文字并重新建立 Noise 会话。首次私聊仍要明确认可，重连期间失败会保留草稿。
+
+「附近」是公共聊天。客户端自动发现、接收和中继，支持局域网 Mesh 和现有 Windows RFCOMM Mesh 路径。公开昵称由公共身份签名，私聊身份验证独立。窗口运行期间保留最近 200 条公开消息。聊天头部的网络按钮显示直连节点数并打开设备页。
+
+x64 ZIP 需安装 **.NET 8 x64 Runtime**。包内仍含 WinUI 3、Java 通信内核和 Rust Mesh 内核。解压到同一目录，从 `WoZaiNext/WindowsNext.exe` 启动。升级沿用 `%LOCALAPPDATA%/WoZaiNext`。[下载 .NET 8](https://dotnet.microsoft.com/download/dotnet/8.0)
+
+## 历史记录 · 0.4.0-preview.7 公共 Mesh
 
 解压后打开 `WoZaiNext/WindowsNext.exe`，默认进入公共 Mesh 并自动启动系统蓝牙发现。无需 Python、命令行或修改蓝牙驱动。安卓需使用配套 preview.7，开启附近蓝牙 Mesh，并允许系统提示的蓝牙可发现；超时可点「让电脑发现」。中继默认关闭，需明确开启。关闭窗口会停止自己的 Mesh 核心。
 
@@ -16,7 +24,7 @@ Windows 使用原生 RFCOMM；安卓保留已有 BLE CoC，增加电脑兼容接
 
 窗口、导航、列表、对话框、文件选择器均为 WinUI 3 控件。通信通过私有子进程管道接入原 `DesktopClient`；不新增可被其他应用访问的控制端口。NIM4、Noise、身份、LAN、Windows 蓝牙、附件和记录沿用原 Java 源码。
 
-便携包解压后运行 `WoZaiNext\WindowsNext.exe`；.NET、Windows App SDK 和 Java 运行时随包携带。默认不监听或搜索，用户在「附近」中明确开启。关闭窗口会关闭自己的内核子进程。
+下方历史便携包自带 .NET、Windows App SDK 和 Java 运行时。使用新版时请按上方候选说明安装运行时。退出窗口会关闭内核子进程。
 
 [下载 Windows x64 实验包](https://github.com/GHOST-AKU/wozai/actions/runs/41191384984/artifacts/13038469898)（GitHub Actions 下载需要登录）。取下载内容中的 `WoZai-next-0.3.3-preview.4-windows-x64.zip`，解压后启动上述程序。
 
@@ -62,6 +70,6 @@ UI Automation 在真实窗口上完成地址连接、对端明确认可、Noise 
 
 ## 已知内核边界
 
-文字发送会检查选中设备和当前已认证设备，并串行处理前端命令。现有 `DesktopClient.send(text)` 公共接口没有原子化的“预期设备/会话代次”参数，因此仍需验收底层网络事件与发送入队的极端并发；本实验不通过反射或私改内核宣称消除了该边界。文件与身份核验使用内核已有的 `IdentityVerification` 代次校验接口。
+文字发送在内核的串行模型中校验会话和目标 ID。空闲时，已记住的身份可按最新发现地址或历史地址发起重连。自动发送仅在同一个公钥通过握手后入队。附件和身份核验继续使用会话代次校验。
 
 附件接收遵循原内核行为：已授权连接内的 v2 文件会自动开始流式接收，界面按实际状态提供取消、暂停、续传等控制。截图中的文件和送达/已读状态是验收数据；真实流转由独立的双子进程集成测试验证。

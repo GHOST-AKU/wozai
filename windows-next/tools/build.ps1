@@ -23,9 +23,12 @@ Check 'Bluetooth native build failed'
 ctest --test-dir windows-next/build/native -C Release --output-on-failure
 Check 'Bluetooth native checks failed'
 $package = Join-Path $root 'windows-next/build/package/WoZaiNext'
-dotnet publish windows-next/WindowsNext/WindowsNext.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:Version=$($config.appVersion.Split('-')[0]) -o $package
+if (Test-Path $package) { Remove-Item $package -Recurse -Force }
+dotnet publish windows-next/WindowsNext/WindowsNext.csproj -c Release -r win-x64 --self-contained false -p:Platform=x64 -p:DebugType=None -p:Version=$($config.appVersion.Split('-')[0]) -o $package
 Check 'WinUI publish failed'
 if ((Test-Path "$package/onnxruntime.dll") -or (Test-Path "$package/DirectML.dll")) { throw 'Unused AI/ML runtime was bundled' }
+$runtime = (Get-Content "$package/WindowsNext.runtimeconfig.json" -Raw | ConvertFrom-Json).runtimeOptions
+if ($runtime.includedFrameworks -or (Test-Path "$package/coreclr.dll") -or (Test-Path "$package/hostfxr.dll")) { throw '.NET runtime was bundled in the slim package' }
 $pri = Join-Path $package 'resources.pri'
 Get-ChildItem windows-next/WindowsNext,$package -Recurse -Filter '*.pri' | Select-Object FullName,Length | Format-Table -AutoSize
 if (-not (Test-Path $pri)) { throw 'WinUI resource index was not published; default control styles cannot load' }
@@ -57,7 +60,7 @@ if ((Get-FileHash $crt).Hash -ne (Get-FileHash "$kernel/vcruntime140.dll").Hash)
 Copy-Item THIRD_PARTY_NOTICES.md, LICENSE $package
 Copy-Item licenses "$package/licenses" -Recurse -Force
 Copy-Item docs/windows-next.md "$package/README.md"
-@{version=$config.appVersion;buildNumber=$config.buildNumber;source=(git rev-parse HEAD);kernel='DesktopClient + independent Mesh Core';platform='win-x64';ui='WinUI 3';meshCoreSha256=(Get-FileHash "$kernel/mesh-lab.exe" -Algorithm SHA256).Hash.ToLowerInvariant()} | ConvertTo-Json | Set-Content "$package/build-info.json" -Encoding UTF8
+@{version=$config.appVersion;buildNumber=$config.buildNumber;source=(git rev-parse HEAD);kernel='DesktopClient + independent Mesh Core';platform='win-x64';ui='WinUI 3';dotnet='Framework-dependent .NET 8 x64';meshCoreSha256=(Get-FileHash "$kernel/mesh-lab.exe" -Algorithm SHA256).Hash.ToLowerInvariant()} | ConvertTo-Json | Set-Content "$package/build-info.json" -Encoding UTF8
 $zip = Join-Path $root "windows-next/build/WoZai-next-$($config.appVersion)-windows-x64.zip"
 Compress-Archive -Path $package -DestinationPath $zip -Force
 Get-FileHash $zip -Algorithm SHA256 | Format-List

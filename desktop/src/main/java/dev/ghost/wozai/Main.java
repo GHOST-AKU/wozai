@@ -37,7 +37,7 @@ public final class Main {
                 language = store.language();
                 var identity = DesktopIdentity.load(path.resolve("identity.properties"));
                 DesktopWindow window = new DesktopWindow(store, identity, path);
-                PerformanceProbe.install(window, args); window.setVisible(true);
+                PerformanceProbe.install(window, args); window.setVisible(true); window.startNetworking();
                 if (java.util.Arrays.asList(args).contains("--text-diagnostics")) {
                     Path report = path.resolve("text-rendering.txt");
                     SwingUtilities.invokeLater(() -> {

@@ -4,3 +4,4 @@
 32c79dee6d51341a3f8603598415841b4461fe535de2c34bcc8ee40e91e72267 com/formdev/flatlaf/3.6.2/flatlaf-3.6.2.jar
 b3640b9f416a4411fd33c59abbeea8fd57d024c23e1819bf9673220a97499fe3 com/ibm/icu/icu4j/77.1/icu4j-77.1.jar
 8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82 com/google/zxing/core/3.5.3/core-3.5.3.jar
+57928d6e5a6edeb2abd3770a8f95ba44dce45f3b23b7a9dc2b309c581552a78b com/google/code/gson/gson/2.11.0/gson-2.11.0.jar

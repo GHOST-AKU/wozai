@@ -4,6 +4,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using WoZai.Next.Services;
 
 namespace WoZai.Next.Mesh;
 
@@ -27,7 +28,7 @@ internal sealed class MeshClient : IAsyncDisposable
     public int Neighbors => _neighbors.Count;
     public bool Running { get; private set; }
     public bool Starting { get; private set; }
-    public bool Relay { get; private set; }
+    public bool BluetoothAvailable { get; private set; }
     public string Error { get; private set; } = "";
     public event Action? Changed;
     public MeshClient(Action<Action> dispatch, string? profile = null) { _dispatch = dispatch; _profile = profile; }
@@ -74,16 +75,23 @@ internal sealed class MeshClient : IAsyncDisposable
                 StandardInputEncoding = new UTF8Encoding(false, true), StandardOutputEncoding = new UTF8Encoding(false, true)
             };
             start.ArgumentList.Add("run"); start.ArgumentList.Add("--state"); start.ArgumentList.Add(PrivateState());
-            start.ArgumentList.Add("--listen"); start.ArgumentList.Add("127.0.0.1:0");
+            start.ArgumentList.Add("--listen"); start.ArgumentList.Add("0.0.0.0:0");
+            start.ArgumentList.Add("--discover"); start.ArgumentList.Add("--relay");
             _core = Process.Start(start) ?? throw new IOException("core_start_failed");
             _job = CoreJob.Attach(_core);
             _reader = ReadAsync(_core.StandardOutput, token, _stop.Token);
             _stderr = DrainAsync(_core.StandardError, _stop.Token);
             int port = await _ready.Task.WaitAsync(TimeSpan.FromSeconds(10), _stop.Token);
-            stage="meshUnavailable";
-            _radio = new BluetoothMesh(port, _dispatch, key => { _cleanupIncomplete=true; Error = key; Changed?.Invoke(); });
-            await _radio.StartAsync().WaitAsync(TimeSpan.FromSeconds(20), _stop.Token);
             Running = true; Starting = false; Changed?.Invoke();
+            _radio = new BluetoothMesh(port, _dispatch, key => { _cleanupIncomplete=true; Error = key; Changed?.Invoke(); });
+            try {
+                await _radio.StartAsync().WaitAsync(TimeSpan.FromSeconds(20), _stop.Token);
+                BluetoothAvailable = true;
+            } catch (Exception) {
+                try { await _radio.DisposeAsync(); } catch { _cleanupIncomplete = true; }
+                _radio = null;
+            }
+            Changed?.Invoke();
         }
         catch (Exception) { await CleanupAsync(); Starting = false; Error = _cleanupIncomplete ? "meshCleanupIncomplete" : stage; Changed?.Invoke(); }
         finally { _lifecycle.Release(); }
@@ -106,7 +114,7 @@ internal sealed class MeshClient : IAsyncDisposable
                     if (value.GetProperty("event").GetString() == "ready")
                     {
                         var endpoint = IPEndPoint.Parse(value.GetProperty("address").GetString()!);
-                        if (!IPAddress.IsLoopback(endpoint.Address)) throw new IOException("core_endpoint");
+                        if (!IPAddress.Any.Equals(endpoint.Address)) throw new IOException("core_endpoint");
                         ready?.TrySetResult(endpoint.Port);
                     }
                     await _events.WaitAsync(stop).ConfigureAwait(false);
@@ -135,15 +143,23 @@ internal sealed class MeshClient : IAsyncDisposable
             case "neighbor_down": _neighbors.Remove(Get("peer")); break;
             case "queued":
                 var request = Get("request");
-                if (_requests.Remove(request, out var pending)) { _messages.Add(new(Get("id"), pending.Body, true, "meshQueued")); pending.Accepted.TrySetResult(true); }
+                if (_requests.Remove(request, out var pending)) { _messages.Add(new(Get("id"), pending.Body, pending.Nickname, true, "meshQueued", DateTimeOffset.Now)); pending.Accepted.TrySetResult(true); }
                 break;
             case "message":
-                if (_messages.All(m => m.Id != Get("id"))) _messages.Add(new(Get("id"), Get("body"), false, "meshReceived"));
+                var nickname = Get("nickname");
+                if (nickname.Length == 0)
+                {
+                    var origin = value.GetProperty("path")[0].GetString() ?? "";
+                    nickname = origin[..Math.Min(8, origin.Length)];
+                }
+                if (_messages.All(m => m.Id != Get("id")))
+                    _messages.Add(new(Get("id"), Get("text"), nickname, false, "meshReceived", DateTimeOffset.Now));
                 break;
             case "handed": Update(Get("id"), "meshHanded"); break;
             case "expired": Update(Get("id"), "meshExpired"); break;
-            case "error": FailRequests(); Error = "meshSendFailed"; break;
-            case "relay": Relay = value.GetProperty("enabled").GetBoolean(); break;
+            case "error":
+                if (_requests.Remove(Get("request"), out var rejected)) rejected.Accepted.TrySetException(new IOException("send_unconfirmed"));
+                break;
             default: return;
         }
         if (_messages.Count > 200) _messages.RemoveRange(0, _messages.Count - 200);
@@ -162,14 +178,23 @@ internal sealed class MeshClient : IAsyncDisposable
         catch { _ = StopAsync("meshCoreStopped"); throw; }
         finally { _commands.Release(); }
     }
-    public async Task SendAsync(string text)
+    public static int BodyLimit(string nickname)
     {
-        if (!Running || string.IsNullOrWhiteSpace(text) || Encoding.UTF8.GetByteCount(text) > 2048 || _requests.Count >= 4) throw new IOException("send_bound");
-        var request = Guid.NewGuid().ToString("N"); var pending = new PendingSend(text); _requests.Add(request, pending);
-        try { await CommandAsync(new { cmd = "send", text, ttl = 60, hops = 4, request }); await pending.Accepted.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        var nameBytes = TextInput.Bytes(nickname);
+        var valid = !string.IsNullOrWhiteSpace(nickname) && nameBytes is > 0 and <= 128 &&
+            nickname.EnumerateRunes().Count() <= 32 && !nickname.Any(c =>
+                char.IsControl(c) || c is '\u061c' or '\u200e' or '\u200f' or >= '\u2028' and <= '\u202e' or >= '\u2066' and <= '\u2069');
+        return valid ? 2048 - "[WoZai Mesh] \n".Length - nameBytes : 2048;
+    }
+    public async Task SendAsync(string text, string nickname)
+    {
+        if (!Running || !TextInput.CanSend(text, BodyLimit(nickname)) || _requests.Count >= 4) throw new IOException("send_bound");
+        var request = Guid.NewGuid().ToString("N");
+        var pending = new PendingSend(text, nickname);
+        _requests.Add(request, pending);
+        try { await CommandAsync(new { cmd = "send", text, nickname, ttl = 60, hops = 4, request }); await pending.Accepted.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
         catch { _requests.Remove(request); throw; }
     }
-    public async Task RelayAsync(bool enabled) { await CommandAsync(new { cmd = "relay", enabled }); }
     public async Task StopAsync(string error = "")
     {
         _stop?.Cancel(); _radio?.RequestStop();
@@ -180,7 +205,7 @@ internal sealed class MeshClient : IAsyncDisposable
         foreach (var request in _requests.Values) request.Accepted.TrySetException(new IOException("send_unconfirmed"));
         _requests.Clear();
     }
-    private sealed record PendingSend(string Body) {
+    private sealed record PendingSend(string Body, string Nickname) {
         public TaskCompletionSource<bool> Accepted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
     private async Task CleanupAsync()
@@ -207,9 +232,9 @@ internal sealed class MeshClient : IAsyncDisposable
         if (_reader is not null) try { await _reader.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
         if (_stderr is not null) try { await _stderr.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
         _reader = _stderr = null; _stop?.Dispose(); _stop = null;
-        _neighbors.Clear(); FailRequests(); Running = Starting = Relay = false;
-        for (int i=0;i<_messages.Count;i++) if (_messages[i].Own && _messages[i].State is "meshQueued" or "meshHanded") _messages[i]=_messages[i] with { State="meshStopped" };
+        _neighbors.Clear(); FailRequests(); Running = Starting = BluetoothAvailable = false;
+        for (int i=0;i<_messages.Count;i++) if (_messages[i].Own && _messages[i].State == "meshQueued") _messages[i]=_messages[i] with { State="meshStopped" };
     }
     public async ValueTask DisposeAsync() { await StopAsync(); }
 }
-internal sealed record MeshMessage(string Id, string Body, bool Own, string State);
+internal sealed record MeshMessage(string Id, string Body, string Nickname, bool Own, string State, DateTimeOffset Time);

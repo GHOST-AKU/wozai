@@ -70,8 +70,19 @@ public sealed partial class MainWindow
         try
         {
             _peers.Items.Clear();
-            foreach (var peer in _state.History.Where(p => string.IsNullOrWhiteSpace(_peerQuery) || p.Name.Contains(_peerQuery, StringComparison.CurrentCultureIgnoreCase)))
+            string? group = null;
+            int displayed = 0;
+            var peers = _state.History.Where(p => string.IsNullOrWhiteSpace(_peerQuery) || p.Name.Contains(_peerQuery, StringComparison.CurrentCultureIgnoreCase))
+                .OrderByDescending(p => p.Time).ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase);
+            foreach (var peer in peers)
             {
+                string bucket = peer.Time <= 0 ? "noMessages" : LocalDay(peer.Time) == DateTime.Today ? "today" : "earlier";
+                if (group != bucket)
+                {
+                    group = bucket;
+                    _peers.Items.Add(new ListViewItem { Content = Text(T(group), 12, true), IsEnabled = false });
+                }
+                displayed++;
                 var item = new ListViewItem { Tag = peer, Padding = new Thickness(8, 13, 8, 13), HorizontalContentAlignment = HorizontalAlignment.Stretch };
                 AutomationProperties.SetName(item, peer.Name);
                 var grid = new Grid { ColumnSpacing = 11 };
@@ -95,7 +106,7 @@ public sealed partial class MainWindow
                 _peers.Items.Add(item);
                 if (peer.Id == SelectedPeer) _peers.SelectedItem = item;
             }
-            if (_peers.Items.Count == 0)
+            if (displayed == 0)
                 _peers.Items.Add(new ListViewItem { Content = Text(T(string.IsNullOrEmpty(_peerQuery) ? "noConversations" : "noResults"), 13, true), IsEnabled = false });
         }
         finally { _renderingPeers = false; }
@@ -156,6 +167,9 @@ public sealed partial class MainWindow
             _chatActions = Row(8); _chatActions.VerticalAlignment = VerticalAlignment.Center;
             _reconnectButton=Button(T("reconnect"),()=>Run(async()=>{if(string.IsNullOrEmpty(peer.Endpoint)){Navigate("nearby");return;}await ConnectAsync(peer.Endpoint,peer.Id);}),"\uE72C");
             _chatActions.Children.Add(_reconnectButton);
+            _meshPresence = Button(T("devices"), () => Navigate("nearby"), "\uE701", "ChatNetwork");
+            _chatActions.Children.Add(_meshPresence);
+            UpdateMesh();
             var verify = Button(T("security"), () => Run(ShowSecurityAsync), "\uE72E", "SecurityButton");
             _chatActions.Children.Add(verify);
             var more = new Button { Content = new FontIcon { Glyph = "\uE712", FontSize = 18 }, Padding = new Thickness(11) };
@@ -220,13 +234,16 @@ public sealed partial class MainWindow
         Run(RefreshHistoryStatusesAsync);
     }
 
+    private bool CanSubmitText => _state.CanSend || _state.Phase == "idle" && SelectedPeerInfo is { Trusted: true } peer &&
+        (!string.IsNullOrWhiteSpace(peer.Endpoint) || _state.Nearby.Any(device => device.Id == peer.Id));
+
     private void UpdateComposer()
     {
         if (_composer is null) return;
         var bytes = TextInput.Bytes(_composer.Text);
         var limit = _state.TextLimit > 0 ? _state.TextLimit : 65536;
         if (_characterCount is not null) _characterCount.Text = bytes < 0 ? T("textIncomplete") : bytes > limit * .75 ? $"{bytes:N0} / {limit:N0}" : T("enterToSend");
-        if (_send is not null) _send.IsEnabled = !_sending && _state.CanSend && TextInput.CanSend(_composer.Text,limit);
+        if (_send is not null) _send.IsEnabled = !_sending && CanSubmitText && TextInput.CanSend(_composer.Text,limit);
     }
 
     private async Task SaveDraftAsync()
@@ -239,7 +256,7 @@ public sealed partial class MainWindow
 
     private async Task SendAsync()
     {
-        if (_composer is null || _sending || !_state.CanSend || string.IsNullOrWhiteSpace(_composer.Text) || string.IsNullOrEmpty(SelectedPeer)) return;
+        if (_composer is null || _sending || !CanSubmitText || string.IsNullOrWhiteSpace(_composer.Text) || string.IsNullOrEmpty(SelectedPeer)) return;
         var text = _composer.Text; var peer = SelectedPeer; var revision = _draftRevision;
         if(!TextInput.CanSend(text,_state.TextLimit))return;
         _sending = true; _draftTimer.Stop(); UpdateComposer();
@@ -300,8 +317,15 @@ public sealed partial class MainWindow
         {
             var empty = Text(T(_messageQuery.Length > 0 ? "noResults" : "conversationStart"), 13, true); empty.HorizontalAlignment = HorizontalAlignment.Center; empty.Margin = new Thickness(0, 50, 0, 30); _messageStack.Children.Add(empty);
         }
+        DateTime? day = null;
         foreach (var message in matches)
         {
+            var date = LocalDay(message.Time);
+            if (date != day)
+            {
+                day = date;
+                _messageStack.Children.Add(DateHeading(date));
+            }
             var outer = Stack(6); outer.HorizontalAlignment = message.Outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left; outer.MaxWidth = 570;
             if (message.Attachment is null && !string.IsNullOrEmpty(message.Body))
             {
@@ -378,10 +402,11 @@ public sealed partial class MainWindow
             if(_historyRefreshAgain) { _historyRefreshAgain=false; Run(RefreshHistoryStatusesAsync); }
         }
     }
-    private void ShowEmoji()
+    private void ShowEmoji() { if (_composer is { } target) ShowEmoji(target); }
+
+    private void ShowEmoji(TextBox target)
     {
-        if (_composer is null) return;
-        var target=_composer; var panel=Stack(10); panel.Width=350;
+        var panel=Stack(10); panel.Width=350;
         var search=new TextBox{PlaceholderText=T("emojiSearch")};panel.Children.Add(search);
         var category=new ComboBox{HorizontalAlignment=HorizontalAlignment.Stretch};
         var categories=new[]{"recent","Smileys & Emotion","People & Body","Animals & Nature","Food & Drink","Travel & Places","Activities","Objects","Symbols","Flags"};

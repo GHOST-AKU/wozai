@@ -170,13 +170,18 @@ public final class BridgeIntegrationTests {
                 b.fails("export", obj("peerId", aid, "id", fileId, "outgoing", false, "destination", root.resolve("missing/sub/file").toString()));
                 a.call("disconnect", obj()); b.until(s -> string(s, "phase").equals("idle"));
                 a.fails("verify", obj("peerId", bid, "generation", generation));
-                a.call("connect", obj("endpoint", endpoint, "expectedId", bid));
+                a.call("draft", obj("peerId", bid, "text", "send after disconnect"));
+                a.call("send", obj("peerId", bid, "text", "send after disconnect"));
+                b.until(s -> firstMessage(s, "send after disconnect") != null);
+                check(string(a.snapshot(), "draft").isEmpty(), "Reconnected send consumes only its matching saved draft");
                 JsonObject reconnected = a.until(BridgeIntegrationTests::ready); b.until(BridgeIntegrationTests::ready);
                 check(!generation.equals(string(reconnected.getAsJsonObject("verification"), "generation")), "Reconnection invalidates selection tokens");
                 a.fails("files", obj("peerId", bid, "generation", generation, "paths", List.of(source.toString())));
                 a.call("revoke", obj("peerId", bid));
                 a.until(s -> !ready(s)); b.until(s -> !ready(s));
                 a.call("draft", obj("peerId", bid, "text", "restart draft"));
+                a.fails("send", obj("peerId", bid, "text", "restart draft"));
+                check(string(a.snapshot(), "draft").equals("restart draft"), "Unpinned peers cannot consume a pending draft");
             }
             try (Child a = new Child(root.resolve("a"))) {
                 a.call("select", obj("peerId", bid)); JsonObject state = a.snapshot();

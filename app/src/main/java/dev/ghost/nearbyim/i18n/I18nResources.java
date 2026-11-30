@@ -384,6 +384,18 @@ public final class I18nResources {
             case "localAddress": return R.string.local_address;
             case "localAddressOnly": return R.string.local_address_only;
             case "localHistoryDisconnected": return R.string.local_history_disconnected;
+            case "meshExpired": return R.string.mesh_expired;
+            case "meshHanded": return R.string.mesh_handed;
+            case "meshInput": return R.string.mesh_input;
+            case "meshLooking": return R.string.mesh_looking;
+            case "meshMe": return R.string.mesh_me;
+            case "meshOff": return R.string.mesh_off;
+            case "meshPublic": return R.string.mesh_public;
+            case "meshQueued": return R.string.mesh_queued;
+            case "meshReceived": return R.string.mesh_received;
+            case "meshSendFailed": return R.string.mesh_send_failed;
+            case "meshStarting": return R.string.mesh_starting;
+            case "meshStopped": return R.string.mesh_stopped;
             case "messageDate": return R.string.message_date;
             case "messageIncomplete": return R.string.message_incomplete;
             case "messageQueueFull": return R.string.message_queue_full;

@@ -376,6 +376,18 @@
     <string name="local_address" formatted="false">"本机地址"</string>
     <string name="local_address_only" formatted="false">"仅支持局域网 IP 地址。"</string>
     <string name="local_history_disconnected" formatted="false">"未连接 · 本机记录"</string>
+    <string name="mesh_expired" formatted="false">"已过期，未确认送达"</string>
+    <string name="mesh_handed" formatted="false">"已交邻居，未确认全网送达"</string>
+    <string name="mesh_input" formatted="false">"公开消息"</string>
+    <string name="mesh_looking" formatted="false">"正在自动寻找或连接附近节点"</string>
+    <string name="mesh_me" formatted="false">"我"</string>
+    <string name="mesh_off" formatted="false">"附近暂不可用"</string>
+    <string name="mesh_public" formatted="false">"附近设备可以阅读公开消息。自动转发，应用运行期间保留最近 200 条消息。"</string>
+    <string name="mesh_queued" formatted="false">"本机已排队"</string>
+    <string name="mesh_received" formatted="false">"已验证的公共消息"</string>
+    <string name="mesh_send_failed" formatted="false">"发送未确认，消息草稿已保留。"</string>
+    <string name="mesh_starting" formatted="false">"正在启动附近…"</string>
+    <string name="mesh_stopped" formatted="false">"已停止，未确认送达"</string>
     <string name="message_date" formatted="false">"{0,date,long}"</string>
     <string name="message_incomplete" formatted="false">"这条消息尚未编辑完整，请继续输入。"</string>
     <string name="message_queue_full" formatted="false">"消息处理队列已满，请重新连接。"</string>

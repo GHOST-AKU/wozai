@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile the isolated JSONL adapter against byte-for-byte original Java sources."""
+"""Compile the isolated JSONL adapter against the shared desktop Java sources."""
 from __future__ import annotations
 
 import argparse
@@ -12,8 +12,6 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "windows-next/build/bridge"
-GSON = ("57928d6e5a6edeb2abd3770a8f95ba44dce45f3b23b7a9dc2b309c581552a78b",
-        "com/google/code/gson/gson/2.11.0/gson-2.11.0.jar")
 
 
 def main() -> None:
@@ -28,7 +26,7 @@ def main() -> None:
     libraries = BUILD / "lib"
     libraries.mkdir(parents=True, exist_ok=True)
     dependencies = [tuple(line.split()) for line in (ROOT / "desktop/dependencies.txt").read_text().splitlines() if line.strip()]
-    for digest, artifact in dependencies + [GSON]:
+    for digest, artifact in dependencies:
         destination = libraries / artifact.rsplit("/", 1)[1]
         if destination.exists() and hashlib.sha256(destination.read_bytes()).hexdigest() == digest:
             continue

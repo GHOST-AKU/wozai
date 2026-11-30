@@ -577,5 +577,17 @@
   "messageSendFailed": "傳送失敗",
   "read": "已讀",
   "readReceipts": "已讀回條",
-  "readReceiptsSummary": "雙方開啟後，實際顯示的訊息才傳送已讀回條。關閉後停止傳送及接收新的已讀回條，已確認的歷史狀態保留。"
+  "readReceiptsSummary": "雙方開啟後，實際顯示的訊息才傳送已讀回條。關閉後停止傳送及接收新的已讀回條，已確認的歷史狀態保留。",
+  "meshPublic": "附近裝置可以閱讀公開訊息。自動轉送，應用程式執行期間保留最近 200 則訊息。",
+  "meshLooking": "正在自動尋找或連線附近節點",
+  "meshStarting": "正在啟動附近…",
+  "meshOff": "附近暫不可用",
+  "meshInput": "公開訊息",
+  "meshSendFailed": "傳送未確認，訊息草稿已保留。",
+  "meshQueued": "本機已排隊",
+  "meshHanded": "已交鄰居，未確認全網送達",
+  "meshExpired": "已過期，未確認送達",
+  "meshStopped": "已停止，未確認送達",
+  "meshReceived": "已驗證的公共訊息",
+  "meshMe": "我"
 }
