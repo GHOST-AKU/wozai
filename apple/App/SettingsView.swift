@@ -1,5 +1,11 @@
 import SwiftUI
 import WozaiCore
+#if os(iOS)
+import ImageIO
+import PhotosUI
+import UIKit
+import UniformTypeIdentifiers
+#endif
 
 enum AppAccent: String, CaseIterable, Identifiable {
     case system, purple, blue, teal, orange
@@ -47,6 +53,9 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("This device") {
+                #if os(iOS)
+                ProfileAvatarRow()
+                #endif
                 TextField("Device name", text: $name).disabled(model.busy)
                 Button("Save name") { model.updateNickname(name) }.disabled(model.busy || name == model.nickname)
                 if model.busy { Text("Disconnect before changing the device name.").font(.caption).foregroundStyle(.secondary) }
@@ -128,6 +137,108 @@ struct SettingsView: View {
 }
 
 #if os(iOS)
+@MainActor
+private struct ProfileAvatarRow: View {
+    @Environment(AppModel.self) private var model
+    @State private var selection: PhotosPickerItem?
+    @State private var failed = false
+
+    var body: some View {
+        PhotosPicker(selection: $selection, matching: .images) {
+            HStack(spacing: 12) {
+                Group {
+                    if let data = model.profileAvatar, let image = UIImage(data: data) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "person.crop.circle.fill").resizable().scaledToFit()
+                            .symbolRenderingMode(.hierarchical)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+                VStack(alignment: .leading) {
+                    Text("Change avatar")
+                    Text("Saved on this device").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if model.savingProfileAvatar { ProgressView().controlSize(.small) }
+            }
+        }
+        .disabled(model.savingProfileAvatar)
+        .onChange(of: selection) { _, item in
+            guard let item, !model.savingProfileAvatar else { return }
+            selection = nil
+            model.savingProfileAvatar = true
+            Task {
+                defer { model.savingProfileAvatar = false }
+                do {
+                    guard let photo = try await item.loadTransferable(type: MobileProfileAvatar.self) else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    try MobileProfileAvatar.save(photo.data)
+                    model.profileAvatar = photo.data
+                } catch { failed = true }
+            }
+        }
+        .alert("Could not update the avatar.", isPresented: $failed) {
+            Button("OK", role: .cancel) {}
+        }
+        if model.profileAvatar != nil {
+            Button("Use default avatar") {
+                do {
+                    try MobileProfileAvatar.remove()
+                    model.profileAvatar = nil
+                } catch { failed = true }
+            }
+            .disabled(model.savingProfileAvatar)
+        }
+    }
+}
+
+struct MobileProfileAvatar: Transferable {
+    let data: Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { imported in
+            guard let image = localImageThumbnail(at: imported.file, maximumPixelSize: 512) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let side = min(image.width, image.height)
+            let crop = CGRect(x: (image.width - side) / 2, y: (image.height - side) / 2, width: side, height: side)
+            let data = NSMutableData()
+            guard let square = image.cropping(to: crop),
+                  let output = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            CGImageDestinationAddImage(output, square, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
+            guard CGImageDestinationFinalize(output) else { throw CocoaError(.fileWriteUnknown) }
+            return MobileProfileAvatar(data: data as Data)
+        }
+    }
+
+    private static func file(createDirectory: Bool = false) throws -> URL {
+        let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                     appropriateFor: nil, create: createDirectory)
+            .appendingPathComponent("NearbyIM", isDirectory: true)
+        if createDirectory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        return directory.appendingPathComponent("profile-avatar.jpg")
+    }
+
+    static func load() -> Data? {
+        guard let url = try? file(), let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size > 0, size <= 1_048_576 else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    static func save(_ data: Data) throws { try data.write(to: file(createDirectory: true), options: .atomic) }
+
+    static func remove() throws {
+        do { try FileManager.default.removeItem(at: file()) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile {}
+    }
+}
+
 private struct SettingsScrollEdge: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {

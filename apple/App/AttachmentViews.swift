@@ -77,6 +77,20 @@ private struct ImportedMedia: Transferable {
     }
 }
 
+func localImageThumbnail(at url: URL, maximumPixelSize: Int) -> CGImage? {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = properties[kCGImagePropertyPixelWidth] as? Int,
+          let height = properties[kCGImagePropertyPixelHeight] as? Int,
+          width > 0, height > 0, width <= 32768, height <= 32768,
+          Int64(width) * Int64(height) <= 100_000_000 else { return nil }
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize
+    ] as CFDictionary)
+}
+
 @MainActor
 struct AttachmentBubble: View {
     @Environment(AppModel.self) private var model
@@ -172,14 +186,8 @@ struct AttachmentBubble: View {
             guard complete, isImage else { return }
             let sourceURL = file
             model.accessFile(sourceURL)
-            let thumbnail = await Task.detached(priority: .utility) { () -> CGImage? in
-                guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                      let width = properties[kCGImagePropertyPixelWidth] as? Int,
-                      let height = properties[kCGImagePropertyPixelHeight] as? Int,
-                      width > 0, height > 0, width <= 32768, height <= 32768, Int64(width) * Int64(height) <= 100_000_000 else { return nil }
-                return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1024] as CFDictionary)
+            let thumbnail = await Task.detached(priority: .utility) {
+                localImageThumbnail(at: sourceURL, maximumPixelSize: 1024)
             }.value
             if !Task.isCancelled, let thumbnail {
                 previewWillAppear()

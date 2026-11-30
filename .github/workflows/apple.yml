@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       validation:
-        description: Full, macOS UI only, core/device builds only, or core plus iOS UI
+        description: Verification mode or build and package an unsigned mobile candidate
         type: choice
         options: [full, macos-ui, core-builds, core-ios, mobile-ui, mobile-candidate, mobile-candidate-ui]
         default: full
@@ -58,10 +58,10 @@ jobs:
       - name: Embed the public Mesh Core
         run: bash tools/build-apple-mesh.sh
       - name: Test shared native core
-        if: ${{ inputs.validation != 'macos-ui' && inputs.validation != 'mobile-ui' && inputs.validation != 'mobile-candidate-ui' }}
+        if: ${{ inputs.validation != 'macos-ui' && inputs.validation != 'mobile-ui' && !startsWith(inputs.validation, 'mobile-candidate') }}
         run: bash tools/test-apple-lifecycle.sh
       - name: Exchange encrypted records with the production Java implementation
-        if: ${{ inputs.validation != 'macos-ui' && inputs.validation != 'mobile-ui' && inputs.validation != 'mobile-candidate-ui' }}
+        if: ${{ inputs.validation != 'macos-ui' && inputs.validation != 'mobile-ui' && !startsWith(inputs.validation, 'mobile-candidate') }}
         run: bash tools/test-apple-interop.sh
       - name: Build universal native macOS Release and record footprint
         if: ${{ inputs.validation != 'macos-ui' && inputs.validation != 'mobile-ui' && !startsWith(inputs.validation, 'mobile-candidate') }}
@@ -108,7 +108,7 @@ jobs:
           WOZAI_APPLE_UI_TEST: NearbyIMUITests/NativeChatTests/testReadReceiptForegroundVisibilityWithJavaPeer
         run: bash tools/test-apple-ui.sh 'platform=macOS' macos-read --test-only
       - name: Select available iPhone and iPad simulators
-        if: ${{ inputs.validation != 'macos-ui' && inputs.validation != 'core-builds' }}
+        if: ${{ inputs.validation != 'macos-ui' && inputs.validation != 'core-builds' && inputs.validation != 'mobile-candidate' }}
         id: simulators
         run: |
           python3 - <<'PY'

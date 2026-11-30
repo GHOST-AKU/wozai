@@ -26,6 +26,10 @@ final class AppModel {
     var startupError: String?
     var identity: DeviceIdentity?
     var nickname = UserDefaults.standard.string(forKey: "nickname") ?? "NearbyIM"
+    #if os(iOS)
+    var profileAvatar: Data?
+    var savingProfileAvatar = false
+    #endif
     var conversations: [Conversation] = []
     var nearby: [DiscoveredPeer] = []
     var bluetoothNearby: [BLEPrivatePeer] = []
@@ -91,6 +95,9 @@ final class AppModel {
         do {
             let identity = try IdentityKeychain.loadOrCreate()
             let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("NearbyIM", isDirectory: true)
+            #if os(iOS)
+            profileAvatar = MobileProfileAvatar.load()
+            #endif
             store = try ChatStore(url: directory.appendingPathComponent("chat.sqlite"))
             readReceiptsEnabled = try await store!.readReceiptsEnabled()
             self.identity = identity
