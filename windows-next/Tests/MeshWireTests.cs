@@ -63,15 +63,20 @@ public sealed class MeshWireTests
             var ab=Bridge(a.Port,b.Port,"-aaaaaa","bbbbbbbb",stop.Token); var cb=Bridge(c.Port,b.Port,"-cccccc","bbbbbbbb",stop.Token);
             try {
             await a.Wait("neighbor_up"); await c.Wait("neighbor_up");
-            await a.Send(new{cmd="send",text="Windows 中文 🌐",ttl=30,hops=4}); var queued=await a.Wait("queued");
+            await a.Send(new{cmd="send",text="Windows 中文 🌐",nickname="小明🫶",ttl=30,hops=4}); var queued=await a.Wait("queued");
             var received=await c.Wait("message"); Assert.Equal(queued.GetProperty("id").GetString(),received.GetProperty("id").GetString());
-            Assert.Equal("Windows 中文 🌐",received.GetProperty("body").GetString()); Assert.Equal(3,received.GetProperty("path").GetArrayLength());
+            Assert.Equal("[WoZai Mesh] 小明🫶\nWindows 中文 🌐",received.GetProperty("body").GetString());
+            Assert.Equal("Windows 中文 🌐", received.GetProperty("text").GetString());
+            Assert.Equal("小明🫶", received.GetProperty("nickname").GetString());
+            Assert.Equal(3,received.GetProperty("path").GetArrayLength());
             await c.Send(new{cmd="send",text="reverse",ttl=30,hops=4}); var reverse=await c.Wait("queued");
             Assert.Equal(reverse.GetProperty("id").GetString(),(await a.Wait("message")).GetProperty("id").GetString());
             await b.Send(new{cmd="relay",enabled=false}); await b.Wait("relay");
-            await a.Send(new{cmd="send",text="blocked",ttl=1,hops=4}); var blocked=(await a.Wait("queued")).GetProperty("id").GetString();
+            // The wire counts whole seconds. One second can be less than one
+            // scheduler tick when the send lands just before the clock rolls over.
+            await a.Send(new{cmd="send",text="blocked",ttl=4,hops=4}); var blocked=(await a.Wait("queued")).GetProperty("id").GetString();
             await b.Wait("message", e=>e.GetProperty("id").GetString()==blocked);
-            using(var absent=new CancellationTokenSource(TimeSpan.FromSeconds(1.5))) {
+            using(var absent=new CancellationTokenSource(TimeSpan.FromSeconds(5))) {
                 try { while(true) { var e=await c.Events.Reader.ReadAsync(absent.Token); Assert.False(e.GetProperty("event").GetString()=="message"&&e.GetProperty("id").GetString()==blocked); } }
                 catch(OperationCanceledException) when(absent.IsCancellationRequested) { }
             }
