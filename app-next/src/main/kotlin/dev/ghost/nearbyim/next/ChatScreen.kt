@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +64,7 @@ fun ChatScreen(
     meshDeviceCount: Int? = null,
     onOpenPrivateDevices: (() -> Unit)? = null,
     onVerifyIdentity: () -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val peer = state.selectedId ?: return
     var attachments by remember { mutableStateOf(false) }
@@ -137,16 +139,18 @@ fun ChatScreen(
     var editor by remember(peer) { mutableStateOf(TextFieldValue(state.draft, TextRange(state.draft.length))) }
     // Controller save/load changes replace text; ordinary selection changes stay local.
     if (editor.text != state.draft) editor = TextFieldValue(state.draft, TextRange(editor.selection.end.coerceAtMost(state.draft.length)))
-    val listState = rememberLazyListState()
     val bodyBounds = remember(peer) { mutableStateMapOf<String, Rect>() }
     var viewport by remember(peer) { mutableStateOf(Rect.Zero) }
     val scope = rememberCoroutineScope()
     val showLatest by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
     val messages = remember(state.messages) { state.messages.asReversed() }
     val messagesByKey = remember(messages) { messages.associateBy { it.timelineKey } }
-    LaunchedEffect(peer) { listState.scrollToItem(0) }
-    LaunchedEffect(messages.firstOrNull()?.id) {
-        if (!listState.isScrollInProgress && listState.firstVisibleItemIndex < 2) listState.animateScrollToItem(0)
+    val newest = messages.firstOrNull()?.timelineKey
+    var knownNewest by remember(peer) { mutableStateOf(newest) }
+    LaunchedEffect(newest) {
+        if (newest != knownNewest && !listState.isScrollInProgress && listState.firstVisibleItemIndex < 2)
+            listState.animateScrollToItem(0)
+        knownNewest = newest
     }
     DisposableEffect(peer) { onDispose { host.visibleMessages(null, emptyList()) } }
     LaunchedEffect(peer, state.ready, messagesByKey) {
@@ -245,7 +249,7 @@ fun ChatScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(messages, key = { it.timelineKey }) { message ->
                         val key = message.timelineKey
-                        MessageBubble(message, host, peer, state.ready, state.canAttach, state.transferMeasurements[key] ?: TransferProgress.UNKNOWN) { bounds ->
+                        MessageBubble(message, host, peer, state.canAttach) { bounds ->
                             if (!message.outgoing) {
                                 if (bounds == null) bodyBounds.remove(key) else bodyBounds[key] = bounds
                             }
@@ -329,36 +333,38 @@ fun ChatScreen(
 }
 
 @Composable
-private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: String, ready: Boolean, canAttach: Boolean, measurement: TransferProgress, bodyPosition: (Rect?) -> Unit) {
+private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: String, canAttach: Boolean, bodyPosition: (Rect?) -> Unit) {
     val context = LocalContext.current
     val record = message.attachment
     val finished = record?.state == "received" || record?.state == "delivered"
+    val previewPhoto = finished && record?.info?.isPreviewablePhoto() == true
     val timestamp = remember(context, message.time) { AndroidText.date(context, message.time, "jm") }
-    var thumbnail by remember(peer, message.timelineKey, finished, ready) { mutableStateOf<Bitmap?>(null) }
-    if (record != null && record.info.isPreviewablePhoto() && finished && ready) {
-        DisposableEffect(host, peer, message.timelineKey) {
-            val subscription = host.bindAttachmentThumbnail(peer, record) { thumbnail = it }
-            onDispose { subscription.close() }
-        }
-    }
     val trackBody = if (message.outgoing) Modifier else {
-        DisposableEffect(message.timelineKey, thumbnail != null) { onDispose { bodyPosition(null) } }
+        DisposableEffect(message.timelineKey, previewPhoto) { onDispose { bodyPosition(null) } }
         Modifier.onGloballyPositioned { coordinates ->
             val position = coordinates.positionInWindow()
             bodyPosition(Rect(position, Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())))
         }
     }
-    val image = thumbnail
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val bubbleCap = minOf(520.dp, maxWidth * .88f)
         val alignment = if (message.outgoing) Alignment.End else Alignment.Start
         val bubble = Modifier.widthIn(max = bubbleCap).testTag("bubble-${message.id}")
         Column(Modifier.fillMaxWidth(), horizontalAlignment = alignment) {
-            if (image != null && record != null) {
+            if (previewPhoto) {
+                var thumbnail by remember(peer, message.timelineKey) { mutableStateOf<Bitmap?>(null) }
                 var photoMenu by remember { mutableStateOf(false) }
+                val source = host.chatController
+                if (thumbnail == null && source != null) {
+                    DisposableEffect(source, peer, message.timelineKey) {
+                        val subscription = host.bindAttachmentThumbnail(peer, record) { thumbnail = it }
+                        onDispose { subscription.close() }
+                    }
+                }
                 Box(bubble) {
-                    AttachmentPhotoPreview(image, record.info.name, trackBody, timestamp,
-                        message.state.takeIf { message.outgoing }, onLongPress = { photoMenu = true }) {
+                    AttachmentPhotoPreview(thumbnail, record.info.name, if (thumbnail != null) trackBody else Modifier, timestamp,
+                        message.state.takeIf { message.outgoing }, onLongPress = { photoMenu = true },
+                        onMore = { photoMenu = true }) {
                         host.openAttachment(record)
                     }
                     AttachmentActionsMenu(photoMenu, { photoMenu = false }, record, host, includeOpen = true)
@@ -373,7 +379,7 @@ private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: 
                     if (record == null) TextMessageBody(message.text, trackBody.padding(horizontal = 16.dp, vertical = 12.dp))
                     else Column(Modifier.width(bubbleCap).padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AttachmentContent(record, host, canAttach, measurement)
+                        AttachmentContent(record, host, peer, canAttach)
                     }
                 }
                 Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
@@ -416,7 +422,7 @@ private fun ReceiptMark(state: String, onPhoto: Boolean = false) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AttachmentContent(record: AttachmentRecord, host: MainActivity, canAttach: Boolean, measurement: TransferProgress) {
+private fun AttachmentContent(record: AttachmentRecord, host: MainActivity, peer: String, canAttach: Boolean) {
     val finished = record.state == "received" || record.state == "delivered"
     val photo = record.info.isPreviewablePhoto()
     var expanded by remember(record.info.id) { mutableStateOf(false) }
@@ -434,12 +440,12 @@ private fun AttachmentContent(record: AttachmentRecord, host: MainActivity, canA
         if (!finished) AttachmentActionsMenu(expanded, { expanded = false }, record, host)
     }
     Text(t(record.stateKey()), style = MaterialTheme.typography.labelMedium)
-    if (!finished) TransferMeasurements(record, measurement)
+    if (!finished) LiveTransferMeasurements(record, peer, host.chatController)
     val route = host.attachmentRoute(record)
     if (route.isNotEmpty()) Text(route, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
     if (finished) {
-        if (photo || record.info.canOpenExternally()) {
+        if (record.info.canOpenExternally()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { host.openAttachment(record) }) { Text(t("attachmentOpen")) }
                 Box {
@@ -473,31 +479,50 @@ private fun AttachmentContent(record: AttachmentRecord, host: MainActivity, canA
 
 @Composable
 internal fun AttachmentPhotoPreview(
-    bitmap: Bitmap,
+    bitmap: Bitmap?,
     name: String,
     modifier: Modifier = Modifier,
     timestamp: String? = null,
     receipt: String? = null,
     onLongPress: (() -> Unit)? = null,
+    onMore: (() -> Unit)? = null,
     onOpen: () -> Unit,
 ) {
-    val image = remember(bitmap) { bitmap.asImageBitmap() }
+    val image = remember(bitmap) { bitmap?.asImageBitmap() }
+    val description = t("attachmentPhotoPreview", AttachmentInfo.displayName(name))
     BoxWithConstraints {
-        val ratio = (bitmap.width.toFloat() / bitmap.height).coerceIn(.38f, 3f)
-        val width = minOf(maxWidth, 344.dp, 360.dp * ratio)
-        Box(modifier.size(width, width / ratio).clip(RoundedCornerShape(16.dp))
+        val width = minOf(maxWidth, 288.dp)
+        Box(modifier.size(width, width * .75f).clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .semantics { contentDescription = description }
             .combinedClickable(onClickLabel = t("attachmentOpen"),
                 onLongClickLabel = stringResource(R.string.next_message_actions), onClick = onOpen,
                 onLongClick = onLongPress)) {
-            Image(bitmap = image, contentDescription = t("attachmentPhotoPreview", AttachmentInfo.displayName(name)),
-                contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+            if (image != null) {
+                Image(bitmap = image, contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize())
+            } else {
+                Column(Modifier.align(Alignment.Center).padding(horizontal = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    AppIcon(R.drawable.outline_photo_24)
+                    Text(AttachmentInfo.displayName(name), style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = onOpen) { Text(t("attachmentOpen")) }
+                        if (onMore != null) IconButton(onClick = onMore) {
+                            AppIcon(R.drawable.outline_more_vert_24, t("more"))
+                        }
+                    }
+                }
+            }
             if (timestamp != null) {
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(42.dp)
+                if (image != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(42.dp)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .8f)))))
                 Row(Modifier.align(Alignment.BottomEnd).padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(timestamp, style = MaterialTheme.typography.labelSmall, color = Color.White)
-                    if (receipt != null) ReceiptMark(receipt, onPhoto = true)
+                    Text(timestamp, style = MaterialTheme.typography.labelSmall,
+                        color = if (image != null) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (receipt != null) ReceiptMark(receipt, onPhoto = image != null)
                 }
             }
         }

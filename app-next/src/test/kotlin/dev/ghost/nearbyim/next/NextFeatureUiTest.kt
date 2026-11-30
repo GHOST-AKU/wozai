@@ -99,19 +99,33 @@ class NextFeatureUiTest {
         val info = AttachmentInfo.v2("01234567-1234-1234-1234-0123456789ab", "fixture", "text/plain", 1000, null, 0)
         val record = AttachmentRecord(info, true, "transferring", 250)
         val measurement = mutableStateOf(TransferProgress.UNKNOWN)
-        val constructor = ChatStore.Message::class.java.getDeclaredConstructor(String::class.java, String::class.java,
-            String::class.java, Boolean::class.javaPrimitiveType, Long::class.javaPrimitiveType, AttachmentRecord::class.java)
-        constructor.isAccessible = true
-        val message = constructor.newInstance("attachment", "", "pending", true, 0L, record)
-        val messages = listOf(message)
         compose.activity.setContent { NextTheme {
-            ChatScreen(NextState(ready = true, selectedId = "fixture", selectedName = "Fixture", messages = messages,
-                transferMeasurements = mapOf("attachment:true" to measurement.value)), compose.activity, showBack = true, onBack = {})
+            TransferMeasurements(record, measurement.value)
         } }
         compose.onNodeWithText(compose.activity.getString(R.string.next_measurement_pending)).assertIsDisplayed()
         compose.runOnIdle { measurement.value = TransferProgress(125, 6) }
         compose.onAllNodesWithText("125", substring = true).assertCountEquals(1)
         compose.onNodeWithText(compose.activity.getString(R.string.next_measurement_pending)).assertDoesNotExist()
+    }
+
+    @Test fun returningFromVerificationKeepsTheVisibleMessage() {
+        val host = compose.activity
+        val constructor = ChatStore.Message::class.java.getDeclaredConstructor(String::class.java, String::class.java,
+            String::class.java, Boolean::class.javaPrimitiveType, Long::class.javaPrimitiveType, AttachmentRecord::class.java)
+        constructor.isAccessible = true
+        val messages = List(60) { constructor.newInstance("message-$it", "Message $it", "delivered", true, 0L, null) }
+        host.setContent { NextTheme {
+            NextApp(NextState(ready = true, selectedId = "fixture", selectedName = "Fixture",
+                messages = messages, openedPrivateChat = "fixture-opening"), host)
+        } }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(40)
+        val anchor = compose.onNodeWithTag("bubble-message-19").assertIsDisplayed()
+        val previousTop = anchor.fetchSemanticsNode().boundsInRoot.top
+        compose.onNodeWithContentDescription(host.text("verificationTitle")).performClick()
+        compose.onNodeWithTag("verification-page").assertIsDisplayed()
+        compose.onNode(hasContentDescription(host.text("backToChats")) and
+            hasAnyAncestor(hasTestTag("verification-page"))).performClick()
+        assertEquals(previousTop, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
     }
 
     @Test fun deliveredImageKeepsExportInTheOverflowMenu() {
@@ -141,14 +155,16 @@ class NextFeatureUiTest {
             png.outputStream().use { source.compress(Bitmap.CompressFormat.PNG, 100, it) }
             val bitmap = PhotoDecoder.decode(host.contentResolver, Uri.fromFile(png), 512)
             assertEquals(android.graphics.Color.BLUE, bitmap.getPixel(0, 0))
+            val thumbnail = mutableStateOf<Bitmap?>(null)
             var opened = false
             var held = false
             host.setContent { NextTheme {
-                AttachmentPhotoPreview(bitmap, "photo.png", timestamp = "10:37", receipt = "read", onLongPress = { held = true }) { opened = true }
+                AttachmentPhotoPreview(thumbnail.value, "photo.png", timestamp = "10:37", receipt = "read", onLongPress = { held = true }) { opened = true }
             } }
             val photo = compose.onNodeWithContentDescription(host.text("attachmentPhotoPreview", "photo.png")).assertIsDisplayed()
             val bounds = photo.fetchSemanticsNode().boundsInRoot
-            assertEquals(2f, bounds.width / bounds.height, .02f)
+            compose.runOnIdle { thumbnail.value = bitmap }
+            assertEquals(bounds, photo.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
             compose.onNodeWithContentDescription(host.text("read"), useUnmergedTree = true).assertIsDisplayed()
             photo.performTouchInput { longClick() }
             compose.runOnIdle { assertTrue(held && !opened) }

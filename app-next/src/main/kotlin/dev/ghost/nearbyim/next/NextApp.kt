@@ -2,6 +2,7 @@ package dev.ghost.nearbyim.next
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,6 +32,7 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
     var verificationPeer by rememberSaveable { mutableStateOf<String?>(null) }
     var handledPrivateOpening by rememberSaveable { mutableStateOf<String?>(null) }
     val conversations = rememberSaveableStateHolder()
+    val chatScroll = key(state.selectedId) { rememberLazyListState() }
     val publicComposer = rememberMeshComposer()
     val meshDeviceCount by remember { MeshClient.state.map { it.directDeviceCount }.distinctUntilChanged() }
         .collectAsStateWithLifecycle(initialValue = null)
@@ -158,7 +160,7 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
                             }
                             if (showChat) ChatScreen(state, host, Modifier.weight(1f), showBack = !wide, onBack = { detail = false },
                                 meshDeviceCount = meshDeviceCount, onOpenPrivateDevices = openPrivateDevices,
-                                onVerifyIdentity = { verificationPeer = state.selectedId })
+                                onVerifyIdentity = { verificationPeer = state.selectedId }, listState = chatScroll)
                             else if (wide && page == 0) Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                                 EmptyState(R.drawable.outline_chat_bubble_24, t("chats"), t("emptyChat"))
                             }

@@ -14,6 +14,7 @@ import java.io.*;
 import java.security.GeneralSecurityException;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 
 /** Mutable UI state stays on main; all database work runs on one ordered executor. */
 public final class ChatController implements TransportListener {
@@ -80,8 +81,10 @@ public final class ChatController implements TransportListener {
     private final ContentResolver resolver;
     private final Context applicationContext;
     private volatile TransferStorageBudget attachmentStorage;
-    private record Feedback(AttachmentRecord record,TransferProgress progress){}
-    private final ConcurrentHashMap<String,Feedback> transferProgress=new ConcurrentHashMap<>();
+    public record AttachmentProgress(AttachmentRecord record, TransferProgress measurement) {}
+    private final Map<String,AttachmentProgress> transferProgress = new HashMap<>();
+    private final Map<String,Set<Consumer<AttachmentProgress>>> progressObservers = new HashMap<>();
+    private boolean scopedAttachmentProgress;
     private final ThreadPoolExecutor fileSelection=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(2),r->{Thread t=new Thread(r,"attachment-document");t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());
     private final ConcurrentHashMap<AttachmentSource,Long> selectingSources=new ConcurrentHashMap<>();
     private final Set<StreamConnection> waitingForNoise=new HashSet<>();
@@ -637,14 +640,21 @@ public final class ChatController implements TransportListener {
                                 if(destroyed)return;
                                 if(newlyReceived)hooks.onIncomingMessage(new IncomingMessage(hello.id, hello.body, record.info.id,
                                         record.info.name, true, wire.connectionGeneration()));
-                                refresh();
+                                AttachmentProgress previous = transferProgress.get(progressKey(hello.id, record));
+                                // Byte checkpoints update history on disk; only phase and route changes reload the list.
+                                if (!scopedAttachmentProgress || newlyReceived || previous == null
+                                        || previous.record().info != record.info
+                                        || !previous.record().state.equals(record.state)
+                                        || !previous.record().route.equals(record.route)) refresh();
                             });
                         }
-                        public void progress(AttachmentRecord original,TransferProgress progress){
-                            if(active!=wire)return;AttachmentRecord record;try{record=decorateFileRoute(original);}catch(IOException invalid){return;}String key=hello.id+":"+record.info.id+":"+record.outgoing;
-                            if(!record.active()&&!record.resumable()){transferProgress.remove(key);return;}
-                            transferProgress.put(key,new Feedback(record,progress));
-                            main.post(()->{if(!destroyed&&active==wire){if(Objects.equals(selectedId,hello.id))messages=liveMessages(messages,hello.id);ChatController.this.changed();}});
+                        public void progress(AttachmentRecord original, TransferProgress progress) {
+                            if (active != wire) return;
+                            AttachmentRecord record;
+                            try { record = decorateFileRoute(original); } catch (IOException invalid) { return; }
+                            main.post(() -> {
+                                if (!destroyed && active == wire) publishAttachmentProgress(hello.id, record, progress);
+                            });
                         }
                     },attachmentStorage);
                     ClientAttachmentTransfers files=new ClientAttachmentTransfers(directory,engine,sources,selected->{
@@ -688,8 +698,11 @@ public final class ChatController implements TransportListener {
         if(attachmentsPreparing!=null){CompletableFuture<ClientAttachmentTransfers> pending=attachmentsPreparing;attachmentsPreparing=null;
             recordAttachmentShutdown(pending.handle((created,failure)->created==null?CompletableFuture.<Void>completedFuture(null):created.shutdown()).thenCompose(value->value));}
         selectingSources.forEach((source,token)->{if(token!=attachmentToken){selectingSources.remove(source);try{source.close();}catch(IOException ignored){}}});
-        transferProgress.clear();
         trust.cancel(authorization); authorization = null; active = null; remoteHello = null;
+        transferProgress.clear();
+        for (Set<Consumer<AttachmentProgress>> observers : List.copyOf(progressObservers.values())) {
+            for (Consumer<AttachmentProgress> observer : List.copyOf(observers)) observer.accept(null);
+        }
         connected = false; connectedPeerId = null; approvalId = null; approvalName = null;
         cancelOutgoing(); status = reason;
         if (peerId != null) db(() -> store.uncertain(peerId), this::refresh);
@@ -727,7 +740,45 @@ public final class ChatController implements TransportListener {
         ClientAttachmentTransfers files=transfers;return files!=null&&Objects.equals(peer,connectedPeerId)?files.retryState(id):AttachmentBatchQueue.RetryState.AVAILABLE;
     }
     public boolean hasRetryableAttachmentBatch(String peer,String id){ClientAttachmentTransfers files=transfers;return files!=null&&Objects.equals(peer,connectedPeerId)&&files.hasRetryableBatch(id);}
-    public TransferProgress transferProgress(String peer,AttachmentRecord record){Feedback value=transferProgress.get(peer+":"+record.info.id+":"+record.outgoing);return value==null?TransferProgress.UNKNOWN:value.progress();}
+    private static String progressKey(String peer, AttachmentRecord record) {
+        return peer + ":" + record.info.id + ":" + record.outgoing;
+    }
+
+    public TransferProgress transferProgress(String peer, AttachmentRecord record) {
+        AttachmentProgress value = transferProgress.get(progressKey(peer, record));
+        return value == null ? TransferProgress.UNKNOWN : value.measurement();
+    }
+
+    public void useScopedAttachmentProgress() { scopedAttachmentProgress = true; }
+
+    public AutoCloseable observeAttachmentProgress(String peer, AttachmentRecord record, Consumer<AttachmentProgress> observer) {
+        String key = progressKey(peer, record);
+        Set<Consumer<AttachmentProgress>> observers = progressObservers.computeIfAbsent(key, unused -> new HashSet<>());
+        observers.add(observer);
+        observer.accept(transferProgress.get(key));
+        return () -> {
+            observers.remove(observer);
+            if (observers.isEmpty()) progressObservers.remove(key, observers);
+        };
+    }
+
+    private void publishAttachmentProgress(String peer, AttachmentRecord record, TransferProgress measurement) {
+        String key = progressKey(peer, record);
+        if (!record.active() && !record.resumable()) {
+            transferProgress.remove(key);
+            // The persisted terminal record will replace the row.
+            return;
+        }
+        AttachmentProgress sample = new AttachmentProgress(record, measurement);
+        transferProgress.put(key, sample);
+        if (scopedAttachmentProgress) {
+            Set<Consumer<AttachmentProgress>> observers = progressObservers.get(key);
+            if (observers != null) for (Consumer<AttachmentProgress> observer : List.copyOf(observers)) observer.accept(sample);
+        } else {
+            if (Objects.equals(selectedId, peer)) messages = liveMessages(messages, peer);
+            changed();
+        }
+    }
     public TransferPath attachmentRoute(String peer,AttachmentRecord record) {
         if(record==null)return TransferPath.NONE;
         FramedSession wire=active;
@@ -768,7 +819,7 @@ public final class ChatController implements TransportListener {
     }
     private List<ChatStore.Message> liveMessages(List<ChatStore.Message> history,String peer){
         List<ChatStore.Message> values=new ArrayList<>(history.size());
-        for(ChatStore.Message message:history){AttachmentRecord previous=message.attachment;Feedback value=previous==null?null:transferProgress.get(peer+":"+previous.info.id+":"+previous.outgoing);
+        for(ChatStore.Message message:history){AttachmentRecord previous=message.attachment;AttachmentProgress value=previous==null?null:transferProgress.get(progressKey(peer, previous));
             if(value!=null&&previous.mayReplace(value.record())){AttachmentRecord record=value.record();
                 if(record.route.isEmpty()&&!previous.route.isEmpty())try{record=record.withRoute(previous.route);}catch(IOException invalid){values.add(message);continue;}
                 String state = !record.outgoing || "read".equals(message.state) ? message.state
@@ -991,7 +1042,7 @@ public final class ChatController implements TransportListener {
                 try {
                     if (destroyed) return; conversations = saved;
                     if (version == trust.version()) {trustedDevices = devices;verifiedRoots=checked;}
-                    if (Objects.equals(selection, selectedId)) messages = liveMessages(history,selection);
+                    if (Objects.equals(selection, selectedId)) messages = scopedAttachmentProgress ? history : liveMessages(history, selection);
                     changed();
                 }finally{
                     refreshingHistory=false;

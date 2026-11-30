@@ -40,7 +40,8 @@ class MainActivity : ComponentActivity() {
         private set
     internal var accent by mutableStateOf(NextAccent.PURPLE)
         private set
-    private var controller: ChatController? = null
+    private var controller by mutableStateOf<ChatController?>(null)
+    internal val chatController: ChatController? get() = controller
     private var bound = false
     private var resumed = false
     internal var notificationDestination by mutableStateOf<String?>(null)
@@ -118,6 +119,7 @@ class MainActivity : ComponentActivity() {
                 MessageNotifications.post(service, message.peer(), author, preview, message.id(), generation = message.generation())
             }
             controller = service.controller
+            controller?.useScopedAttachmentProgress()
             val peer = restoredPeer
             if (controller?.selectedId == null && peer != null)
                 controller?.selectConversation(ChatStore.Conversation(peer, restoredName ?: "", 0))
@@ -413,9 +415,6 @@ class MainActivity : ComponentActivity() {
         state = NextState(
             ready = true, nickname = c.nickname,
             conversations = c.conversations.toList(), trusted = c.trustedDevices.toList(), peers = c.peers.values.toList(),
-            transferMeasurements = c.messages.mapNotNull { message -> message.attachment?.let {
-                message.timelineKey to c.transferProgress(c.selectedId, it)
-            } }.toMap(),
             messages = c.messages.toList(), selectedId = c.selectedId, selectedName = c.selectedName ?: "",
             connectedId = c.connectedPeerId, connected = c.connected, connecting = c.connecting,
             connectedMode = c.sessionMode.takeIf { c.connected && c.connectedPeerId != null },

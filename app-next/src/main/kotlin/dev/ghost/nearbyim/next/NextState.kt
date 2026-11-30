@@ -1,7 +1,6 @@
 package dev.ghost.nearbyim.next
 
 import dev.ghost.nearbyim.ChatStore
-import dev.ghost.nearbyim.core.TransferProgress
 import dev.ghost.nearbyim.core.IdentityVerification
 import dev.ghost.nearbyim.core.TextLimits
 import dev.ghost.nearbyim.transport.Peer
@@ -16,7 +15,6 @@ data class NextState(
     val trusted: List<ChatStore.TrustedDevice> = emptyList(),
     val peers: List<Peer> = emptyList(),
     val messages: List<ChatStore.Message> = emptyList(),
-    val transferMeasurements: Map<String, TransferProgress> = emptyMap(),
     val selectedId: String? = null,
     val selectedName: String = "",
     val connectedId: String? = null,

@@ -4,10 +4,16 @@ import android.text.format.Formatter
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import dev.ghost.nearbyim.ChatController
 import dev.ghost.nearbyim.R
 import dev.ghost.nearbyim.core.AttachmentRecord
 import dev.ghost.nearbyim.core.TransferProgress
@@ -19,6 +25,21 @@ fun transferFraction(record: AttachmentRecord, measurement: TransferProgress): F
         (measurement.checkedBytes().toDouble() / measurement.checkingTotalBytes()).toFloat().coerceIn(0f, 1f)
     record.info.size > 0 -> (record.transferred.toDouble() / record.info.size).toFloat().coerceIn(0f, 1f)
     else -> null
+}
+
+@Composable
+internal fun LiveTransferMeasurements(record: AttachmentRecord, peer: String, controller: ChatController?) {
+    val id = record.info.id
+    val outgoing = record.outgoing
+    var sample by remember(controller, peer, id, outgoing) { mutableStateOf<ChatController.AttachmentProgress?>(null) }
+    if (controller != null && (record.active() || record.resumable())) {
+        DisposableEffect(controller, peer, id, outgoing) {
+            val subscription = controller.observeAttachmentProgress(peer, record) { sample = it }
+            onDispose { subscription.close() }
+        }
+    }
+    val current = sample?.takeIf { it.record().state == record.state && record.mayReplace(it.record()) }
+    TransferMeasurements(current?.record() ?: record, current?.measurement() ?: TransferProgress.UNKNOWN)
 }
 
 @Composable
