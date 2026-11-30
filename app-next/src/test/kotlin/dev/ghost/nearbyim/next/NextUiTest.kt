@@ -58,7 +58,7 @@ class NextUiTest {
         compose.onNodeWithText("还没有聊天").assertIsDisplayed()
         screenshot("conversations")
         compose.onNodeWithText("附近").performClick()
-        compose.onNodeWithText("开启接收").assertIsDisplayed()
+        compose.onNodeWithTag("nearby-title").assertIsDisplayed()
         compose.onNodeWithTag("network-status").performClick()
         compose.onNodeWithText("搜索设备").assertIsDisplayed()
         screenshot("nearby")

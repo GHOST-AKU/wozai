@@ -157,8 +157,6 @@ internal class MeshAndroidPlatform(context: Context) : MeshPlatform {
             }
             if (permissions.any { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) return "mesh_permission_required"
             legacyLocationError(context, mode)?.let { return it }
-            if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-                return "mesh_permission_required"
             try {
                 if (mode == "ble") {
                     val bluetooth = context.getSystemService(BluetoothManager::class.java)?.adapter

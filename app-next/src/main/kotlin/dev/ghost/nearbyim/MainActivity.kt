@@ -112,7 +112,7 @@ class MainActivity : ComponentActivity() {
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             val service = (binder as ChatService.LocalBinder).service()
-            service.usePrivateRequestActions()
+            service.useNextReception()
             service.onIncomingMessages { message ->
                 val author = message.name().ifBlank { AndroidText.get(service, "unnamedDevice") }
                 val preview = if (message.attachment()) service.getString(R.string.next_notification_file, message.body()) else message.body()
@@ -426,8 +426,6 @@ class MainActivity : ComponentActivity() {
             canSend = c.canSend(), canAttach = c.canSendAttachment(), saving = c.savingMessage,
             textLimit = if (c.connectedPeerId == selected) c.textLimit() else TextLimits.LEGACY_BYTES,
             openedPrivateChat = c.openedPrivateChat, connectingSelected = connectingHere,
-            lanAutoReception = PrivateReception.enabled(this, Peer.LAN),
-            bluetoothAutoReception = PrivateReception.enabled(this, Peer.BLUETOOTH),
             lanListening = c.lanListening, bluetoothListening = c.bluetoothListening,
             canConnectOnSend = selected != null && selected == autoLink.peer && !c.savingMessage &&
                 (reconnectPossible || connectingHere && c.privateProof(selected) != null),
@@ -509,7 +507,7 @@ class MainActivity : ComponentActivity() {
         val preferred = c.preferredMode(peer)
         val first = if (hasLiveLanEndpoint(c, peer)) Peer.LAN else preferred
         return listOf(first, if (first == Peer.LAN) Peer.BLUETOOTH else Peer.LAN).filter { mode ->
-            PrivateReception.enabled(this, mode) && c.listening(mode) &&
+            c.listening(mode) &&
                 (mode == Peer.LAN || c.trustedDevices.any { it.id == peer && it.bluetoothAddress != null })
         }
     }
@@ -590,7 +588,7 @@ class MainActivity : ComponentActivity() {
         val c = controller ?: return
         if (!resumed) return
         for (mode in listOf(Peer.LAN, Peer.BLUETOOTH)) {
-            if (!PrivateReception.enabled(this, mode) || c.running(mode) || pending?.mode == mode) continue
+            if (c.running(mode) || pending?.mode == mode) continue
             if (mode == Peer.BLUETOOTH && (!c.bluetoothAvailable() || !c.bluetoothEnabled() ||
                     required(Action("start", mode)).any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED })) continue
             try { ensureListening(c, mode) }
@@ -604,14 +602,7 @@ class MainActivity : ComponentActivity() {
         c.start(mode)
     }
 
-    fun start(mode: Int) = prepare(Action("autoReceive", mode))
-    fun stop(mode: Int) {
-        PrivateReception.setEnabled(this, mode, false)
-        queuedText = null
-        if (pending?.mode == mode) { pending = null; pendingStage = null }
-        controller?.stop(mode)
-        refresh()
-    }
+    fun requestPrivateBluetoothAccess() = prepare(Action("receive", Peer.BLUETOOTH))
     fun search(mode: Int) { if (pickerSearchMode == mode) pickerSearchMode = null; prepare(Action("search", mode)) }
     fun stopSearch(mode: Int) { if (pickerSearchMode == mode) pickerSearchMode = null; controller?.stopSearch(mode) }
     internal fun discoverPrivateDevices(mode: Int): Boolean {
@@ -666,10 +657,10 @@ class MainActivity : ComponentActivity() {
         action.mode != Peer.BLUETOOTH -> emptyList()
         Build.VERSION.SDK_INT >= 31 -> buildList {
             add(Manifest.permission.BLUETOOTH_CONNECT)
-            if (action.kind in listOf("search", "peer", "autoReceive")) add(Manifest.permission.BLUETOOTH_SCAN)
+            if (action.kind in listOf("search", "peer")) add(Manifest.permission.BLUETOOTH_SCAN)
             if (action.kind == "discoverable") add(Manifest.permission.BLUETOOTH_ADVERTISE)
         }
-        action.kind in listOf("search", "autoReceive") -> listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        action.kind == "search" -> listOf(Manifest.permission.ACCESS_FINE_LOCATION)
         else -> emptyList()
     }
 
@@ -722,13 +713,7 @@ class MainActivity : ComponentActivity() {
             }
             ensureListening(c, action.mode)
             when (action.kind) {
-                "autoReceive" -> {
-                    if (c.running(action.mode)) {
-                        PrivateReception.setEnabled(this, action.mode, true)
-                        autoLink.reset(SystemClock.uptimeMillis())
-                        refresh()
-                    }
-                }
+                "receive" -> refresh()
                 "search" -> c.search(action.mode)
                 "peer" -> action.peer?.let { c.requestPrivateChat(it, action.remember) }
                 "address" -> c.requestPrivateAddress(action.address, action.remember)

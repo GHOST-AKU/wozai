@@ -17,9 +17,7 @@
     <string name="next_private_request">Private chat request</string>
     <string name="next_private_request_hint">You decide on first contact. Remembered devices can connect automatically. You can still verify the safety code separately.</string>
     <string name="next_private_accept_remember">Accept and remember</string>
-    <string name="next_private_reception">Receive private chats automatically</string>
-    <string name="next_private_enable_auto">Enable auto-connect</string>
-    <string name="next_private_reception_hint">When enabled, opening the app restores reception on this transport. You can also stop from the notification.</string>
+    <string name="next_private_reception_hint">Private reception starts automatically when device permissions and the radio are available. New devices still need your approval.</string>
     <string name="next_private_reception_known">Remembered devices can connect automatically. New devices still need your approval.</string>
     <string name="next_private_reception_active">Automatic private reception is on</string>
     <string name="next_private_reception_starting">Starting private reception…</string>
@@ -47,4 +45,5 @@
     <string name="next_notification_reply">Reply</string>
     <string name="next_notification_reply_failed">Unsent · %1$s</string>
     <string name="next_notification_reply_unavailable">The conversation changed. Open the chat to reply.</string>
+    <string name="next_recent_chats">Last 7 days</string>
 </resources>

@@ -29,7 +29,7 @@ import dev.ghost.nearbyim.R
 import dev.ghost.nearbyim.mesh.MeshDiagnostics
 import dev.ghost.nearbyim.mesh.MeshClient
 import dev.ghost.nearbyim.mesh.MeshCapabilities
-import dev.ghost.nearbyim.mesh.MeshConsent
+import dev.ghost.nearbyim.mesh.MeshReception
 import dev.ghost.nearbyim.mesh.MeshText
 
 private fun radioPermissions(mode: String): List<String> = when {
@@ -41,17 +41,17 @@ private fun radioPermissions(mode: String): List<String> = when {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, onPrivate: () -> Unit) {
+internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, onPrivate: () -> Unit,
+                              onDockOpen: (Boolean) -> Unit) {
     val context = LocalContext.current
     val state by MeshClient.state.collectAsStateWithLifecycle()
     val nickname = privateState.nickname
     val capabilities = remember(context) { MeshCapabilities.read(context) }
-    var mode by rememberSaveable { mutableStateOf(
-        MeshConsent.selectedMode(context)?.takeIf(capabilities::supports) ?: capabilities.defaultMode ?: "ble")
-    }
+    val mode = MeshReception.mode(context, capabilities) ?: "ble"
     var options by rememberSaveable { mutableStateOf(false) }
     var historyRules by rememberSaveable { mutableStateOf(false) }
-    var consent by rememberSaveable { mutableStateOf(false) }
+    var receptionNotice by rememberSaveable { mutableStateOf(false) }
+    var requestedAfterNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var diagnosticReport by remember { mutableStateOf("") }
     var diagnostics by remember { mutableStateOf(false) }
     var permissionError by remember { mutableStateOf(false) }
@@ -79,12 +79,10 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
             }
         } else exporting = false
     }
-    val required = radioPermissions(mode)
     fun begin() {
         val request = pendingStart ?: return
         pendingStart = null
-        MeshConsent.enable(context, request)
-        MeshClient.start(context, request, false)
+        MeshClient.selectMode(context, request)
     }
     val discoverable = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
     val enableBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -107,67 +105,85 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
         else { permissionError = true; pendingStart = null }
     }
     val busy = state.running || state.starting
-    val automatic = MeshConsent.automaticMode(context) != null
-    fun requestStart() {
+    LaunchedEffect(state.running) {
+        if (state.running && !MeshReception.noticeSeen(context)) receptionNotice = true
+    }
+    fun requestAccess(request: String) {
         permissionError = false
         bluetoothError = false
-        pendingStart = mode
-        val missing = required.filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }.toMutableList()
+        pendingStart = request
+        val missing = radioPermissions(request).filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }.toMutableList()
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             missing.add(Manifest.permission.POST_NOTIFICATIONS)
         if (missing.isEmpty()) afterPermissions() else permissions.launch(missing.toTypedArray())
     }
-    Column(Modifier.fillMaxSize()) {
-        val error = when {
-            permissionError || state.error == "mesh_permission_required" -> R.string.mesh_permission
-            bluetoothError -> R.string.mesh_enable_bt
-            state.error == "mesh_location_required" -> R.string.mesh_location
-            state.error == "mesh_unsupported_platform" -> R.string.mesh_platform_unsupported
-            state.error.startsWith("mesh_unsupported") || state.error == "mesh_core_missing" -> R.string.mesh_unavailable
-            state.error == "mesh_send_invalid" -> R.string.mesh_too_long
-            state.error in listOf("mesh_send_rejected", "mesh_command_busy") -> R.string.mesh_send_busy
-            state.error == "mesh_radio_failed" -> R.string.mesh_temporarily_unavailable
-            state.error.isNotEmpty() -> R.string.mesh_error_generic
-            !busy && capabilities.modes.isEmpty() -> if (capabilities.platformSupported) R.string.mesh_unavailable else R.string.mesh_platform_unsupported
-            else -> null
+    fun chooseMode(request: String) {
+        if (MeshReception.noticeSeen(context)) requestAccess(request)
+        else {
+            requestedAfterNotice = request
+            receptionNotice = true
         }
-        if (error != null) {
-            Text(stringResource(error), Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall)
-            if (permissionError || state.error == "mesh_permission_required") TextButton(onClick = {
-                context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    android.net.Uri.parse("package:" + context.packageName)))
-            }) { Text(stringResource(R.string.mesh_open_settings)) }
-            if (state.error == "mesh_location_required") TextButton(onClick = {
-                context.startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-            }) { Text(stringResource(R.string.mesh_location_settings)) }
-        }
-        MeshChatContent(state, composer.text, composer.pending != null,
-            onDraft = { composer.text = it },
-            onSend = {
-                if (composer.pending == null) {
-                    val body = composer.text
-                    MeshClient.send(context, body, nickname)?.let { composer.pending = MeshSubmission(it, body) }
-                }
-            },
-            onToggle = {
-                if (busy || automatic) { pendingStart = null; MeshClient.stop(context) }
-                else if (MeshConsent.acknowledged(context)) requestStart()
-                else consent = true
-            },
-            onOptions = { options = true }, onPrivate = onPrivate,
-            canStart = capabilities.supports(mode) && pendingStart == null, automatic = automatic,
-            bodyLimit = MeshText.bodyLimit(nickname), privateState = privateState)
     }
+    val error = when {
+        permissionError || state.error == "mesh_permission_required" -> R.string.mesh_permission
+        bluetoothError -> R.string.mesh_enable_bt
+        state.error == "mesh_location_required" -> R.string.mesh_location
+        state.error == "mesh_unsupported_platform" -> R.string.mesh_platform_unsupported
+        state.error.startsWith("mesh_unsupported") || state.error == "mesh_core_missing" -> R.string.mesh_unavailable
+        state.error == "mesh_send_invalid" -> R.string.mesh_too_long
+        state.error in listOf("mesh_send_rejected", "mesh_command_busy") -> R.string.mesh_send_busy
+        state.error == "mesh_radio_failed" -> R.string.mesh_temporarily_unavailable
+        state.error.isNotEmpty() -> R.string.mesh_error_generic
+        !busy && capabilities.modes.isEmpty() -> if (capabilities.platformSupported) R.string.mesh_unavailable else R.string.mesh_platform_unsupported
+        else -> null
+    }
+    val bodyLimit = MeshText.bodyLimit(nickname)
+    MeshChatContent(state, composer.text, composer.pending != null,
+        onDraft = { composer.text = it },
+        onSend = {
+            if (composer.pending == null) {
+                val body = composer.text
+                MeshClient.send(context, body, nickname)?.let { composer.pending = MeshSubmission(it, body) }
+            }
+        },
+        onOptions = { options = true }, onPrivate = onPrivate,
+        statusIssue = when (error) {
+            null -> null
+            R.string.mesh_too_long -> stringResource(error, bodyLimit)
+            else -> stringResource(error)
+        },
+        statusAction = {
+            when {
+                permissionError -> TextButton(onClick = {
+                    context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:" + context.packageName)))
+                }) { Text(stringResource(R.string.mesh_open_settings)) }
+                state.error == "mesh_location_required" -> TextButton(onClick = {
+                    context.startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                }) { Text(stringResource(R.string.mesh_location_settings)) }
+                !busy && capabilities.supports(mode) && pendingStart == null &&
+                    (bluetoothError || state.error == "mesh_permission_required" ||
+                        state.error == "mesh_radio_failed" && mode == "ble") ->
+                    TextButton(onClick = { chooseMode(mode) }) { Text(stringResource(R.string.mesh_radio_access)) }
+            }
+        },
+        bodyLimit = bodyLimit, privateState = privateState, onDockOpen = onDockOpen)
     if (historyRules) AlertDialog(onDismissRequest = { historyRules = false },
         title = { Text(stringResource(R.string.mesh_history_short)) },
         text = { Text(stringResource(R.string.mesh_history_rule), Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) },
         confirmButton = { TextButton(onClick = { historyRules = false }) { Text(stringResource(R.string.mesh_close)) } })
-    if (consent) MeshConsentDialog(onDismiss = { consent = false }, onConfirm = {
-        consent = false
-        MeshConsent.acknowledge(context)
-        requestStart()
-    })
+    if (receptionNotice) {
+        fun dismissNotice() {
+            receptionNotice = false
+            requestedAfterNotice = null
+            MeshReception.markNoticeSeen(context)
+        }
+        MeshReceptionNotice(onDismiss = ::dismissNotice, onConfirm = {
+            val request = requestedAfterNotice
+            dismissNotice()
+            if (request != null) requestAccess(request)
+        })
+    }
     if (options) ModalBottomSheet(onDismissRequest = { options = false }) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -177,8 +193,13 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
             listOf("ble" to R.string.mesh_ble, "aware" to R.string.mesh_aware).forEach { (value, label) ->
                 if (capabilities.supports(value)) FilterChip(
                     selected = (if (busy) state.mode else mode) == value,
-                    enabled = !busy && pendingStart == null,
-                    onClick = { mode = value; permissionError = false; bluetoothError = false },
+                    enabled = !state.starting && pendingStart == null,
+                    onClick = {
+                        if (value != state.mode || !state.running) {
+                            options = false
+                            chooseMode(value)
+                        }
+                    },
                     label = { Text(stringResource(label)) })
                 else if (capabilities.platformSupported) Text(stringResource(R.string.mesh_mode_unsupported, stringResource(label)),
                     style = MaterialTheme.typography.bodySmall)
@@ -191,14 +212,6 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
                 catch (_: RuntimeException) { bluetoothError = true }
             }) { Text(stringResource(R.string.mesh_visible)) }
             HorizontalDivider()
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.mesh_relay))
-                    Text(stringResource(R.string.mesh_relay_hint), style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(checked = state.relay, enabled = state.running,
-                    onCheckedChange = { MeshClient.setRelay(context, it) })
-            }
             Text(stringResource(R.string.mesh_neighbors, state.neighbors.size), style = MaterialTheme.typography.bodySmall)
             Text(stringResource(R.string.mesh_public_notice), style = MaterialTheme.typography.bodySmall)
             Text(stringResource(R.string.mesh_receive_rule), style = MaterialTheme.typography.bodySmall)
@@ -221,7 +234,7 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
 }
 
 @Composable
-internal fun MeshConsentDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun MeshReceptionNotice(onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.mesh_confirm_title)) },
         text = {

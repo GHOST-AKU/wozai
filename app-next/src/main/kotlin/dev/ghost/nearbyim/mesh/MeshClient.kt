@@ -23,31 +23,40 @@ object MeshClient {
     private var request = 0L
     private var sendSequence = SystemClock.elapsedRealtimeNanos() / 1_000
 
-    fun start(context: Context, mode: String, relay: Boolean) {
-        val token = synchronized(gate) {
-            if (mutableState.value.running || mutableState.value.starting) return
-            val error = MeshAndroidPlatform.guard(context, mode)
-            if (error != null) {
-                mutableState.value = mutableState.value.copy(error = error)
-                return
-            }
-            request += 1
-            mutableState.value = mutableState.value.copy(starting = true, mode = mode, relay = relay,
-                localKey = "", neighbors = emptyList(), error = "", notice = "mesh_hardware_pending", rejectedRequest = null)
-            request
+    internal fun selectMode(context: Context, mode: String) {
+        if (start(context, mode)) MeshReception.selectMode(context, mode)
+    }
+
+    private fun start(context: Context, mode: String): Boolean = synchronized(gate) {
+        val snapshot = mutableState.value
+        if ((snapshot.running || snapshot.starting) && snapshot.mode == mode) return@synchronized true
+        val error = MeshAndroidPlatform.guard(context, mode)
+        if (error != null) {
+            mutableState.value = snapshot.copy(error = error)
+            return@synchronized false
         }
-        try {
+        val token = request + 1
+        val accepted = try {
             ContextCompat.startForegroundService(context, Intent(context, MeshService::class.java)
                 .setAction(MeshService.START).putExtra(MeshService.TOKEN, token)
-                .putExtra(MeshService.MODE, mode).putExtra(MeshService.RELAY, relay))
+                .putExtra(MeshService.MODE, mode)) != null
         } catch (_: RuntimeException) {
-            publish(token, state.value.copy(starting = false, running = false, relay = false, error = "mesh_service_unavailable"))
+            false
         }
+        if (!accepted) {
+            // Preserve the current radio and service generation if Android refuses the new start.
+            mutableState.value = snapshot.copy(error = "mesh_service_unavailable")
+            return@synchronized false
+        }
+        request = token
+        mutableState.value = snapshot.copy(running = false, starting = true, mode = mode, relay = true,
+            localKey = "", neighbors = emptyList(), error = "", notice = "mesh_hardware_pending", rejectedRequest = null)
+        true
     }
 
     internal suspend fun restoreReception(context: Context, radios: Flow<Unit>) {
         // The caller is the resumed Activity. Runtime reconnection within a running radio stays with the service.
-        val availability = combine(MeshConsent.automaticModes(context), radios) { mode, _ ->
+        val availability = combine(MeshReception.modes(context), radios) { mode, _ ->
             mode to mode?.let { MeshAndroidPlatform.guard(context, it) }
         }.distinctUntilChanged()
         var retries = 0
@@ -61,20 +70,18 @@ object MeshClient {
             if (running || available != lastAvailability) retries = 0
             lastAvailability = available
             if (mode == null || running || starting || retries >= 4) return@collectLatest
-            if (blocked == null && retries > 0) delay(2_000L shl (retries - 1))
-            if (MeshConsent.automaticMode(context) != mode || state.value.running || state.value.starting) return@collectLatest
-            if (blocked == null) retries++
-            start(context, mode, false)
+            if (blocked != null) {
+                if (!running && !starting) synchronized(gate) {
+                    val snapshot = mutableState.value
+                    if (!snapshot.running && !snapshot.starting) mutableState.value = snapshot.copy(mode = mode, error = blocked)
+                }
+                return@collectLatest
+            }
+            if (retries > 0) delay(2_000L shl (retries - 1))
+            if (MeshReception.mode(context) != mode || state.value.running || state.value.starting) return@collectLatest
+            retries++
+            start(context, mode)
         }
-    }
-
-    fun stop(context: Context) {
-        MeshConsent.pause(context)
-        synchronized(gate) {
-            request += 1
-            mutableState.value = stopped(mutableState.value)
-        }
-        context.stopService(Intent(context, MeshService::class.java))
     }
 
     fun send(context: Context, text: String, nickname: String): String? = send(context, text, nickname, null)
@@ -100,10 +107,6 @@ object MeshClient {
             putExtra(MeshService.TEXT, body)
             putExtra(MeshService.SEND_REQUEST, sendRequest)
         }) sendRequest else null
-    }
-
-    fun setRelay(context: Context, enabled: Boolean) {
-        command(context, MeshService.SET_RELAY) { putExtra(MeshService.RELAY, enabled) }
     }
 
     private fun command(context: Context, action: String, expected: Long? = null, extras: Intent.() -> Unit): Boolean {

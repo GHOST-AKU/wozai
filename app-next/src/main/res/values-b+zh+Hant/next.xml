@@ -17,9 +17,7 @@
     <string name="next_private_request">私聊請求</string>
     <string name="next_private_request_hint">首次請求由你決定。記住裝置後可自動連線，仍可另外核驗安全碼。</string>
     <string name="next_private_accept_remember">接受並記住</string>
-    <string name="next_private_reception">自動接收私聊</string>
-    <string name="next_private_enable_auto">開啟自動連線</string>
-    <string name="next_private_reception_hint">開啟後，打開應用程式時會恢復此方式的接收。也可從通知停止。</string>
+    <string name="next_private_reception_hint">裝置權限及無線網路可用後會自動接收私聊。新裝置仍需你確認。</string>
     <string name="next_private_reception_known">已記住的裝置可自動連入，新裝置仍需你接受。</string>
     <string name="next_private_reception_active">私聊自動接收已開啟</string>
     <string name="next_private_reception_starting">正在開啟私聊接收…</string>
@@ -47,4 +45,5 @@
     <string name="next_notification_reply">回覆</string>
     <string name="next_notification_reply_failed">未傳送 · %1$s</string>
     <string name="next_notification_reply_unavailable">對話已變更，請開啟聊天後重試。</string>
+    <string name="next_recent_chats">最近 7 天</string>
 </resources>

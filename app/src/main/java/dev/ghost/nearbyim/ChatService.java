@@ -18,7 +18,7 @@ public final class ChatService extends Service {
     private final LocalBinder binder = new LocalBinder();
     public ChatController controller;
     private java.util.function.Consumer<ChatController.IncomingMessage> incomingMessages;
-    private boolean foreground, actionableRequests;
+    private boolean foreground, nextReception;
     private final Handler notificationHandler=new Handler(Looper.getMainLooper());
     private final Runnable notificationRefresh=this::syncNotification;
     private NotificationState lastNotificationState;
@@ -48,14 +48,15 @@ public final class ChatService extends Service {
     public void refreshLanguage() { updateChannel(); syncNotification(); }
     public void onConfigurationChanged(Configuration configuration) { super.onConfigurationChanged(configuration); refreshLanguage(); }
     public IBinder onBind(Intent intent) { return binder; }
-    public void usePrivateRequestActions() { actionableRequests = true; syncNotification(); }
+    public void useNextReception() { nextReception = true; syncNotification(); }
     public void onIncomingMessages(java.util.function.Consumer<ChatController.IncomingMessage> listener) { incomingMessages = listener; }
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && STOP.equals(intent.getAction())) {
-            if (actionableRequests) PrivateReception.pauseAll(this);
-            controller.stopAll(); clearNotification(); stopSelf();
+            if (!nextReception) {
+                controller.stopAll(); clearNotification(); stopSelf();
+            }
         } else if (intent != null && DECLINE_PRIVATE.equals(intent.getAction())) {
-            if (actionableRequests && intent.getData() != null)
+            if (nextReception && intent.getData() != null)
                 controller.reject(intent.getData().getSchemeSpecificPart());
             syncNotification();
             if (!foreground) stopSelf(startId);
@@ -91,13 +92,12 @@ public final class ChatService extends Service {
         String text=controller!=null&&controller.approvalName!=null?AndroidText.get(this,"notificationRequest",controller.approvalName)
                 :controller!=null&&controller.connected?AndroidText.get(this,controller.status):AndroidText.get(this,"notificationReceiving");
         boolean active=controller!=null&&controller.hasActiveAttachments();
-        return new NotificationState(AndroidText.get(this,"notificationTitle"),text,AndroidText.get(this,"stopAll"),
+        return new NotificationState(AndroidText.get(this,"notificationTitle"),text,nextReception ? "" : AndroidText.get(this,"stopAll"),
                 active?AndroidText.get(this,"attachmentPause"):"",active?AndroidText.get(this,"cancel"):"",active,
-                actionableRequests && controller!=null ? controller.approvalId : null, AndroidText.get(this,"reject"));
+                nextReception && controller!=null ? controller.approvalId : null, AndroidText.get(this,"reject"));
     }
     private Notification notification(NotificationState state) {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, ChatService.class).setAction(STOP), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder=new Notification.Builder(AppLanguage.wrap(this), CHANNEL).setSmallIcon(R.drawable.ic_app).setContentTitle(state.title)
                 .setContentText(state.text).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true);
         if(state.active) {
@@ -111,7 +111,12 @@ public final class ChatService extends Service {
             PendingIntent reject = PendingIntent.getService(this, 4, decline, PendingIntent.FLAG_IMMUTABLE);
             builder.addAction(new Notification.Action.Builder(null, state.reject, reject).build());
         }
-        return builder.addAction(new Notification.Action.Builder(null,state.stop,stop).build()).build();
+        if (!state.stop.isEmpty()) {
+            PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, ChatService.class).setAction(STOP),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            builder.addAction(new Notification.Action.Builder(null, state.stop, stop).build());
+        }
+        return builder.build();
     }
     private void syncNotification() {
         notificationHandler.removeCallbacks(notificationRefresh);

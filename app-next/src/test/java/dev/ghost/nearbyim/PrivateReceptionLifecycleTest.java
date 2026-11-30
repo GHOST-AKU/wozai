@@ -2,10 +2,8 @@ package dev.ghost.nearbyim;
 
 import android.app.Application;
 import android.content.ComponentName;
-import android.content.Context;
 import android.content.Intent;
 import android.os.Looper;
-import dev.ghost.nearbyim.transport.Peer;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -25,33 +23,27 @@ import static org.robolectric.Shadows.shadowOf;
         PrivateRequestsIntegrationTest.TestRoot.class, PrivateRequestsIntegrationTest.TestNoiseKey.class
 })
 public class PrivateReceptionLifecycleTest {
-    @Test public void optedInReceptionStartsOnOpenAndTheNotificationStopDisablesRestore() {
+    @Test public void receptionStartsOnOpenAndAStaleStopActionDoesNotDisableIt() {
         Application app = RuntimeEnvironment.getApplication();
+        app.getSharedPreferences("private-reception", 0).edit().putBoolean("restore-lan", false).commit();
         ServiceController<ChatService> service = Robolectric.buildService(ChatService.class).create();
-        Context context = service.get();
         Intent binding = new Intent(app, ChatService.class);
         shadowOf(app).setComponentNameAndServiceForBindServiceForIntent(binding,
                 new ComponentName(app, ChatService.class), service.get().onBind(binding));
         ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class);
         try {
-            assertFalse(PrivateReception.enabled(context, Peer.LAN));
             activity.setup();
-            shadowOf(Looper.getMainLooper()).idle();
-            assertNull(nextReceptionStart(app));
-            assertFalse(service.get().controller.lanRunning);
-            PrivateReception.setEnabled(context, Peer.LAN, true);
-
-            activity.pause().resume();
             shadowOf(Looper.getMainLooper()).idle();
             Intent start = nextReceptionStart(app);
             assertNotNull(start);
             assertTrue(service.get().controller.lanRunning);
             service.get().onStartCommand(start, 0, 1);
-            assertNotNull(shadowOf(service.get()).getLastForegroundNotification());
+            var notification = shadowOf(service.get()).getLastForegroundNotification();
+            assertNotNull(notification);
+            assertTrue(notification.actions == null || notification.actions.length == 0);
 
             service.get().onStartCommand(new Intent(app, ChatService.class).setAction(ChatService.STOP), 0, 2);
-            assertFalse(PrivateReception.enabled(context, Peer.LAN));
-            assertFalse(service.get().controller.lanRunning);
+            assertTrue(service.get().controller.lanRunning);
             activity.pause().resume();
             shadowOf(Looper.getMainLooper()).idle();
             assertNull(nextReceptionStart(app));

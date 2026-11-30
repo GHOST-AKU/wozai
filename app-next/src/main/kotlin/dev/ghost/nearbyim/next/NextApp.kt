@@ -34,6 +34,7 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
     val conversations = rememberSaveableStateHolder()
     val chatScroll = key(state.selectedId) { rememberLazyListState() }
     val publicComposer = rememberMeshComposer()
+    var publicDockOpen by remember { mutableStateOf(false) }
     val meshDeviceCount by remember { MeshClient.state.map { it.directDeviceCount }.distinctUntilChanged() }
         .collectAsStateWithLifecycle(initialValue = null)
     val openPrivateDevices = { showPrivateDevices = true }
@@ -42,7 +43,8 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
     val density = LocalDensity.current
     val ime = WindowInsets.ime
     val keyboardVisible by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
-    val nearbyTyping = page == 1 && keyboardVisible
+    val showPublicChat = page == 1 && !showPrivateDevices
+    val nearbyTyping = showPublicChat && (keyboardVisible || publicDockOpen)
     val direction = LocalLayoutDirection.current
     val snackbar = remember { SnackbarHostState() }
     val showVerification = verificationPeer != null && verificationPeer == state.selectedId
@@ -95,7 +97,7 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
             BackHandler(detail || showPrivateDevices) {
                 if (showPrivateDevices) showPrivateDevices = false else detail = false
             }
-            val scaffoldInsets = if (showChat && !showVerification) {
+            val scaffoldInsets = if ((showChat || showPublicChat) && !showVerification) {
                 contentWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
                     .union(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom))
             } else contentWindowInsets
@@ -113,7 +115,7 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
                 contentWindowInsets = scaffoldInsets,
                 containerColor = MaterialTheme.colorScheme.background,
             ) { padding ->
-                // The private chat has its own shared IME and emoji slot.
+                // Chat handles IME insets in the composer dock.
                 Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     state.approvalId?.let { token ->
                         PrivateRequestBanner(state.approvalName, { host.reject(token) },
@@ -153,7 +155,8 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
                                                 onSelect = { host.select(it); detail = true },
                                                 meshDeviceCount = meshDeviceCount, onOpenPrivateDevices = openPrivateDevices)
                                         }
-                                        1 -> MeshNearbyScreen(state, publicComposer, onPrivate = openPrivateDevices)
+                                        1 -> MeshNearbyScreen(state, publicComposer, onPrivate = openPrivateDevices,
+                                            onDockOpen = { publicDockOpen = it })
                                         else -> SettingsScreen(state, host)
                                     }
                                 }

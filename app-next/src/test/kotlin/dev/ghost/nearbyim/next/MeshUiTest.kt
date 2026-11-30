@@ -4,6 +4,7 @@ import android.content.ComponentName
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextRange
 import dev.ghost.nearbyim.R
 import dev.ghost.nearbyim.mesh.MeshSnapshot
 import dev.ghost.nearbyim.mesh.MeshMessage
@@ -41,12 +42,25 @@ class MeshUiTest {
         compose.onNodeWithContentDescription("返回附近").performClick()
         compose.onNode(hasSetTextAction()).assertTextContains("未发出的公共消息")
     }
+
+    @Test fun emojiPickerWorksInTheNearbyComposer() {
+        compose.onNodeWithText("附近").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("附近")
+        compose.onNode(hasSetTextAction()).performTextInputSelection(TextRange(1))
+        compose.onNodeWithContentDescription("表情").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("emoji-dock").assertIsDisplayed()
+        compose.waitUntil(5_000) { compose.onNodeWithText("😀").isDisplayed() }
+        compose.onNodeWithText("😀").performClick()
+        compose.onNodeWithContentDescription("键盘").performClick()
+        compose.waitUntil(2_000) { !compose.onNodeWithTag("emoji-dock").isDisplayed() }
+        compose.onNode(hasSetTextAction()).assertTextContains("附😀近")
+    }
     @Test fun publicTimelineDisplaysNicknameOrFallsBackToOrigin() {
         compose.activity.setContent { NextTheme {
             MeshChatContent(MeshSnapshot(running = true, messages = listOf(
                 MeshMessage("legacy", "旧版消息", "123456789abcdef0", 1, false, "received", 0),
                 MeshMessage("named", "发送正文", "abcdef0123456789", 2, false, "received", 1, nickname = "小林 🐈"),
-            )), "", false, {}, {}, {}, {}, {})
+            )), "", false, {}, {}, {}, {})
         } }
         compose.onNodeWithText("小林 🐈").assertIsDisplayed()
         compose.onNodeWithText("发送正文").assertIsDisplayed()
@@ -54,28 +68,29 @@ class MeshUiTest {
         compose.onNodeWithText("abcdef012345").assertDoesNotExist()
     }
 
-    @Test fun cancelFirstStartDoesNotAskForRadioPermissionsOrStartService() {
+    @Test fun dismissingTheNoticeDoesNotLaunchAndroidPermissions() {
         compose.onNodeWithText("附近").performClick()
-        compose.onNodeWithText("开启接收").performClick()
+        compose.onNodeWithText("设备权限").performClick()
         compose.onNodeWithText("先了解公共聊天").assertIsDisplayed()
         compose.onNodeWithText("取消").performClick()
         Assert.assertNull(Shadows.shadowOf(compose.activity).lastRequestedPermission)
         Assert.assertFalse(dev.ghost.nearbyim.mesh.MeshClient.state.value.running)
-        Assert.assertFalse(dev.ghost.nearbyim.mesh.MeshConsent.acknowledged(compose.activity))
+        Assert.assertTrue(dev.ghost.nearbyim.mesh.MeshReception.noticeSeen(compose.activity))
     }
-    @Test fun nearbyKeepsTransportAndRelayControlsInsideOptions(){
+    @Test fun nearbyOffersTransportsAndHistoryWithoutAReceptionOrRelaySwitch(){
         compose.onNodeWithText("附近").performClick()
         compose.onNodeWithTag("nearby-title").assertIsDisplayed().assertTextEquals("附近")
-        compose.onNodeWithText("允许为其他节点中继").assertDoesNotExist()
+        compose.onNodeWithText("关闭接收").assertDoesNotExist()
         compose.onNodeWithContentDescription("聊天选项").performClick()
-        compose.onNodeWithText("允许为其他节点中继").assertExists()
+        compose.onAllNodes(isToggleable()).assertCountEquals(0)
+        compose.onNodeWithText("蓝牙").assertExists()
         compose.onNodeWithText("临时历史 · 最多 200 条").assertExists()
     }
     @Test fun firstNoticeExplainsReceivingAndCanBeCanceledWithoutStarting(){
         var confirmed = false
         var dismissed = false
         compose.activity.setContent { NextTheme {
-            MeshConsentDialog(onConfirm = { confirmed = true }, onDismiss = { dismissed = true })
+            MeshReceptionNotice(onConfirm = { confirmed = true }, onDismiss = { dismissed = true })
         } }
         compose.onNodeWithText(compose.activity.getString(R.string.mesh_receive_rule)).assertExists()
         compose.onNodeWithText("取消").performClick()
@@ -86,7 +101,7 @@ class MeshUiTest {
         compose.activity.setContent { NextTheme {
             MeshChatContent(MeshSnapshot(running = true, neighbors = listOf("peer"), messages = listOf(
                 MeshMessage("id", "hello", "local", 0, true, "handed", 0)
-            )), "", false, {}, {}, {}, {}, {})
+            )), "", false, {}, {}, {}, {})
         } }
         compose.onNodeWithText("已连接 1 台附近设备").assertIsDisplayed()
         compose.onNodeWithText("已交给邻居 · 未确认送达").assertIsDisplayed()
@@ -134,17 +149,18 @@ class MeshUiTest {
     @Test fun privateDeviceControlsRemainAvailable(){
         compose.onNodeWithText("附近").performClick()
         compose.onNodeWithTag("network-status").performClick()
-        compose.onNodeWithText("自动接收私聊").assertIsDisplayed()
+        compose.onNodeWithText("自动接收等待恢复").assertIsDisplayed()
+        compose.onAllNodes(isToggleable()).assertCountEquals(0)
         compose.onNodeWithText("搜索设备").assertIsDisplayed()
         compose.onNodeWithContentDescription("返回附近").performClick()
-        compose.onNodeWithText("开启接收").assertIsDisplayed()
+        compose.onNodeWithText("开启接收").assertDoesNotExist()
     }
 
     @Test fun meshBadgeReportsZeroOnlyWhenActiveAndFollowsLiveNeighbors() {
         val mesh = mutableStateOf(MeshSnapshot())
         val host = compose.activity
         host.setContent { NextTheme {
-            MeshChatContent(mesh.value, "", false, {}, {}, {}, {}, {})
+            MeshChatContent(mesh.value, "", false, {}, {}, {}, {})
         } }
         val network = compose.onNodeWithTag("network-status")
         fun description(count: Int?) = SemanticsMatcher.expectValue(

@@ -17,9 +17,7 @@
     <string name="next_private_request">個別チャットのリクエスト</string>
     <string name="next_private_request_hint">初回の接続は自分で承認します。記憶した端末は自動接続できます。安全コードは別途確認できます。</string>
     <string name="next_private_accept_remember">承認して記憶</string>
-    <string name="next_private_reception">個別チャットの自動受信</string>
-    <string name="next_private_enable_auto">自動接続を有効にする</string>
-    <string name="next_private_reception_hint">オンにすると、アプリを開いたときにこの方式で受信を再開します。通知から停止することもできます。</string>
+    <string name="next_private_reception_hint">権限と無線が利用できる場合、個別チャットを自動で受け付けます。新しい端末には確認が必要です。</string>
     <string name="next_private_reception_known">記憶済みの端末は自動接続します。新しい端末には承認が必要です。</string>
     <string name="next_private_reception_active">個別チャットの自動受信はオン</string>
     <string name="next_private_reception_starting">個別チャットの受信を開始中…</string>
@@ -47,4 +45,5 @@
     <string name="next_notification_reply">返信</string>
     <string name="next_notification_reply_failed">未送信 · %1$s</string>
     <string name="next_notification_reply_unavailable">接続が変わりました。チャットを開いて返信してください。</string>
+    <string name="next_recent_chats">過去7日間</string>
 </resources>

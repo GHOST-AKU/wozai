@@ -15,12 +15,15 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.graphics.Insets
 import dev.ghost.nearbyim.MainActivity
+import dev.ghost.nearbyim.AndroidText
 import dev.ghost.nearbyim.PhotoDecoder
 import dev.ghost.nearbyim.ChatService
 import dev.ghost.nearbyim.ChatStore
 import dev.ghost.nearbyim.R
 import dev.ghost.nearbyim.core.*
 import dev.ghost.nearbyim.transport.Peer
+import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -126,6 +129,50 @@ class NextFeatureUiTest {
         compose.onNode(hasContentDescription(host.text("backToChats")) and
             hasAnyAncestor(hasTestTag("verification-page"))).performClick()
         assertEquals(previousTop, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+    }
+
+    @Test fun chatTimelineSeparatesMessagesByLocalDate() {
+        val host = compose.activity
+        val today = LocalDate.now()
+        val earlier = today.minusDays(12).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val latest = today.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val constructor = ChatStore.Message::class.java.getDeclaredConstructor(String::class.java, String::class.java,
+            String::class.java, Boolean::class.javaPrimitiveType, Long::class.javaPrimitiveType)
+        constructor.isAccessible = true
+        val messages = listOf(constructor.newInstance("old", "Older message", "delivered", true, earlier),
+            constructor.newInstance("new1", "First today", "delivered", true, latest),
+            constructor.newInstance("new2", "Second today", "delivered", true, latest + 5000))
+        host.setContent { NextTheme {
+            ChatScreen(NextState(ready = true, selectedId = "fixture", selectedName = "Fixture", messages = messages),
+                host, showBack = true, onBack = {})
+        } }
+        val olderHeader = compose.onNodeWithText(AndroidText.date(host, earlier, "yMMMd")).assertIsDisplayed()
+        val todayHeader = compose.onNodeWithText(host.text("today")).assertIsDisplayed()
+        assertTrue(olderHeader.fetchSemanticsNode().boundsInRoot.bottom <=
+            compose.onNodeWithTag("bubble-old").fetchSemanticsNode().boundsInRoot.top)
+        assertTrue(todayHeader.fetchSemanticsNode().boundsInRoot.bottom <=
+            compose.onNodeWithTag("bubble-new1").fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Test fun homeGroupsAndOrdersConversationsByLatestMessage() {
+        val host = compose.activity
+        val today = LocalDate.now()
+        fun at(daysAgo: Long, hour: Int) =
+            today.minusDays(daysAgo).atTime(hour, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val chats = listOf(ChatStore.Conversation("empty", "Empty", 0),
+            ChatStore.Conversation("old", "Old fixture", at(14, 12)),
+            ChatStore.Conversation("today-morning", "Morning", at(0, 9)),
+            ChatStore.Conversation("recent", "Recent fixture", at(3, 12)),
+            ChatStore.Conversation("today-noon", "Noon", at(0, 12)))
+        host.setContent { NextTheme {
+            ConversationScreen(NextState(ready = true, conversations = chats), host, null, {}, null, {})
+        } }
+        compose.onNodeWithText(host.text("today")).assertIsDisplayed()
+        compose.onNodeWithText(host.text("earlier")).assertIsDisplayed()
+        val positions = listOf("today-noon", "today-morning", "recent", "old", "empty").map {
+            compose.onNodeWithTag("conversation-$it").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        }
+        assertTrue(positions.zipWithNext().all { (first, next) -> first < next })
     }
 
     @Test fun deliveredImageKeepsExportInTheOverflowMenu() {

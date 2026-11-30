@@ -27,28 +27,31 @@ internal data class MeshCapabilities(val api: Int, val arm64Process: Boolean, va
     }
 }
 
-/** Notice and saved reception are separate; older acknowledgments never opt into automatic startup. */
-internal object MeshConsent {
-    private const val VERSION = 2
-    fun acknowledged(context: Context): Boolean = preferences(context).getInt("public-notice-version", 0) >= VERSION
-    fun acknowledge(context: Context) { preferences(context).edit().putInt("public-notice-version", VERSION).apply() }
-    fun automaticMode(context: Context): String? =
-        if (acknowledged(context)) preferences(context).getString("public-auto-mode", null) else null
-    fun automaticModes(context: Context) = callbackFlow {
+/** The stored preference chooses the radio. Android permissions and hardware govern availability. */
+internal object MeshReception {
+    private const val MODE = "public-last-mode"
+    private const val NOTICE = "public-notice-version"
+    private const val NOTICE_VERSION = 3
+
+    fun noticeSeen(context: Context): Boolean = preferences(context).getInt(NOTICE, 0) >= NOTICE_VERSION
+    fun markNoticeSeen(context: Context) { preferences(context).edit().putInt(NOTICE, NOTICE_VERSION).apply() }
+
+    fun mode(context: Context, capabilities: MeshCapabilities = MeshCapabilities.read(context)): String? =
+        preferences(context).getString(MODE, null)?.takeIf(capabilities::supports) ?: capabilities.defaultMode
+
+    fun modes(context: Context) = callbackFlow {
         val prefs = preferences(context)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == "public-auto-mode" || key == "public-notice-version" || key == null)
-                trySend(automaticMode(context))
+            if (key == MODE || key == null) trySend(mode(context))
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
-        trySend(automaticMode(context))
+        trySend(mode(context))
         awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }.distinctUntilChanged()
-    fun selectedMode(context: Context): String? = preferences(context).getString("public-last-mode", null)
-    fun enable(context: Context, mode: String) {
-        if (!acknowledged(context) || mode !in listOf("ble", "aware")) return
-        preferences(context).edit().putString("public-auto-mode", mode).putString("public-last-mode", mode).apply()
+
+    fun selectMode(context: Context, mode: String) {
+        if (MeshCapabilities.read(context).supports(mode)) preferences(context).edit().putString(MODE, mode).apply()
     }
-    fun pause(context: Context) { preferences(context).edit().remove("public-auto-mode").apply() }
+
     private fun preferences(context: Context) = context.getSharedPreferences("mesh-preview", Context.MODE_PRIVATE)
 }

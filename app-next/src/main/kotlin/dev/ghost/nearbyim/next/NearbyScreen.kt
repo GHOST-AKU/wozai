@@ -25,13 +25,12 @@ fun NearbyScreen(state: NextState, host: MainActivity, showTitle: Boolean = true
     var address by rememberSaveable { mutableStateOf("") }
     var rememberDevice by rememberSaveable { mutableStateOf(true) }
     val listening = if (mode == Peer.LAN) state.lanListening else state.bluetoothListening
-    val automatic = if (mode == Peer.LAN) state.lanAutoReception else state.bluetoothAutoReception
     val running = if (mode == Peer.LAN) state.lanRunning else state.bluetoothRunning
     val searching = if (mode == Peer.LAN) state.lanSearching else state.bluetoothSearching
     val available = mode == Peer.LAN || state.bluetoothAvailable
     val peers = state.peers.filter { it.mode == mode }
-    LaunchedEffect(mode, automatic, listening) {
-        if (automatic && listening && host.discoverPrivateDevices(mode)) {
+    LaunchedEffect(mode, listening) {
+        if (listening && host.discoverPrivateDevices(mode)) {
             try { delay(15_000) }
             finally { host.stopPrivatePickerSearch(mode) }
         }
@@ -49,25 +48,23 @@ fun NearbyScreen(state: NextState, host: MainActivity, showTitle: Boolean = true
             ListItem(
                 headlineContent = {
                     Text(stringResource(when {
-                        automatic && listening -> R.string.next_private_reception_active
-                        automatic && running -> R.string.next_private_reception_starting
-                        automatic -> R.string.next_private_reception_waiting
-                        else -> R.string.next_private_reception
+                        listening -> R.string.next_private_reception_active
+                        running -> R.string.next_private_reception_starting
+                        else -> R.string.next_private_reception_waiting
                     }))
                 },
                 supportingContent = {
-                    Text(stringResource(if (automatic && listening) R.string.next_private_reception_known
+                    Text(stringResource(if (listening) R.string.next_private_reception_known
                         else R.string.next_private_reception_hint))
                 },
                 trailingContent = {
-                    Switch(automatic, onCheckedChange = { if (it) host.start(mode) else host.stop(mode) },
-                        enabled = state.ready && (available || automatic))
+                    if (mode == Peer.BLUETOOTH && available && state.ready && !running) {
+                        TextButton(onClick = host::requestPrivateBluetoothAccess) {
+                            Text(stringResource(R.string.mesh_radio_access))
+                        }
+                    }
                 },
             )
-            if (!automatic && running) TextButton(onClick = { host.stop(mode) },
-                modifier = Modifier.padding(horizontal = 16.dp)) { Text(t("stopReception")) }
-            if (automatic && !running) TextButton(onClick = { host.start(mode) }, enabled = state.ready && available,
-                modifier = Modifier.padding(horizontal = 16.dp)) { Text(t("reconnect")) }
             FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { if (searching) host.stopSearch(mode) else host.search(mode) },

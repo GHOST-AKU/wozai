@@ -50,7 +50,6 @@ class NextFeaturePolicyTest {
             approvalId = "pending-request",
             canAttach = true,
             draft = "Keep this draft",
-            lanAutoReception = true,
         ).withoutService()
 
         assertFalse(state.ready)
@@ -61,6 +60,5 @@ class NextFeaturePolicyTest {
         assertEquals("alice", state.selectedId)
         assertEquals("Alice", state.selectedName)
         assertEquals("Keep this draft", state.draft)
-        assertTrue(state.lanAutoReception)
     }
 }

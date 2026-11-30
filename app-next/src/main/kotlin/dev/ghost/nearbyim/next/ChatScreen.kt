@@ -1,7 +1,6 @@
 package dev.ghost.nearbyim.next
 
 import android.graphics.Bitmap
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -9,12 +8,11 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,7 +22,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -34,10 +31,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -49,9 +42,7 @@ import androidx.compose.ui.unit.dp
 import dev.ghost.nearbyim.*
 import dev.ghost.nearbyim.R
 import dev.ghost.nearbyim.core.*
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -68,74 +59,6 @@ fun ChatScreen(
 ) {
     val peer = state.selectedId ?: return
     var attachments by remember { mutableStateOf(false) }
-    var emoji by rememberSaveable(peer) { mutableStateOf(false) }
-    var pickerCreated by remember(peer) { mutableStateOf(emoji) }
-    var waitingForKeyboard by remember(peer) { mutableStateOf(false) }
-    var replacingKeyboard by remember(peer) { mutableStateOf(false) }
-    val emojiSearch = remember(peer) { mutableStateOf(false) }
-    var searchingEmoji by emojiSearch
-    val composerFocus = remember { FocusRequester() }
-    val focus = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    val ime = WindowInsets.ime
-    val imeTarget = WindowInsets.imeAnimationTarget
-    val systemBottom = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
-    val density = LocalDensity.current
-    val window = LocalWindowInfo.current.containerSize
-    val windowHeight = with(density) { window.height.toDp() }.takeIf { it > 0.dp } ?: 600.dp
-    val heightLimit = (windowHeight - 176.dp).coerceAtLeast(96.dp)
-    val context = LocalContext.current
-    val preferences = remember(context) { context.getSharedPreferences("ui", 0) }
-    val heightKey = if (window.width > window.height) "nextImeLandscapeDp" else "nextImePortraitDp"
-    var observedHeight by remember(preferences, heightKey) { mutableFloatStateOf(preferences.getFloat(heightKey, 0f)) }
-    val emojiHeight = if (observedHeight >= 96) observedHeight.dp.coerceAtMost(heightLimit)
-        else (windowHeight * .44f).coerceIn(148.dp, 264.dp).coerceAtMost(heightLimit)
-    val dockHeight = if (searchingEmoji) minOf(208.dp, emojiHeight) else emojiHeight
-    fun rememberKeyboardHeight(height: Int) {
-        val dp = with(density) { height.toDp().value }
-        if (dp in 96f..800f && dp != observedHeight) {
-            observedHeight = dp
-            preferences.edit().putFloat(heightKey, dp).apply()
-        }
-    }
-    fun returnToKeyboard(requestFocus: Boolean) {
-        waitingForKeyboard = !searchingEmoji
-        searchingEmoji = false
-        emoji = false
-        if (requestFocus) {
-            composerFocus.requestFocus()
-            keyboard?.show()
-        }
-    }
-    LaunchedEffect(context) { EmojiPickerCatalog.load(context.applicationContext) }
-    LaunchedEffect(ime, imeTarget, systemBottom, density, heightKey, emoji, waitingForKeyboard) {
-        if (emoji || waitingForKeyboard) return@LaunchedEffect
-        snapshotFlow {
-            val shown = ime.getBottom(density)
-            if (shown == imeTarget.getBottom(density)) shown - systemBottom.getBottom(density) else 0
-        }.collect(::rememberKeyboardHeight)
-    }
-    LaunchedEffect(waitingForKeyboard, peer) {
-        if (!waitingForKeyboard) return@LaunchedEffect
-        // A hardware keyboard or a denied show request may leave the IME hidden.
-        withTimeoutOrNull(700) {
-            snapshotFlow {
-                val bottom = ime.getBottom(density)
-                val target = imeTarget.getBottom(density)
-                val keyboardHeight = bottom - systemBottom.getBottom(density)
-                keyboardHeight > 0 && (target in 1..bottom || keyboardHeight >= with(density) { emojiHeight.roundToPx() })
-            }.first { it }
-        }
-        waitingForKeyboard = false
-    }
-    BackHandler(emoji) {
-        if (searchingEmoji) {
-            focus.clearFocus()
-            keyboard?.hide()
-        }
-        emoji = false
-        searchingEmoji = false
-    }
     var editor by remember(peer) { mutableStateOf(TextFieldValue(state.draft, TextRange(state.draft.length))) }
     // Controller save/load changes replace text; ordinary selection changes stay local.
     if (editor.text != state.draft) editor = TextFieldValue(state.draft, TextRange(editor.selection.end.coerceAtMost(state.draft.length)))
@@ -144,6 +67,8 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val showLatest by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
     val messages = remember(state.messages) { state.messages.asReversed() }
+    val calendar = rememberChatCalendar()
+    val days = remember(messages, calendar.zone) { messages.map { calendar.day(it.time) } }
     val messagesByKey = remember(messages) { messages.associateBy { it.timelineKey } }
     val newest = messages.firstOrNull()?.timelineKey
     var knownNewest by remember(peer) { mutableStateOf(newest) }
@@ -168,21 +93,13 @@ fun ChatScreen(
             }
         }.collect { host.visibleMessages(peer, it) }
     }
-    ComposerInputDock(modifier.fillMaxHeight().testTag("chat-root"),
-        open = emoji || waitingForKeyboard, keepPicker = pickerCreated, replacingKeyboard = replacingKeyboard,
-        searching = searchingEmoji, height = dockHeight, keyboard = ime, systemBottom = systemBottom,
-        picker = {
-            key(peer) {
-                EmojiPanel(dockHeight, searchState = emojiSearch, active = emoji) { text ->
-                    if (emoji && host.state.selectedId == peer && !host.state.draftLoading) {
-                        val inserted = insertEmoji(editor, text)
-                        host.editDraft(inserted.text)
-                        if (host.state.draft == inserted.text) editor = inserted
-                    }
-                }
-            }
-        },
-    ) {
+    ChatComposerDock(modifier.fillMaxHeight().testTag("chat-root"), peer, onPick = { text ->
+        if (host.state.selectedId == peer && !host.state.draftLoading) {
+            val inserted = insertEmoji(editor, text)
+            host.editDraft(inserted.text)
+            if (host.state.draft == inserted.text) editor = inserted
+        }
+    }) { dock ->
         Column(Modifier.fillMaxSize()) {
             TopAppBar(
                 modifier = Modifier.testTag("chat-header"),
@@ -204,18 +121,13 @@ fun ChatScreen(
                         NetworkStatusButton(state, meshDeviceCount, onOpenPrivateDevices, peerId = peer)
                     }
                     IconButton(onClick = {
-                        focus.clearFocus()
-                        keyboard?.hide()
-                        emoji = false
-                        waitingForKeyboard = false
+                        dock.dismiss()
                         onVerifyIdentity()
                     }) { AppIcon(R.drawable.outline_lock_24, t("verificationTitle")) }
                 },
             )
             val connectedHere = state.connected && state.connectedId == peer
             val remembered = state.trusted.firstOrNull { it.id == peer }
-            val offerAuto = remembered != null && !state.lanAutoReception &&
-                (remembered.bluetoothAddress == null || !state.bluetoothAutoReception)
             if (!connectedHere && !state.canSend) Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -225,16 +137,11 @@ fun ChatScreen(
                         state.waitingForIdleSession -> stringResource(R.string.next_private_busy)
                         state.canConnectOnSend && !state.privateRetryPaused -> stringResource(R.string.next_private_finding)
                         state.privateRetryPaused && state.status.isNotEmpty() -> state.status
-                        offerAuto -> stringResource(R.string.next_private_reception_hint)
                         else -> t("draftRetainedHint")
                     }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     when {
                         state.sendingAfterConnect -> TextButton(onClick = host::cancelDeferredSend) { Text(t("cancel")) }
                         state.connectingSelected -> TextButton(onClick = host::disconnect) { Text(t("cancel")) }
-                        offerAuto -> TextButton(
-                            onClick = { host.start(remembered.mode) }, enabled = state.ready) {
-                            Text(stringResource(R.string.next_private_enable_auto))
-                        }
                         (!state.canConnectOnSend || state.privateRetryPaused) && remembered != null ->
                             TextButton(onClick = { host.reconnect(peer) }, enabled = state.ready && state.canSwitchPrivateSession) { Text(t("reconnect")) }
                     }
@@ -247,11 +154,17 @@ fun ChatScreen(
                 LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize()
                     .onGloballyPositioned { viewport = it.boundsInWindow() },
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(messages, key = { it.timelineKey }) { message ->
+                    itemsIndexed(messages, key = { _, message -> message.timelineKey }) { index, message ->
                         val key = message.timelineKey
-                        MessageBubble(message, host, peer, state.canAttach) { bounds ->
-                            if (!message.outgoing) {
-                                if (bounds == null) bodyBounds.remove(key) else bodyBounds[key] = bounds
+                        Column {
+                            val day = days[index]
+                            if (day != null && day != days.getOrNull(index + 1)) {
+                                ChatDayHeading(message.time, day, calendar.today)
+                            }
+                            MessageBubble(message, host, peer, state.canAttach) { bounds ->
+                                if (!message.outgoing) {
+                                    if (bounds == null) bodyBounds.remove(key) else bodyBounds[key] = bounds
+                                }
                             }
                         }
                     }
@@ -271,8 +184,8 @@ fun ChatScreen(
                 TextField(editor, { value ->
                     editor = value
                     if (value.text != state.draft) host.editDraft(value.text)
-                }, modifier = Modifier.weight(1f).focusRequester(composerFocus).onFocusChanged {
-                    if (it.isFocused && emoji) returnToKeyboard(requestFocus = false)
+                }, modifier = Modifier.weight(1f).focusRequester(dock.focusRequester).onFocusChanged {
+                    if (it.isFocused) dock.composerFocused()
                 },
                     shape = RoundedCornerShape(28.dp), placeholder = { Text(t("androidComposer")) },
                     colors = TextFieldDefaults.colors(
@@ -283,29 +196,7 @@ fun ChatScreen(
                         focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                         disabledIndicatorColor = Color.Transparent, errorIndicatorColor = Color.Transparent,
                     ),
-                    leadingIcon = {
-                        IconButton(onClick = {
-                            if (emoji) {
-                                returnToKeyboard(requestFocus = true)
-                            } else {
-                                val bottom = ime.getBottom(density)
-                                val bars = systemBottom.getBottom(density)
-                                replacingKeyboard = bottom > bars
-                                if (replacingKeyboard) {
-                                    val target = imeTarget.getBottom(density)
-                                    rememberKeyboardHeight((if (target > bars) target else bottom) - bars)
-                                }
-                                waitingForKeyboard = false
-                                pickerCreated = true
-                                emoji = true
-                                keyboard?.hide()
-                                focus.clearFocus()
-                            }
-                        }, enabled = state.ready && !state.draftLoading) {
-                            AppIcon(if (emoji) R.drawable.outline_keyboard_24 else R.drawable.outline_emoji_emotions_24,
-                                t(if (emoji) "emojiKeyboard" else "emoji"))
-                        }
-                    },
+                    leadingIcon = { ComposerEmojiButton(dock, enabled = state.ready && !state.draftLoading) },
                     trailingIcon = {
                         Box {
                             IconButton(onClick = { attachments = true }, enabled = state.canAttach && state.ready) {
