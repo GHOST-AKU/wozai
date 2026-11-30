@@ -4,6 +4,13 @@
 
 新源码构建统一为 **0.3.3-preview.2**；已发布 preview.1 的内部 `0.1.0-dev` 版本保持不变。参见 [0.3.3 更新规划](../docs/releases/0.3.3.md)。实现对应 [Issue #38](https://github.com/GHOST-AKU/wozai/issues/38)、[PR #41](https://github.com/GHOST-AKU/wozai/pull/41) 与用户提供的[设计手册 v0.2](docs/design-v0.2.md)。已有可运行代码和互通测试，但尚未完成真机、全部终端环境与性能验收。原有 GUI 和 v0.3.2 附件独立维护。
 
+
+### 附近公共聊天
+
+在 TUI 的输入区外按 `2`，或在命令面板输入 `public` 打开「附近」。按 `4` 查找私聊设备。`nearbyim nearby` 可直接进入前台聊天室。客户端通过局域网发现并自动中继，支持签名昵称，TUI 运行期间保留最近 200 条公开消息。局域网广播被限制时可用 `nearbyim nearby --peer IP:端口`。按 Ctrl+C 退出。新 TUI 配置默认开启私聊接收，已有配置保留自己的接收设置。空闲时，向已记住的设备发送文字会自动重连。首次私聊仍需明确认可。双方支持并开启 NIM4 已读回执时，私聊面板中的 `read` 可把最近最多 32 条收到的文字标记为已读。`set read_receipts false` 可关闭回执。脚本 `send` 仍以保存回执作为完成条件。
+
+macOS 14 及以上使用通用包，支持 Apple Silicon 和 Intel。解压后运行 `./nearbyim` 进入 TUI，运行 `./nearbyim nearby` 进入公共 Mesh。终端通过系统 Bonjour 发现局域网 Mesh，使用独立的数据目录。
+
 ## 构建与启动
 
 需要 Rust 1.88+、用于 SQLite 的 C 编译器；从仓库根目录执行：

@@ -4,9 +4,11 @@ mod crypto;
 mod discovery;
 mod files;
 mod i18n;
+mod nearby;
 mod network;
 mod profile;
 mod publish;
+mod read_receipts;
 mod text_capacity;
 mod ui;
 mod verification;
@@ -104,6 +106,15 @@ enum Action {
     Peers {
         #[command(subcommand)]
         action: Option<PeersAction>,
+    },
+    /// Join the public Nearby Mesh in the foreground with automatic LAN discovery and relay.
+    Nearby {
+        /// Local IPv4 address and port. A zero port lets the OS choose.
+        #[arg(long, default_value = "0.0.0.0:0")]
+        bind: std::net::SocketAddrV4,
+        /// Optional known Mesh endpoint on this LAN. May be repeated.
+        #[arg(long)]
+        peer: Vec<std::net::SocketAddrV4>,
     },
     /// Local conversations and message history.
     Chats {
@@ -351,7 +362,7 @@ fn setup(p: &mut Profile, cfg: &mut config::Config) -> Result<()> {
             .context("receive path must be UTF-8")?,
     )?
     .into();
-    cfg.lan_listen = prompt(&i18n::text(&cfg.language, "setup.listen"), "no")? == "yes";
+    cfg.lan_listen = prompt(&i18n::text(&cfg.language, "setup.listen"), "yes")? == "yes";
     cfg.auto_receive_trusted =
         prompt(&i18n::text(&cfg.language, "setup.auto_receive"), "no")? == "yes";
     cfg.save(p)?;
@@ -433,6 +444,34 @@ fn run(mut cli: Cli) -> Result<()> {
         profile.identity.name = cfg.nickname.clone();
     }
     i18n::set_current(&cfg.language);
+    if let Some(Action::Nearby { bind, peer }) = &cli.command {
+        if cli.json {
+            return Err(fail(
+                2,
+                "nearby is a foreground room and does not emit a single JSON result",
+            ));
+        }
+        let mut args = vec![
+            "run".into(),
+            "--state".into(),
+            profile
+                .path
+                .join("Mesh")
+                .to_str()
+                .context("Mesh path must be UTF-8")?
+                .into(),
+            "--listen".into(),
+            bind.to_string(),
+            "--discover".into(),
+            "--relay".into(),
+            "--chat".into(),
+            profile.identity.name.clone(),
+        ];
+        for endpoint in peer {
+            args.extend(["--peer".into(), endpoint.to_string()]);
+        }
+        return nearby_mesh::runtime::cli(args);
+    }
     let store = Arc::new(Mutex::new(profile));
     match &cli.command {
         Some(
@@ -1190,6 +1229,7 @@ fn foreground(
                     return Ok(());
                 }
             }
+            Event::Read { .. } => {}
             Event::File(s) => {
                 emit(
                     json!({"status":s.state,"transfer_id":s.info.id,"peer_id":s.peer,"bytes":s.offset,"total_bytes":s.info.size,"path":s.destination,"protocol":"NIM4"}),
@@ -1423,6 +1463,17 @@ fn localized_command(mut command: clap::Command, path: &str, language: &str) -> 
     command
 }
 fn main() {
+    let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    if arguments
+        .first()
+        .is_some_and(|arg| arg == nearby_mesh::discovery::WORKER_COMMAND)
+    {
+        if let Err(error) = nearby_mesh::runtime::cli(arguments) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let json_mode = std::env::args().any(|a| a == "--json");
     let language = i18n::cli_language(&std::env::args_os().collect::<Vec<_>>());
     i18n::set_current(&language);

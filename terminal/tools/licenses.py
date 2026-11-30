@@ -26,7 +26,7 @@ records = []
 fallback_root=root / "vendor-licenses"
 fallbacks=json.loads((fallback_root / "sources.json").read_text(encoding="utf-8"))
 for package in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
-    if package["name"] == "nearbyim-terminal" or package["id"] not in selected:
+    if package["name"] in {"nearbyim-terminal", "nearby-mesh"} or package["id"] not in selected:
         continue
     directory = Path(package["manifest_path"]).parent
     folder = destination / f'{package["name"]}-{package["version"]}'

@@ -33,6 +33,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_nearbyim._tcp</string>
+		<string>_nearby-mesh._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>NearbyIM finds nearby devices and exchanges encrypted messages on your local network. No remote chat server is used.</string>

@@ -101,8 +101,12 @@ final class NativeChatTests: XCTestCase {
 
     private func openManualConnection(_ app: XCUIApplication) {
         if app.textFields["manualHost"].isHittable { return }
+        #if os(macOS)
+        let devices = app.descendants(matching: .any).matching(identifier: "nearbyDestination").firstMatch
+        XCTAssertTrue(devices.waitForExistence(timeout: 8), app.debugDescription)
+        devices.tap()
+        #else
         selectDestination(app, "Nearby")
-        #if os(iOS)
         let nearby = app.buttons["privateDevices"]
         let address = app.buttons["manualAddress"]
         if nearby.isHittable { nearby.tap() }

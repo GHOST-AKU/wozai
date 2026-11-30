@@ -1,4 +1,4 @@
-//! Shared node runtime for the CLI and embedded native hosts. Wire behavior is unchanged.
+use crate::public_text;
 use crate::{
     core::{Core, Limits},
     manager::Manager,
@@ -10,14 +10,10 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
-    io,
+    io::{self, BufRead, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::mpsc,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -27,6 +23,9 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+fn emit(value: Value) {
+    println!("{value}");
 }
 fn auth_bytes(first: &str, second: &str, signer: &str, receiver: &str) -> protocol::Check<Vec<u8>> {
     let mut bytes = b"NearbyMesh/neighbor/v1\0".to_vec();
@@ -82,6 +81,49 @@ fn send_budget(command: &Value, field: &str, default: u64) -> protocol::Check<u6
         Some(value) => value.as_u64().ok_or("budget_type"),
     }
 }
+fn command_rx(chat: Option<String>) -> mpsc::Receiver<Value> {
+    let (tx, rx) = mpsc::sync_channel(16);
+    thread::spawn(move || {
+        let stdin = io::stdin();
+        let mut input = stdin.lock();
+        loop {
+            let mut bytes = Vec::new();
+            match Read::by_ref(&mut input)
+                .take(16385)
+                .read_until(b'\n', &mut bytes)
+            {
+                Ok(0) => {
+                    let _ = tx.send(json!({"cmd":"quit"}));
+                    break;
+                }
+                Ok(_) if bytes.len() > 16384 || !bytes.ends_with(b"\n") => {
+                    let _ = tx.send(json!({"cmd":"control_error"}));
+                    break;
+                }
+                Ok(_) => {
+                    let value = if let Some(name) = &chat {
+                        match std::str::from_utf8(&bytes).map(str::trim_end) {
+                            Ok("/quit") => json!({"cmd":"quit"}),
+                            Ok("/status") => json!({"cmd":"neighbors"}),
+                            Ok(text) => {
+                                json!({"cmd":"send","text":text,"nickname":name,"ttl":60,"hops":4})
+                            }
+                            Err(_) => json!({"cmd":"control_error"}),
+                        }
+                    } else {
+                        serde_json::from_slice(&bytes)
+                            .unwrap_or_else(|_| json!({"cmd":"control_error"}))
+                    };
+                    if tx.send(value).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    rx
+}
 enum Ingress {
     None,
     Message {
@@ -96,7 +138,6 @@ fn process_wire(
     identity: &Identity,
     core: &mut Core,
     counters: &mut Counters,
-    emit: &mut impl FnMut(Value),
 ) -> Result<Ingress> {
     let key = identity.key();
     match wire {
@@ -206,7 +247,7 @@ fn prune_duplicate_links(links: &[Link], key: &str, dead: &mut BTreeSet<usize>) 
         }
     }
 }
-pub struct RuntimeConfig {
+pub struct Options {
     pub state: PathBuf,
     pub listen: SocketAddr,
     pub peers: Vec<SocketAddr>,
@@ -214,19 +255,28 @@ pub struct RuntimeConfig {
     pub discover: bool,
 }
 
+/// Runs until control input closes. The caller owns the bounded event stream.
 pub fn run(
-    config: RuntimeConfig,
+    options: Options,
+    commands: mpsc::Receiver<Value>,
+    emit: impl FnMut(Value),
+) -> Result<()> {
+    run_until(options, commands, emit, || false)
+}
+
+pub(crate) fn run_until(
+    options: Options,
     commands: mpsc::Receiver<Value>,
     mut emit: impl FnMut(Value),
-    stop: Arc<AtomicBool>,
+    stopped: impl Fn() -> bool,
 ) -> Result<()> {
-    let RuntimeConfig {
+    let Options {
         state,
         listen,
         peers,
         relay,
         discover,
-    } = config;
+    } = options;
     let store = Store::open(&state)?;
     let identity = store.identity()?;
     let key = identity.key();
@@ -253,6 +303,12 @@ pub fn run(
         None
     };
     let mut discovery_restart = Instant::now();
+    let mut interfaces = if discover {
+        if_addrs::get_if_addrs().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mut interfaces_updated = Instant::now();
     let mut links: Vec<Link> = Vec::new();
     let mut counters = Counters::default();
     let mut last_save = Instant::now();
@@ -265,7 +321,7 @@ pub fn run(
         );
     }
     loop {
-        if stop.load(Ordering::Acquire) {
+        if stopped() {
             store.checkpoint(&core)?;
             return Ok(());
         }
@@ -282,8 +338,13 @@ pub fn run(
             }
         }
         for _ in 0..8 {
-            let Ok(command) = commands.try_recv() else {
-                break;
+            let command = match commands.try_recv() {
+                Ok(command) => command,
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    store.save(&core.seen, 0, core.clock_floor())?;
+                    return Ok(());
+                }
             };
             match command.get("cmd").and_then(Value::as_str).unwrap_or("") {
                 "quit" => {
@@ -292,11 +353,13 @@ pub fn run(
                 }
                 "send" => {
                     let text = command.get("text").and_then(Value::as_str).unwrap_or("");
+                    let nickname = command.get("nickname").and_then(Value::as_str);
+                    let text = public_text::encode(text, nickname);
                     let budgets = send_budget(&command, "ttl", 600)
                         .and_then(|ttl| send_budget(&command, "hops", 3).map(|hops| (ttl, hops)));
                     let result = match budgets {
                         Ok((_, hops)) if hops > 255 => Err("hop_bound"),
-                        Ok((ttl, hops)) => core.originate(&identity, text, now(), ttl, hops as u8),
+                        Ok((ttl, hops)) => core.originate(&identity, &text, now(), ttl, hops as u8),
                         Err(reason) => Err(reason),
                     };
                     match result {
@@ -306,7 +369,9 @@ pub fn run(
                                 json!({"event":"queued","id":id,"state":"pending","request":command.get("request")}),
                             );
                         }
-                        Err(reason) => emit(json!({"event":"error","reason":reason})),
+                        Err(reason) => emit(
+                            json!({"event":"error","reason":reason,"request":command.get("request")}),
+                        ),
                     }
                 }
                 "relay" => {
@@ -339,9 +404,10 @@ pub fn run(
                 }
             }
             if worker.ended() && discovery_restart.elapsed() > Duration::from_secs(65) {
-                discovery = Some(crate::discovery::Discovery::start(
-                    listener.local_addr()?.port(),
-                )?);
+                let next_worker = crate::discovery::Discovery::start(listener.local_addr()?.port());
+                if let Ok(worker) = next_worker {
+                    discovery = Some(worker);
+                }
                 discovery_restart = Instant::now();
             }
         }
@@ -368,8 +434,14 @@ pub fn run(
         }
         for _ in 0..8 {
             match listener.accept() {
-                Ok((stream, _)) => {
-                    if links.len() < MAX_CONNECTIONS {
+                Ok((stream, address)) => {
+                    if discover && interfaces_updated.elapsed() >= Duration::from_secs(1) {
+                        interfaces = if_addrs::get_if_addrs().unwrap_or_default();
+                        interfaces_updated = Instant::now();
+                    }
+                    if links.len() < MAX_CONNECTIONS
+                        && (!discover || crate::discovery::local_peer(address.ip(), &interfaces))
+                    {
                         match new_link(stream, false, &identity) {
                             Ok(link) => links.push(link),
                             Err(_) => counters.rejected += 1,
@@ -399,19 +471,15 @@ pub fn run(
             match link.read() {
                 Ok(frames) => {
                     for wire in frames {
-                        match process_wire(
-                            wire,
-                            link,
-                            &identity,
-                            &mut core,
-                            &mut counters,
-                            &mut emit,
-                        ) {
+                        match process_wire(wire, link, &identity, &mut core, &mut counters) {
                             Ok(Ingress::Message { id, body, path }) => {
                                 // All local durability failures are fatal before display or forwarding.
                                 store.checkpoint(&core)?;
                                 counters.received += 1;
-                                emit(json!({"event":"message","id":id,"body":body,"path":path}));
+                                let (nickname, text) = public_text::decode(&body);
+                                emit(
+                                    json!({"event":"message","id":id,"body":body,"path":path,"nickname":nickname,"text":text}),
+                                );
                             }
                             Ok(Ingress::None) => {}
                             Err(_) => {
@@ -511,6 +579,109 @@ pub fn run(
         thread::sleep(Duration::from_millis(5));
     }
 }
+fn display(event: &Value) {
+    let field = |key: &str| event[key].as_str().unwrap_or("");
+    let safe = |text: &str| {
+        text.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect::<String>()
+    };
+    match field("event") {
+        "ready" => println!(
+            "Nearby · {} · Public messages · /status · /quit",
+            field("address")
+        ),
+        "message" => {
+            let origin = event["path"][0].as_str().unwrap_or("");
+            let author = event["nickname"]
+                .as_str()
+                .unwrap_or_else(|| origin.get(..8).unwrap_or(origin));
+            println!("{}  {}  {}", now(), safe(author), safe(field("text")));
+        }
+        "queued" => println!("{} · queued", field("id")),
+        "handed" => println!("{} · handed to neighbor, unconfirmed", field("id")),
+        "expired" => println!("{} · expired, unconfirmed", field("id")),
+        "neighbors" => println!(
+            "{} nearby nodes",
+            event["peers"].as_array().map_or(0, Vec::len)
+        ),
+        "error" => eprintln!("Nearby: {}", safe(field("reason"))),
+        _ => (),
+    }
+}
+
+pub fn cli(args: Vec<String>) -> Result<()> {
+    if args.is_empty() || args[0] == "--help" {
+        writeln!(
+            io::stdout(),
+            "mesh-lab keygen --state DIR\nmesh-lab run --state DIR --listen IP:PORT [--peer IP:PORT] [--relay] [--discover]\nstdin NDJSON: send(text,ttl=600,hops=3), neighbors, status, diagnostics, relay(enabled), quit\nPublic plaintext; signed pseudonyms do not establish NIM4 trust. Relay defaults OFF."
+        )?;
+        return Ok(());
+    }
+    if args[0] == crate::discovery::WORKER_COMMAND {
+        return crate::discovery::worker(args.get(1).context("missing discovery port")?.parse()?);
+    }
+    let mut state = None;
+    let mut listen = "127.0.0.1:39770".parse()?;
+    let mut peers = Vec::new();
+    let mut relay = false;
+    let mut discover = false;
+    let mut chat = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--relay" => {
+                relay = true;
+                i += 1;
+                continue;
+            }
+            "--discover" => {
+                discover = true;
+                i += 1;
+                continue;
+            }
+            "--chat" => chat = Some(args.get(i + 1).context("missing nickname")?.clone()),
+            "--state" => state = Some(PathBuf::from(args.get(i + 1).context("missing state")?)),
+            "--listen" => listen = args.get(i + 1).context("missing listen address")?.parse()?,
+            "--peer" => {
+                if peers.len() >= 16 {
+                    bail!("candidate_limit");
+                }
+                peers.push(args.get(i + 1).context("missing peer address")?.parse()?);
+            }
+            _ => bail!("unknown argument"),
+        }
+        i += 2;
+    }
+    let state = state.context("--state is required")?;
+    match args[0].as_str() {
+        "keygen" => {
+            let store = Store::open(&state)?;
+            emit(json!({"key":store.identity()?.key()}));
+            Ok(())
+        }
+        "run" => {
+            let output = if chat.is_some() {
+                |v| display(&v)
+            } else {
+                emit
+            };
+            run(
+                Options {
+                    state,
+                    listen,
+                    peers,
+                    relay,
+                    discover,
+                },
+                command_rx(chat),
+                output,
+            )
+        }
+        _ => bail!("unknown command"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

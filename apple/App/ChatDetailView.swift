@@ -150,7 +150,16 @@ struct ChatDetailView: View {
                     else if messages.isEmpty && attachments.isEmpty {
                         ContentUnavailableView("No messages yet", systemImage: "bubble.left", description: Text("Send a greeting when the devices are connected."))
                     }
-                    ForEach(timelineEntries) { entry in
+                    let entries = timelineEntries
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                        #if os(macOS)
+                        if index == 0 || !Calendar.current.isDate(entries[index - 1].date, inSameDayAs: entry.date) {
+                            Text(entry.date, format: .dateTime.year().month().day())
+                                .font(.caption).foregroundStyle(.secondary)
+                                .padding(.top, 4)
+                                .accessibilityIdentifier("messageDate")
+                        }
+                        #endif
                         switch entry {
                         case .text(let message):
                             MessageBubble(message: message, visibilityChanged: { visible in
@@ -375,6 +384,15 @@ struct ChatDetailView: View {
 
 private enum PrivateTimelineEntry: Identifiable {
     case text(ChatMessage), file(String, AttachmentRecord)
+
+    var date: Date {
+        let timestamp: UInt64
+        switch self {
+        case .text(let message): timestamp = message.timestamp
+        case .file(_, let record): timestamp = record.info.time
+        }
+        return Date(timeIntervalSince1970: Double(timestamp) / 1000)
+    }
 
     var id: String {
         switch self {

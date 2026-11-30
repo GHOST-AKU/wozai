@@ -3,6 +3,7 @@ use crate::{
     crypto::{self, Established},
     files::{Engine, Saved},
     profile::{self, Message, Peer, Profile},
+    read_receipts::{self, Body as ReadBody},
     wire::*,
 };
 use anyhow::{Context, Result, ensure};
@@ -24,6 +25,8 @@ use std::{
 #[derive(Debug, Clone)]
 pub enum Command {
     Text(String),
+    Observe(Vec<uuid::Uuid>),
+    ReadPolicy(bool),
     File(PathBuf),
     Files(Vec<PathBuf>),
     Pause(String),
@@ -61,6 +64,10 @@ pub enum Event {
     Saved {
         peer: String,
         id: String,
+    },
+    Read {
+        peer: String,
+        ids: Vec<String>,
     },
     File(Saved),
     Avatar {
@@ -373,6 +380,7 @@ fn session(
         None
     };
     let config = crate::config::Config::load(&store.lock().unwrap())?;
+    let mut receipts = read_receipts::Policy::new(&est.generation, config.read_receipts);
     let mut file_offer = None::<(Packet, Receiver<bool>, Instant)>;
     let mut ready = false;
     let start = Instant::now();
@@ -404,6 +412,7 @@ fn session(
                                 probe.time = time;
                                 writer(probe)?;
                             }
+                            writer(receipts.start())?;
                             if let Some(avatars) = &mut avatars {
                                 avatars.local_changed(&store.lock().unwrap(), &mut writer)?;
                             }
@@ -427,6 +436,9 @@ fn session(
                                 ))?;
                             }
                             write_limit.set(capacity.outgoing);
+                            if let Some(frame) = receipts.receive_pong(f.time) {
+                                writer(frame)?;
+                            }
                         }
                         TEXT => {
                             ensure!(ready, "text before mutual consent");
@@ -463,6 +475,39 @@ fn session(
                                 peer: est.peer.id.clone(),
                                 id: f.id,
                             })?;
+                        }
+                        read_receipts::KIND => {
+                            ensure!(ready, "read receipt before mutual consent");
+                            match receipts.receive(read_receipts::Packet::decode(&f.data)?)? {
+                                Some(ReadBody::Read(ids)) => {
+                                    let changed = store.lock().unwrap().mark_read(
+                                        &est.peer.id,
+                                        &ids,
+                                        true,
+                                    )?;
+                                    writer(receipts.ack(ids))?;
+                                    if !changed.is_empty() {
+                                        events.send(Event::Read {
+                                            peer: est.peer.id.clone(),
+                                            ids: changed,
+                                        })?;
+                                    }
+                                }
+                                Some(ReadBody::Acknowledged(ids)) => {
+                                    let changed = store.lock().unwrap().mark_read(
+                                        &est.peer.id,
+                                        &ids,
+                                        false,
+                                    )?;
+                                    if !changed.is_empty() {
+                                        events.send(Event::Read {
+                                            peer: est.peer.id.clone(),
+                                            ids: changed,
+                                        })?;
+                                    }
+                                }
+                                _ => (),
+                            }
                         }
                         FILE => {
                             ensure!(ready, "file before mutual consent");
@@ -562,6 +607,32 @@ fn session(
                             events.send(Event::Message(m))?;
                             pending.insert(f.id.clone(), ());
                             writer(f)?;
+                        }
+                        Command::Observe(ids) => {
+                            ensure!(
+                                receipts.active(),
+                                "read receipts are unavailable for this connection"
+                            );
+                            let mut observed = Vec::new();
+                            let profile = store.lock().unwrap();
+                            for id in ids.into_iter().take(read_receipts::MAX_IDS) {
+                                if !observed.contains(&id)
+                                    && profile
+                                        .message(&est.peer.id, &id.to_string())?
+                                        .is_some_and(|m| !m.outgoing && m.state != "read")
+                                {
+                                    observed.push(id);
+                                }
+                            }
+                            drop(profile);
+                            if let Some(frame) = receipts.send(observed) {
+                                writer(frame)?;
+                            }
+                        }
+                        Command::ReadPolicy(enabled) => {
+                            if let Some(frame) = receipts.set_enabled(enabled) {
+                                writer(frame)?;
+                            }
                         }
                         Command::File(path) => {
                             files.offer(&path, &mut writer)?;
@@ -954,7 +1025,7 @@ mod long_text_interop {
     use super::*;
     #[test]
     #[ignore = "requires Java and local sockets; run test-interop.sh"]
-    fn exchanges_32k_with_production_java_session() {
+    fn exchanges_32k_and_read_receipts_with_production_java_session() {
         let classes =
             std::env::var("NEARBYIM_JAVA_CLASSES").expect("compile the Java fixtures first");
         let dir = tempfile::tempdir().unwrap();
@@ -985,9 +1056,12 @@ mod long_text_interop {
         runtime.connect(&address, None).unwrap();
         let body = "中".repeat(10922) + "ab";
         let mut sender = None;
-        let mut received = false;
+        let mut incoming = None;
+        let mut outgoing_read = false;
+        let mut incoming_read = false;
         let mut saved = false;
-        while Instant::now() < until && !(received && saved) {
+        let mut observation_sent = false;
+        while Instant::now() < until && !(incoming_read && outgoing_read && saved) {
             match runtime.events.recv_timeout(Duration::from_millis(50)) {
                 Ok(Event::Consent { reply, .. }) => reply.send(Consent::Once).unwrap(),
                 Ok(Event::Connected(_, tx, _)) => sender = Some(tx),
@@ -998,20 +1072,41 @@ mod long_text_interop {
                     .unwrap(),
                 Ok(Event::Message(message)) if !message.outgoing => {
                     assert_eq!(message.body, body);
-                    received = true;
+                    incoming = Some(uuid::Uuid::parse_str(&message.id).unwrap());
                 }
                 Ok(Event::Saved { .. }) => saved = true,
+                Ok(Event::Read { peer, ids }) => {
+                    let profile = profile.lock().unwrap();
+                    for id in ids {
+                        let message = profile.message(&peer, &id).unwrap().unwrap();
+                        assert_eq!(message.state, "read");
+                        if message.outgoing {
+                            outgoing_read = true;
+                        } else {
+                            incoming_read = true;
+                        }
+                    }
+                }
                 Ok(Event::Error(error)) => panic!("{error}"),
                 _ => {}
             }
+            if outgoing_read
+                && !observation_sent
+                && let Some(incoming) = incoming
+            {
+                sender
+                    .as_ref()
+                    .unwrap()
+                    .send(Command::Observe(vec![incoming]))
+                    .unwrap();
+                observation_sent = true;
+            }
         }
         assert!(
-            received && saved,
-            "production Java/Rust long message or receipt lost"
+            incoming_read && outgoing_read && saved,
+            "32 KiB traffic or bidirectional receipt incomplete"
         );
-        let history = profile.lock().unwrap().history(None).unwrap();
-        assert_eq!(history.len(), 2);
-        assert!(history.iter().all(|message| message.body == body));
+        sender.unwrap().send(Command::Close).unwrap();
         assert!(java.wait().unwrap().success());
     }
 }

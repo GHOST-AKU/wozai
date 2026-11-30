@@ -31,6 +31,23 @@ fn guarded<T: Default>(f: impl FnOnce() -> T) -> T {
 /// `path` must address `length` readable bytes. The path must be absolute UTF-8.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nm_mesh_start(path: *const u8, length: usize) -> u64 {
+    unsafe { start(path, length, |directory| Engine::start(directory).ok()) }
+}
+
+/// # Safety
+/// `path` must address `length` readable bytes. The path must be absolute UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nm_mesh_start_lan(path: *const u8, length: usize) -> u64 {
+    #[cfg(target_os = "macos")]
+    return unsafe { start(path, length, |directory| Engine::start_lan(directory).ok()) };
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (path, length);
+        0
+    }
+}
+
+unsafe fn start(path: *const u8, length: usize, open: impl FnOnce(&Path) -> Option<Engine>) -> u64 {
     guarded(|| {
         if path.is_null() || length == 0 || length > 4096 {
             return 0;
@@ -49,7 +66,7 @@ pub unsafe extern "C" fn nm_mesh_start(path: *const u8, length: usize) -> u64 {
         if registry.len() >= 4 {
             return 0;
         }
-        let Ok(engine) = Engine::start(Path::new(path)) else {
+        let Some(engine) = open(Path::new(path)) else {
             return 0;
         };
         let Ok(id) = NEXT.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_add(1))

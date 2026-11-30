@@ -372,7 +372,39 @@ fn invalid_input_and_config_match_manual_contract() {
         .output()
         .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["value"], false);
+    assert_eq!(
+        v["value"], true,
+        "New TUI profiles receive private chats by default"
+    );
+    let changed = bin()
+        .args([
+            "--profile",
+            profile,
+            "--json",
+            "config",
+            "set",
+            "lan_listen",
+            "false",
+        ])
+        .output()
+        .unwrap();
+    assert!(changed.status.success());
+    let stored = bin()
+        .args([
+            "--profile",
+            profile,
+            "--json",
+            "config",
+            "get",
+            "lan_listen",
+        ])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&stored.stdout).unwrap();
+    assert_eq!(
+        v["value"], false,
+        "An explicit listener setting survives a restart"
+    );
     let out = bin()
         .args([
             "--profile",

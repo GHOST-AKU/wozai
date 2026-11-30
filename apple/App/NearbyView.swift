@@ -38,9 +38,7 @@ struct NearbyView: View {
                 bluetoothResults
             }
             #else
-            lanReception
             lanResults
-            bluetoothReception
             bluetoothResults
             networkDetails
             Section("Connect by address") { ManualConnectionFields() }

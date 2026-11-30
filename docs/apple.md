@@ -4,6 +4,12 @@
 
 `apple/` 是同仓库内的 Swift / SwiftUI 原生实现，面向 iOS、iPadOS 17 及以上和 macOS 14 及以上。它处于开发阶段，**没有随 v0.3.2 提供 Apple 正式安装包**。设计、当前验证结果及真机验收范围见 [Issue #31](https://github.com/GHOST-AKU/wozai/issues/31)。
 
+
+## macOS 0.4.0-preview.22 预览
+
+在 macOS 14 及以上，原生 App 启动后开启私聊接收和「附近」。公开聊天可用 Bonjour 局域网与蓝牙 CoC，自动中继，显示签名昵称和日期，应用运行期间保留最近 200 条。私聊仍按已有 NIM4 信任决策处理首次请求，以已记住的公钥核验自动重连。侧栏按最近活动分组并可搜索，设置支持从本机图片选择头像。
+
+原生预览 ZIP 和终端 tar.gz 均包含 Apple Silicon 和 Intel 两个架构。原生 App 使用 ad-hoc 签名，自有证书签名与 Apple 公证属于发布环节。通过 `apple.yml` 的 `macos-candidate` 构建原生候选，通过 `terminal.yml` 的 `platform=macos` 构建终端。
 ## 原生界面与轻量原则
 
 iPhone 使用系统标签页和导航栈；聊天列表与详情使用 `NavigationSplitView`，由系统根据窗口可用空间折叠或并排显示。本开发分支为 iPad/Mac 加入可拖动的分栏边界：默认保持原宽度，拖动时吸附到默认位置或内容区域中线；点击分隔线等宽，长按/右键可恢复默认。比例以 `SceneStorage` 按窗口保存，窗口缩小仅临时钳制，不覆盖宽窗口偏好。窄窗口仍由系统折叠导航；保留设备认可、选中会话、草稿及正在传输的同一会话。分隔线支持 VoiceOver 调整及等宽/恢复默认动作，触摸命中区为44pt，使用系统语义颜色和Mac调整宽度光标。iOS/iPadOS 18 及以上使用 `.sidebarAdaptable` 标签页样式，让 iPad 在系统标签页与侧栏之间切换；17 使用系统标签页。侧栏位于系统规定的 leading 一侧，不做左右手动镜像，也不按未发布设备名称或屏幕分辨率硬编码布局。

@@ -26,10 +26,8 @@ final class AppModel {
     var startupError: String?
     var identity: DeviceIdentity?
     var nickname = UserDefaults.standard.string(forKey: "nickname") ?? "NearbyIM"
-    #if os(iOS)
     var profileAvatar: Data?
     var savingProfileAvatar = false
-    #endif
     var conversations: [Conversation] = []
     var nearby: [DiscoveredPeer] = []
     var bluetoothNearby: [BLEPrivatePeer] = []
@@ -64,6 +62,7 @@ final class AppModel {
     @ObservationIgnored private var fileLeases = Set<URL>()
     var busy: Bool { connectionState != .idle }
 
+    @ObservationIgnored private var bootstrapping = false
     @ObservationIgnored private var foreground = true
     @ObservationIgnored private var viewedConversation: Conversation?
     @ObservationIgnored private var automaticTask: Task<Void, Never>?
@@ -91,13 +90,13 @@ final class AppModel {
     init(store: ChatStore? = nil) { self.store = store }
 
     func bootstrap() async {
-        guard !initialized else { return }
+        guard !initialized, !bootstrapping else { return }
+        bootstrapping = true
+        defer { bootstrapping = false }
         do {
             let identity = try IdentityKeychain.loadOrCreate()
             let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("NearbyIM", isDirectory: true)
-            #if os(iOS)
-            profileAvatar = MobileProfileAvatar.load()
-            #endif
+            profileAvatar = ProfileAvatar.load()
             store = try ChatStore(url: directory.appendingPathComponent("chat.sqlite"))
             readReceiptsEnabled = try await store!.readReceiptsEnabled()
             self.identity = identity
@@ -131,8 +130,13 @@ final class AppModel {
             })
             initialized = true
             startupError = nil
+            #if os(macOS)
+            setDiscovery(true)
+            setBluetooth(true)
+            #else
             setDiscovery(UserDefaults.standard.bool(forKey: "private-lan-reception"))
             setBluetooth(UserDefaults.standard.bool(forKey: "private-bluetooth-reception"))
+            #endif
             await refreshConversations()
         } catch { startupError = error.localizedDescription }
     }
@@ -140,7 +144,9 @@ final class AppModel {
     func setDiscovery(_ enabled: Bool) {
         guard let identity, let discovery else { return }
         discoveryEnabled = enabled
+        #if os(iOS)
         UserDefaults.standard.set(enabled, forKey: "private-lan-reception")
+        #endif
         networkError = nil
         if enabled && foreground { discovery.start(id: identity.id, nickname: nickname) }
         else { discovery.stop(); nearby = []; addresses = [] }
@@ -152,7 +158,9 @@ final class AppModel {
 
     func setBluetooth(_ enabled: Bool) {
         bluetoothEnabled = enabled
+        #if os(iOS)
         UserDefaults.standard.set(enabled, forKey: "private-bluetooth-reception")
+        #endif
         if enabled && foreground { bluetooth?.start(name: nickname) }
         else {
             bluetooth?.stop(); bluetoothNearby = []

@@ -11,7 +11,7 @@ on:
       validation:
         description: Verification mode or build and package an unsigned mobile candidate
         type: choice
-        options: [full, macos-ui, core-builds, core-ios, mobile-ui, mobile-candidate, mobile-candidate-ui]
+        options: [full, macos-ui, macos-candidate, core-builds, core-ios, mobile-ui, mobile-candidate, mobile-candidate-ui]
         default: full
       device-class:
         description: Simulator device class for mobile verification
@@ -56,10 +56,20 @@ jobs:
             mesh/apple-bridge -> ../target/apple-native
           cache-on-failure: true
       - name: Embed the public Mesh Core
-        run: bash tools/build-apple-mesh.sh
+        run: |
+          if [[ "${{ inputs.validation }}" == macos-candidate || "${{ inputs.validation }}" == macos-ui ]]; then
+            bash tools/build-apple-mesh.sh --macos-only
+          else
+            bash tools/build-apple-mesh.sh
+          fi
       - name: Test shared native core
         if: ${{ inputs.validation != 'macos-ui' && inputs.validation != 'mobile-ui' && !startsWith(inputs.validation, 'mobile-candidate') }}
         run: bash tools/test-apple-lifecycle.sh
+      - name: Verify the public Mesh engine and Bonjour adapter
+        if: ${{ inputs.validation == 'macos-candidate' }}
+        run: |
+          cargo test --manifest-path mesh/Cargo.toml --locked
+          python3 tools/validate-apple-localizations.py
       - name: Exchange encrypted records with the production Java implementation
         if: ${{ inputs.validation != 'macos-ui' && inputs.validation != 'mobile-ui' && !startsWith(inputs.validation, 'mobile-candidate') }}
         run: bash tools/test-apple-interop.sh
@@ -72,8 +82,17 @@ jobs:
           lipo -info "$app/Contents/MacOS/NearbyIM" | tee build/apple-ui/macos-release-footprint.log
           du -sk "$app" | tee -a build/apple-ui/macos-release-footprint.log
           otool -L "$app/Contents/MacOS/NearbyIM" | tee -a build/apple-ui/macos-release-footprint.log
+      - name: Build the macOS development archive
+        if: ${{ inputs.validation == 'macos-candidate' }}
+        run: bash tools/package-apple-macos.sh apple/DerivedData/Build/Products/Release/NearbyIM.app
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.validation == 'macos-candidate' }}
+        with:
+          name: apple-macos-universal-preview
+          path: build/apple-macos-candidate/
+          if-no-files-found: error
       - name: Build native iPhone and iPad app for devices without distribution signing
-        if: ${{ inputs.validation != 'macos-ui' && inputs.validation != 'mobile-ui' }}
+        if: ${{ inputs.validation != 'macos-candidate' && inputs.validation != 'macos-ui' && inputs.validation != 'mobile-ui' }}
         run: xcodebuild -project apple/NearbyIM.xcodeproj -scheme NearbyIM -destination 'generic/platform=iOS' -configuration Release -derivedDataPath apple/DeviceBuild CODE_SIGNING_ALLOWED=NO build
       - name: Package and verify the iPhone and iPad candidate
         if: ${{ startsWith(inputs.validation, 'mobile-candidate') }}
@@ -108,7 +127,7 @@ jobs:
           WOZAI_APPLE_UI_TEST: NearbyIMUITests/NativeChatTests/testReadReceiptForegroundVisibilityWithJavaPeer
         run: bash tools/test-apple-ui.sh 'platform=macOS' macos-read --test-only
       - name: Select available iPhone and iPad simulators
-        if: ${{ inputs.validation != 'macos-ui' && inputs.validation != 'core-builds' && inputs.validation != 'mobile-candidate' }}
+        if: ${{ inputs.validation != 'macos-candidate' && inputs.validation != 'macos-ui' && inputs.validation != 'core-builds' && inputs.validation != 'mobile-candidate' }}
         id: simulators
         run: |
           python3 - <<'PY'

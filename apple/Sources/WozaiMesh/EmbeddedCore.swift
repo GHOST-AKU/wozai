@@ -9,12 +9,18 @@ public struct PublicMeshEvent: Decodable, Sendable {
     public let enabled: Bool?
     public let id: String?
     public let body: String?
+    public let text: String?
+    public let nickname: String?
     public let path: [String]?
     public let peer: String?
     public let reason: String?
     public let request: String?
-    public var loopbackPort: UInt16? {
-        guard let address, address.hasPrefix("127.0.0.1:"), let value=UInt16(address.dropFirst(10)),value>0 else { return nil }
+    public var loopbackPort: UInt16? { port(prefix: "127.0.0.1:") }
+    public var lanListenerPort: UInt16? { port(prefix: "0.0.0.0:") }
+
+    private func port(prefix: String) -> UInt16? {
+        guard let address, address.hasPrefix(prefix),
+              let value = UInt16(address.dropFirst(prefix.count)), value > 0 else { return nil }
         return value
     }
 }
@@ -25,10 +31,12 @@ public final class EmbeddedMeshCore: @unchecked Sendable {
     private let lock=NSLock()
     private let polling=DispatchQueue(label:"nearby-mesh-events")
     private var stopped=false
-    public init(directory: URL) throws {
+    public init(directory: URL, localNetwork: Bool = false) throws {
         guard Self.available else { throw MeshError.unavailable }
         let bytes=Array(directory.path.utf8)
-        handle=bytes.withUnsafeBufferPointer { wm_start($0.baseAddress,$0.count) }
+        handle = bytes.withUnsafeBufferPointer {
+            localNetwork ? wm_start_lan($0.baseAddress, $0.count) : wm_start($0.baseAddress, $0.count)
+        }
         guard handle != 0 else { throw MeshError.coreFailed }
     }
     public func nextEvent() throws -> PublicMeshEvent? {

@@ -52,7 +52,12 @@ struct RootView: View {
                 }
             } else { ProgressView("Opening NearbyIM…") }
         }
-        .task { await model.bootstrap() }
+        .task {
+            await model.bootstrap()
+            #if os(macOS)
+            mesh.resume()
+            #endif
+        }
         #if os(macOS)
         .sheet(item: $model.consent, onDismiss: { consentPresented = false; model.dismissConsent() }) { peer in
             ConsentView(peer: peer)
@@ -224,34 +229,50 @@ private struct ChatsView: View {
 @MainActor
 private struct MacNavigation: View {
     @Environment(AppModel.self) private var model
-    @SceneStorage("sidebarSelection") private var selection = "nearby"
+    @Environment(PublicMeshModel.self) private var mesh
+    @SceneStorage("sidebarSelection") private var selection = "mesh"
+    @State private var query = ""
+
+    private var conversations: [Conversation] {
+        model.conversations.filter {
+            query.isEmpty || $0.nickname.localizedCaseInsensitiveContains(query) ||
+                ($0.preview?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+    }
 
     var body: some View {
         GeometryReader { geometry in
             NavigationSplitView {
                 List(selection: Binding<String?>(get: { selection.isEmpty ? nil : selection }, set: { selection = $0 ?? "" })) {
+                    Label("Nearby", systemImage: "antenna.radiowaves.left.and.right")
+                        .badge(mesh.neighbors.count).tag("mesh").accessibilityIdentifier("publicMeshDestination")
                     Label("Private devices", systemImage: "person.2").tag("nearby").accessibilityIdentifier("nearbyDestination")
-                    Label("Nearby", systemImage: "antenna.radiowaves.left.and.right").tag("mesh")
-                    Section("Chats") {
-                        ForEach(model.conversations) { contact in
-                            ConversationLabel(contact: contact).tag("chat:" + contact.id)
-                                .accessibilityIdentifier("conversation-" + contact.id)
-                        }
-                    }
+                    let today = conversations.filter { $0.lastActivity > 0 && Calendar.current.isDateInToday(
+                        Date(timeIntervalSince1970: Double($0.lastActivity) / 1000)) }
+                    let todayIDs = Set(today.map(\.id))
+                    let earlier = conversations.filter { $0.lastActivity > 0 && !todayIDs.contains($0.id) }
+                    let noMessages = conversations.filter { $0.lastActivity <= 0 }
+                    if !today.isEmpty { Section("Today") { rows(today) } }
+                    if !earlier.isEmpty { Section("Earlier") { rows(earlier) } }
+                    if !noMessages.isEmpty { Section("Chats") { rows(noMessages) } }
                 }
                 .navigationTitle("NearbyIM")
+                .searchable(text: $query, placement: .sidebar, prompt: "Search conversations")
                 .modifier(AdjustableSidebar(key: "macColumnFraction", total: geometry.size.width, initial: 240, minimum: 180))
             } detail: {
                 if let contact = model.conversations.first(where: { "chat:" + $0.id == selection }) {
                     ChatDetailView(contact: contact).id(contact.id)
-                } else if selection == "mesh" { PublicMeshView() }
+                } else if selection == "mesh" { PublicMeshView(onPrivate: { selection = "nearby" }) }
                 else { NearbyView() }
             }
             .navigationSplitViewStyle(.balanced)
         }
         .frame(minWidth: 600, minHeight: 420)
         .toolbar {
-            ToolbarItem { Button("New chat", systemImage: "square.and.pencil") { selection = "nearby" }.help("Find nearby devices") }
+            ToolbarItem {
+                Button("Find nearby devices", systemImage: "person.2") { selection = "nearby" }
+                    .help("Find nearby devices")
+            }
         }
         .onChange(of: model.connectionState) { _, value in
             if value == .connected, let id = model.activePeer?.id { selection = "chat:" + id }
@@ -260,6 +281,16 @@ private struct MacNavigation: View {
         // Discovery commands follow the key scene instead of broadcasting through the shared model.
         .focusedSceneValue(\.findNearby, { selection = "nearby" })
     }
+
+    private func rows(_ contacts: [Conversation]) -> some View {
+        ForEach(contacts) { contact in
+            ConversationLabel(contact: contact,
+                              connected: model.connectionState == .connected && model.activePeer?.id == contact.id)
+                .tag("chat:" + contact.id)
+                .accessibilityIdentifier("conversation-" + contact.id)
+        }
+    }
+
 }
 #endif
 

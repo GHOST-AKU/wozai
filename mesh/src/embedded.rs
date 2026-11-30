@@ -1,5 +1,5 @@
 //! Bounded in-process host; neither stdin/stdout nor a child process is required.
-use crate::runtime::{self, RuntimeConfig};
+use crate::runtime::{self, Options};
 use anyhow::{Result, bail};
 use serde_json::Value;
 use std::{
@@ -25,24 +25,38 @@ pub struct Engine {
 impl Engine {
     /// Starts only a private loopback listener. Relay always starts disabled.
     pub fn start(directory: &Path) -> Result<Self> {
+        Self::start_with_discovery(directory, false)
+    }
+
+    /// Advertise the same public protocol over Bonjour. TCP admission remains on-link.
+    #[cfg(target_os = "macos")]
+    pub fn start_lan(directory: &Path) -> Result<Self> {
+        Self::start_with_discovery(directory, true)
+    }
+
+    fn start_with_discovery(directory: &Path, lan: bool) -> Result<Self> {
         let (commands, input) = mpsc::sync_channel(16);
         let (output, events) = mpsc::sync_channel(128);
         let stop = Arc::new(AtomicBool::new(false));
         let state = Arc::new(AtomicI32::new(1));
         let worker_stop = stop.clone();
         let worker_state = state.clone();
-        let config = RuntimeConfig {
+        let config = Options {
             state: directory.into(),
-            listen: "127.0.0.1:0".parse()?,
+            listen: if lan {
+                ([0, 0, 0, 0], 0).into()
+            } else {
+                ([127, 0, 0, 1], 0).into()
+            },
             peers: vec![],
-            relay: false,
-            discover: false,
+            relay: lan,
+            discover: lan,
         };
         let worker = thread::Builder::new()
             .name("nearby-mesh".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    runtime::run(
+                    runtime::run_until(
                         config,
                         input,
                         |value| {
@@ -54,7 +68,7 @@ impl Engine {
                                 worker_stop.store(true, Ordering::Release);
                             }
                         },
-                        worker_stop.clone(),
+                        || worker_stop.load(Ordering::Acquire),
                     )
                 }));
                 let finished = if matches!(result, Ok(Ok(()))) { 0 } else { -1 };

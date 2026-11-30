@@ -190,6 +190,14 @@ impl Profile {
         let rows = q.query_map([], |r| r.get::<_, String>(0))?;
         rows.map(|s| Ok(serde_json::from_str(&s?)?)).collect()
     }
+    pub fn activity(&self) -> Result<std::collections::HashMap<String, u64>> {
+        let mut query = self.db.prepare(
+            "SELECT peer, MAX(CAST(json_extract(value, '$.time') AS INTEGER)) FROM messages GROUP BY peer"
+        )?;
+        Ok(query
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
     pub fn save_peer(&self, p: &Peer) -> Result<()> {
         self.db.execute(
             "INSERT INTO peers VALUES(?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
@@ -217,6 +225,9 @@ impl Profile {
     pub fn receipt(&self, peer: &str, id: &str) -> Result<()> {
         if let Some(mut m) = self.message(peer, id)? {
             ensure!(m.outgoing, "receipt for incoming text");
+            if m.state == "read" {
+                return Ok(());
+            }
             m.state = "saved".into();
             self.db.execute(
                 "UPDATE messages SET value=? WHERE peer=? AND id=?",
@@ -226,6 +237,26 @@ impl Profile {
             anyhow::bail!("receipt for unknown text");
         }
         Ok(())
+    }
+    pub fn mark_read(&self, peer: &str, ids: &[uuid::Uuid], outgoing: bool) -> Result<Vec<String>> {
+        let transaction = self.db.unchecked_transaction()?;
+        let mut changed = Vec::new();
+        for id in ids {
+            let id = id.to_string();
+            if let Some(mut message) = self.message(peer, &id)?
+                && message.outgoing == outgoing
+                && message.state != "read"
+            {
+                message.state = "read".into();
+                transaction.execute(
+                    "UPDATE messages SET value=? WHERE peer=? AND id=?",
+                    params![serde_json::to_string(&message)?, peer, id],
+                )?;
+                changed.push(id);
+            }
+        }
+        transaction.commit()?;
+        Ok(changed)
     }
     pub fn history(&self, peer: Option<&str>) -> Result<Vec<Message>> {
         Ok(self.history_page(peer, None, 500)?.0)

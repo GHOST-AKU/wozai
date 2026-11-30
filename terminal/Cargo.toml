@@ -1,6 +1,6 @@
 [package]
 name = "nearbyim-terminal"
-version = "0.4.0-preview.21"
+version = "0.4.0-preview.22"
 edition = "2024"
 rust-version = "1.88"
 license = "AGPL-3.0-only"
@@ -23,6 +23,7 @@ fs2 = "0.4"
 hex = "0.4"
 if-addrs = "0.14"
 mdns-sd = "0.15"
+nearby-mesh = { path = "../mesh" }
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
 rand = "0.8"
 ratatui = "0.29"

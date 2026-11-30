@@ -1,5 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
 
 private struct MeshReport: FileDocument {
     static var readableContentTypes: [UTType] { [.plainText] }
@@ -16,6 +19,7 @@ private struct MeshReport: FileDocument {
 @MainActor
 struct PublicMeshView: View {
     @Environment(PublicMeshModel.self) private var model
+    @Environment(AppModel.self) private var profile
     @Environment(\.wozaiAccent) private var accent
     @State private var consent = false
     @State private var options = false
@@ -41,7 +45,11 @@ struct PublicMeshView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 8) {
-                            ForEach(model.messages) { message in
+                            ForEach(Array(model.messages.enumerated()), id: \.element.id) { index, message in
+                                if index == 0 || !Calendar.current.isDate(model.messages[index - 1].date, inSameDayAs: message.date) {
+                                    Text(message.date, format: .dateTime.year().month().day())
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                                 publicMessage(message).id(message.id)
                             }
                         }
@@ -82,18 +90,29 @@ struct PublicMeshView: View {
         .sheet(isPresented: $options) {
             NavigationStack {
                 Form {
+                    #if os(iOS)
                     Section {
                         Toggle("Relay public messages", isOn: Binding(get: { model.relay }, set: { model.setRelay($0) }))
                             .disabled(!model.running)
                     } footer: { Text("Relay passes public messages between nearby devices. It starts off every time.") }
+                    #endif
                     Section("Temporary history") {
+                        #if os(macOS)
+                        Text("The latest 200 public messages stay only until the app quits.")
+                        #else
                         Text("The latest 200 public messages are kept in this app session. Stopping reception preserves them until the app quits.")
+                        #endif
                     }
                     Section("Public messages") {
                         Text("Nearby devices and relays can read your messages. A device passing on a message does not confirm who received it.")
                     }
                     Section {
-                        LabeledContent("Transport", value: "Bluetooth")
+                        LabeledContent("Transport") {
+                            if model.localNetworkEnabled {
+                                Text("Local network")
+                                if model.radioCode == "ble_ready" { Text("Bluetooth") }
+                            } else { Text("Bluetooth") }
+                        }
                         LabeledContent("Direct Mesh neighbors", value: String(model.neighbors.count))
                         Button("Export diagnostics", systemImage: "square.and.arrow.up") {
                             report = MeshReport(text: model.diagnostics())
@@ -127,25 +146,34 @@ struct PublicMeshView: View {
             } else {
                 Label("Direct connections: \(model.neighbors.count)", systemImage: "dot.radiowaves.left.and.right")
             }
-            Text("Public messages · No end-to-end encryption")
-                .font(.caption).foregroundStyle(.secondary)
+            Group {
+                #if os(macOS)
+                Text("Public messages · Automatic relay")
+                #else
+                Text("Public messages · No end-to-end encryption")
+                #endif
+            }.font(.caption).foregroundStyle(.secondary)
         }
         .font(.subheadline)
     }
 
     @ViewBuilder private var receptionButton: some View {
+        #if os(macOS)
+        if model.failed { Button("Try again") { model.resume() } }
+        #else
         if model.receptionEnabled {
             Button("Stop public reception") { model.stop() }
         } else {
             Button("Start reception") { consent = true }
                 .buttonStyle(.bordered).disabled(!model.coreAvailable)
         }
+        #endif
     }
 
     private var composer: some View {
         @Bindable var model = model
         return VStack(alignment: .leading, spacing: 4) {
-            if model.draft.utf8.count > 2048 {
+            if model.draft.utf8.count > model.textLimit(nickname: profile.nickname) {
                 Text("Message is too long. Shorten it before sending.")
                     .font(.caption).foregroundStyle(.red)
             }
@@ -157,10 +185,15 @@ struct PublicMeshView: View {
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22))
                     .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary) }
                     .accessibilityHint(model.running ? Text("Composes a public message") : Text("Start public reception before sending."))
-                Button { model.send() } label: {
+                #if os(macOS)
+                Button { NSApp.orderFrontCharacterPalette(nil) } label: {
+                    Label("Emoji", systemImage: "face.smiling").labelStyle(.iconOnly)
+                }.buttonStyle(.borderless).help("Emoji")
+                #endif
+                Button { model.send(nickname: profile.nickname) } label: {
                     Label("Send", systemImage: "arrow.up.circle.fill").labelStyle(.iconOnly).font(.system(size: 30))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.borderless).disabled(!model.canSend)
+                }.buttonStyle(.borderless).disabled(!model.canSend(nickname: profile.nickname))
             }
         }
         .frame(maxWidth: 760)
@@ -173,7 +206,11 @@ struct PublicMeshView: View {
         HStack {
             if message.own { Spacer(minLength: 40) }
             VStack(alignment: .leading, spacing: 4) {
+                if let nickname = message.nickname {
+                    Text(verbatim: nickname).font(.caption).foregroundStyle(.secondary)
+                }
                 Text(verbatim: message.body).textSelection(.enabled)
+                Text(message.date, style: .time).font(.caption2).foregroundStyle(.secondary)
                 if message.own {
                     Group {
                         switch message.state {

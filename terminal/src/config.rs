@@ -11,6 +11,7 @@ pub struct Config {
     pub receive_dir: PathBuf,
     pub lan_listen: bool,
     pub auto_receive_trusted: bool,
+    pub read_receipts: bool,
     pub listen: String,
     pub theme: String,
     pub language: String,
@@ -25,8 +26,9 @@ impl Default for Config {
             receive_dir: dirs::download_dir()
                 .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
                 .join("NearbyIM Terminal"),
-            lan_listen: false,
+            lan_listen: true,
             auto_receive_trusted: false,
+            read_receipts: true,
             listen: "0.0.0.0:47832".into(),
             theme: "midnight".into(),
             language: "system".into(),
@@ -89,6 +91,7 @@ impl Config {
             "receive_dir" => self.receive_dir = value.into(),
             "lan_listen" => self.lan_listen = value.parse()?,
             "auto_receive_trusted" => self.auto_receive_trusted = value.parse()?,
+            "read_receipts" => self.read_receipts = value.parse()?,
             "listen" => self.listen = value.into(),
             "theme" => self.theme = value.into(),
             "language" => self.language = value.into(),

@@ -26,6 +26,22 @@ final class EmbeddedCoreTests: XCTestCase {
             XCTAssertEqual(received.path?.count,2)
         }
     }
+    #if os(macOS)
+    func testMacListenerStartsWithRelayAndExposesOnlyTheExpectedAddress() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let core = try EmbeddedMeshCore(directory: path, localNetwork: true)
+        defer { core.close() }
+        let event = try await wait(core, "ready")
+        XCTAssertEqual(event.relay, true)
+        let port = try XCTUnwrap(event.lanListenerPort)
+        XCTAssertNil(event.loopbackPort)
+        // Bluetooth still bridges through 127.0.0.1 on the same restricted engine.
+        let local = try await MeshTCPStream.connect(port: port)
+        local.close()
+    }
+    #endif
+
     func testRealRustCoreStartsRelayOffAndKeepsIdentityAfterShutdown() throws {
         XCTAssertTrue(EmbeddedMeshCore.available, "Run tools/build-apple-mesh.sh before native Mesh tests")
         let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
