@@ -159,6 +159,7 @@ struct App {
     text_limits: HashMap<String, usize>,
     activity: HashMap<String, u64>,
     pending_text: Option<(String, String, String, Instant)>,
+    submitted_draft: Option<(String, String)>,
     room: Option<Room>,
     selected: usize,
     selection: Option<String>,
@@ -245,6 +246,7 @@ impl App {
                 .unwrap_or(crate::wire::LEGACY_TEXT),
         )?;
         if self.ready.contains(&id) {
+            self.store.lock().unwrap().save_draft(&id, text)?;
             return self.submit_text(&id, text);
         }
         let peer = self
@@ -253,16 +255,25 @@ impl App {
             .filter(|peer| peer.remembered)
             .context("connect to this peer first")?;
         ensure!(self.pending_text.is_none(), "waiting for the connection");
+        self.store.lock().unwrap().save_draft(&id, text)?;
         self.connect(runtime, &id)?;
         self.pending_text = Some((id, peer.root.clone(), text.into(), Instant::now()));
         self.status = self.t("status.connecting");
         Ok(())
     }
     fn submit_text(&mut self, id: &str, text: &str) -> Result<()> {
+        ensure!(
+            self.submitted_draft.is_none(),
+            "waiting for the previous send"
+        );
         self.connections
             .get(id)
             .context("connect to this peer first")?
             .try_send(Command::Text(text.into()))?;
+        self.submitted_draft = Some((id.into(), text.into()));
+        Ok(())
+    }
+    fn consume_saved_draft(&mut self, id: &str, text: &str) -> Result<()> {
         let profile = self.store.lock().unwrap();
         let editor = if self.palette {
             self.chat_draft.as_mut()
@@ -701,6 +712,15 @@ impl App {
                 }
             }
             Event::Message(m) => {
+                if m.outgoing
+                    && self
+                        .submitted_draft
+                        .as_ref()
+                        .is_some_and(|(peer, body)| *peer == m.peer && *body == m.body)
+                {
+                    self.submitted_draft.take();
+                    self.consume_saved_draft(&m.peer, &m.body)?;
+                }
                 let time = self.activity.entry(m.peer.clone()).or_default();
                 *time = (*time).max(m.time);
                 if self.scroll > 0 && self.current().as_ref() == Some(&m.peer) {
@@ -751,6 +771,13 @@ impl App {
                 self.files.insert(s.info.id.clone(), s);
             }
             Event::Disconnected(id, why) => {
+                if self
+                    .submitted_draft
+                    .as_ref()
+                    .is_some_and(|(peer, _)| *peer == id)
+                {
+                    self.submitted_draft.take();
+                }
                 if self
                     .pending_text
                     .as_ref()
@@ -803,6 +830,7 @@ impl App {
             }
             Event::Error(e) => {
                 self.pending_text.take();
+                self.submitted_draft.take();
                 self.status = crate::i18n::diagnostic(&self.cfg.language, &e);
             }
         }
@@ -1813,6 +1841,7 @@ pub fn run(
         text_limits: Default::default(),
         activity,
         pending_text: None,
+        submitted_draft: None,
         room: Some(Room::start(mesh_state)),
         selected: 0,
         selection: None,
@@ -2331,6 +2360,7 @@ mod render_tests {
             text_limits: Default::default(),
             activity: Default::default(),
             pending_text: None,
+            submitted_draft: None,
             room: None,
             selected: 0,
             selection: Some(peer.id.clone()),
@@ -2391,6 +2421,31 @@ mod render_tests {
         }
         result
     }
+    #[test]
+    fn draft_stays_until_the_network_actor_saves_it() {
+        let (_dir, mut app) = fixture();
+        let peer = app.current().unwrap();
+        let text = app.editor.text.clone();
+        app.store.lock().unwrap().save_draft(&peer, &text).unwrap();
+        let (commands, input) = std::sync::mpsc::sync_channel(1);
+        app.connections.insert(peer.clone(), commands);
+        app.submit_text(&peer, &text).unwrap();
+        assert!(matches!(input.try_recv(), Ok(Command::Text(ref body)) if body == &text));
+        assert_eq!(app.editor.text, text);
+        assert_eq!(app.store.lock().unwrap().draft(&peer).unwrap(), text);
+        app.network(Event::Message(Message {
+            id: uuid::Uuid::new_v4().to_string(),
+            peer: peer.clone(),
+            outgoing: true,
+            body: text,
+            time: 1,
+            state: "pending".into(),
+        }))
+        .unwrap();
+        assert!(app.editor.text.is_empty());
+        assert!(app.store.lock().unwrap().draft(&peer).unwrap().is_empty());
+    }
+
     #[test]
     fn empty_screen_explains_how_to_connect_without_empty_details() {
         let (_d, mut app) = fixture();

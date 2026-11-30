@@ -57,10 +57,10 @@
   },
   "empty.note": {
     "en": "LAN reception starts off. Conversations require mutual consent.",
-    "zh-CN": "默认关闭局域网接收，建立聊天需双方认可。",
+    "zh-CN": "新 TUI 配置默认开启局域网接收，首次聊天需双方认可。",
     "ja": "LAN新しいTUI設定ではLAN受信が初期状態で有効です。会話には双方の同意が必要です。",
     "ko": "LAN 새 TUI 프로필은 기본으로 LAN 수신을 사용합니다. 대화에는 양쪽의 동의가 필요합니다.",
-    "zh-Hant": "預設關閉區域網接收，建立聊天需雙方認可。"
+    "zh-Hant": "新 TUI 設定預設啟用區域網接收，建立聊天需雙方認可。"
   },
   "label.peers": {
     "en": "Conversations",
@@ -1086,7 +1086,7 @@
   },
   "cli.safety": {
     "en": "New TUI profiles enable LAN listening by default. Unknown devices and incoming files require consent. Encryption and manual identity verification are separate. Saved receipts are not read receipts; local history is not encrypted at rest.",
-    "zh-CN": "默认关闭局域网监听。陌生设备连接和接收文件需要认可。传输加密不等于人工身份核验。保存回执不代表已读；本地历史记录未额外加密。",
+    "zh-CN": "新 TUI 配置默认开启局域网监听。陌生设备连接和接收文件需要认可。传输加密不等于人工身份核验。保存回执不代表已读；本地历史记录未额外加密。",
     "ja": "LAN新しいTUI設定ではLAN受信が初期状態で有効です。未知のデバイスと受信ファイルには同意が必要です。暗号化と手動の識別確認は別です。保存確認は既読ではなく、ローカル履歴は暗号化されません。",
     "ko": "LAN 새 TUI 프로필은 기본으로 LAN 수신을 사용합니다. 모르는 기기와 수신 파일에는 동의가 필요합니다. 암호화와 수동 신원 확인은 별개입니다. 저장 확인은 읽음이 아니며 로컬 기록은 암호화되지 않습니다.",
     "zh-Hant": "預設關閉區域網監聽。陌生裝置連線和接收檔案需要認可。傳輸加密不等於人工身份核驗。儲存回執不代表已讀；本地歷史記錄未額外加密。"
@@ -3568,5 +3568,12 @@
     "ja": "以前",
     "ko": "이전",
     "zh-Hant": "較早"
+  },
+  "error.ui.waiting_for_previous_send": {
+    "en": "waiting for the previous send",
+    "zh-CN": "正在确认上一条发送",
+    "ja": "直前のメッセージを送信中です",
+    "ko": "이전 메시지 전송을 확인하는 중",
+    "zh-Hant": "正在確認上一則傳送"
   }
 }
