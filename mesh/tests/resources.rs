@@ -6,13 +6,27 @@ use nearby_mesh::{
 use std::{
     io::Write,
     net::{TcpListener, TcpStream},
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 fn pair() -> (Link, TcpStream) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let remote = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (local, _) = listener.accept().unwrap();
     (Link::new(local, false, "00".repeat(16)).unwrap(), remote)
+}
+
+fn read_through(link: &mut Link, bytes: u64) -> anyhow::Result<Vec<Wire>> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut frames = Vec::new();
+    loop {
+        frames.extend(link.read()?);
+        if link.bytes_rx >= bytes {
+            return Ok(frames);
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for TCP data");
+        thread::sleep(Duration::from_millis(1));
+    }
 }
 #[test]
 fn tx_queue_is_hard_bounded_even_when_peer_never_reads() {
@@ -26,12 +40,13 @@ fn tx_queue_is_hard_bounded_even_when_peer_never_reads() {
 #[test]
 fn fragmented_header_and_payload_are_reassembled() {
     let (mut link, mut remote) = pair();
+    remote.set_nodelay(true).unwrap();
     let body = serde_json::to_vec(&Wire::Ping).unwrap();
     let mut frame = (body.len() as u32).to_be_bytes().to_vec();
     frame.extend(body);
     for (i, byte) in frame.iter().enumerate() {
         remote.write_all(&[*byte]).unwrap();
-        let frames = link.read().unwrap();
+        let frames = read_through(&mut link, (i + 1) as u64).unwrap();
         if i + 1 == frame.len() {
             assert_eq!(frames.len(), 1);
         } else {
@@ -45,7 +60,7 @@ fn oversized_header_is_rejected_before_payload_allocation() {
     remote
         .write_all(&((MAX_FRAME + 1) as u32).to_be_bytes())
         .unwrap();
-    assert!(link.read().is_err());
+    assert!(matches!(read_through(&mut link, 4), Err(error) if error.to_string() == "frame_bound"));
     assert_eq!(link.bytes_rx, 4);
 }
 #[test]
@@ -57,14 +72,9 @@ fn ingress_frame_rate_is_bounded() {
     for _ in 0..33 {
         remote.write_all(&frame).unwrap();
     }
-    let mut rejected = false;
-    for _ in 0..8 {
-        if link.read().is_err() {
-            rejected = true;
-            break;
-        }
-    }
-    assert!(rejected);
+    assert!(
+        matches!(read_through(&mut link, (33 * frame.len()) as u64), Err(error) if error.to_string() == "frame_rate")
+    );
 }
 #[test]
 fn corrupt_or_oversized_durable_dedupe_is_not_silently_discarded() {
@@ -149,8 +159,15 @@ fn complete_frames_before_peer_eof_are_not_discarded() {
         .unwrap();
     remote.write_all(&body).unwrap();
     remote.shutdown(std::net::Shutdown::Write).unwrap();
-    assert_eq!(link.read().unwrap().len(), 1);
-    assert!(link.read().is_err());
+    assert_eq!(
+        read_through(&mut link, (4 + body.len()) as u64)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        matches!(read_through(&mut link, u64::MAX), Err(error) if error.to_string() == "connection_closed")
+    );
 }
 
 fn outgoing_data(body: &str, expires_after: u64) -> (Wire, String) {

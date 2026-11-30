@@ -144,6 +144,7 @@ struct Candidate {
 struct Browse {
     own: CString,
     pending: VecDeque<Candidate>,
+    error: i32,
 }
 extern "C" fn browse_reply(
     _: Service,
@@ -155,8 +156,12 @@ extern "C" fn browse_reply(
     domain: *const c_char,
     context: *mut c_void,
 ) {
-    if code != 0 || flags & ADD == 0 || name.is_null() || service_type.is_null() || domain.is_null()
-    {
+    let state = unsafe { &mut *context.cast::<Browse>() };
+    if code != 0 {
+        state.error = code;
+        return;
+    }
+    if flags & ADD == 0 || name.is_null() || service_type.is_null() || domain.is_null() {
         return;
     }
     // DNS-SD owns the NUL-terminated callback strings until this call returns.
@@ -167,7 +172,6 @@ extern "C" fn browse_reply(
             CStr::from_ptr(domain),
         )
     };
-    let state = unsafe { &mut *context.cast::<Browse>() };
     if name == state.own.as_c_str()
         || name.to_bytes().len() > 252
         || service_type.to_bytes().len() > 64
@@ -182,6 +186,22 @@ extern "C" fn browse_reply(
         service_type: service_type.into(),
         domain: domain.into(),
     });
+}
+
+extern "C" fn register_reply(
+    _: Service,
+    _: u32,
+    code: i32,
+    _: *const c_char,
+    _: *const c_char,
+    _: *const c_char,
+    context: *mut c_void,
+) {
+    if code != 0 {
+        unsafe {
+            *context.cast::<i32>() = code;
+        }
+    }
 }
 
 fn protocol_v1(mut txt: &[u8]) -> bool {
@@ -199,7 +219,7 @@ fn protocol_v1(mut txt: &[u8]) -> bool {
 
 #[derive(Default)]
 struct Resolved {
-    endpoint: Option<(CString, u16, u32)>,
+    endpoint: Option<(CString, u16, u32, Vec<u8>)>,
     finished: bool,
 }
 extern "C" fn resolve_reply(
@@ -225,12 +245,21 @@ extern "C" fn resolve_reply(
         return;
     }
     let hostname = unsafe { CStr::from_ptr(hostname) };
-    if hostname.to_bytes().len() > 1024
-        || !protocol_v1(unsafe { std::slice::from_raw_parts(txt, txt_len.into()) })
+    let host_bytes = hostname.to_bytes();
+    if host_bytes.len() > 1024
+        || !host_bytes
+            .last_chunk::<7>()
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b".local."))
     {
         return;
     }
-    state.endpoint = Some((hostname.into(), u16::from_be(network_port), interface));
+    let txt = unsafe { std::slice::from_raw_parts(txt, txt_len.into()) };
+    state.endpoint = Some((
+        hostname.into(),
+        u16::from_be(network_port),
+        interface,
+        txt.to_vec(),
+    ));
 }
 
 #[derive(Default)]
@@ -262,7 +291,11 @@ extern "C" fn address_reply(
     state.results.push(Ipv4Addr::from(ip.to_ne_bytes()));
 }
 
-fn resolve(candidate: Candidate, stop: &AtomicBool) -> Result<Vec<SocketAddr>> {
+fn resolve(
+    candidate: Candidate,
+    stop: &AtomicBool,
+    accept: &impl Fn(&[u8]) -> bool,
+) -> Result<Option<(Vec<u8>, Vec<SocketAddr>)>> {
     let mut resolved = Resolved::default();
     let deadline = Instant::now() + Duration::from_millis(900);
     {
@@ -284,9 +317,12 @@ fn resolve(candidate: Candidate, stop: &AtomicBool) -> Result<Vec<SocketAddr>> {
             query.process(&fd)?;
         }
     }
-    let Some((name, port, interface)) = resolved.endpoint else {
-        return Ok(Vec::new());
+    let Some((name, port, interface, txt)) = resolved.endpoint else {
+        return Ok(None);
     };
+    if !accept(&txt) {
+        return Ok(None);
+    }
     let mut addresses = Addresses::default();
     {
         let query = Query::start(|handle| unsafe {
@@ -306,11 +342,103 @@ fn resolve(candidate: Candidate, stop: &AtomicBool) -> Result<Vec<SocketAddr>> {
             query.process(&fd)?;
         }
     }
-    Ok(addresses
-        .results
-        .into_iter()
-        .map(|ip| SocketAddr::new(ip.into(), port))
-        .collect())
+    Ok(Some((
+        txt,
+        addresses
+            .results
+            .into_iter()
+            .map(|ip| SocketAddr::new(ip.into(), port))
+            .collect(),
+    )))
+}
+
+/// A DNS-SD advertisement. Port zero only browses.
+pub struct Advertisement<'a> {
+    pub kind: &'a CStr,
+    pub instance: &'a CStr,
+    pub port: u16,
+    pub txt: &'a [u8],
+}
+
+impl Advertisement<'_> {
+    /// Register and optionally browse. Address candidates remain untrusted.
+    pub fn run(
+        &self,
+        stop: &AtomicBool,
+        deadline: Option<Instant>,
+        scan: bool,
+        accept: impl Fn(&[u8]) -> bool,
+        mut emit: impl FnMut(&[u8], &[SocketAddr]),
+    ) -> Result<()> {
+        ensure!(self.txt.len() <= 2048, "Bonjour TXT record too large");
+        let mut registration_error = 0i32;
+        let registration = (self.port != 0)
+            .then(|| {
+                Query::start(|handle| unsafe {
+                    DNSServiceRegister(
+                        handle,
+                        0,
+                        0,
+                        self.instance.as_ptr(),
+                        self.kind.as_ptr(),
+                        DOMAIN.as_ptr(),
+                        ptr::null(),
+                        self.port.to_be(),
+                        self.txt.len() as u16,
+                        self.txt.as_ptr().cast(),
+                        Some(register_reply),
+                        (&raw mut registration_error).cast(),
+                    )
+                })
+            })
+            .transpose()?;
+        let mut discovered = Browse {
+            own: self.instance.into(),
+            pending: VecDeque::new(),
+            error: 0,
+        };
+        let browser = scan
+            .then(|| {
+                Query::start(|handle| unsafe {
+                    DNSServiceBrowse(
+                        handle,
+                        0,
+                        0,
+                        self.kind.as_ptr(),
+                        DOMAIN.as_ptr(),
+                        browse_reply,
+                        (&raw mut discovered).cast(),
+                    )
+                })
+            })
+            .transpose()?;
+        let queries: Vec<&Query> = registration.iter().chain(&browser).collect();
+        let mut fds = queries
+            .iter()
+            .map(|query| query.pollfd())
+            .collect::<Result<Vec<_>>>()?;
+        while !stop.load(Ordering::Acquire) && deadline.is_none_or(|end| Instant::now() < end) {
+            poll(&mut fds)?;
+            for (query, fd) in queries.iter().zip(&fds) {
+                query.process(fd)?;
+            }
+            ensure!(
+                registration_error == 0,
+                "Bonjour registration failed: {registration_error}"
+            );
+            ensure!(
+                discovered.error == 0,
+                "Bonjour browse failed: {}",
+                discovered.error
+            );
+            if let Some(candidate) = discovered.pending.pop_front()
+                && let Ok(Some((txt, addresses))) = resolve(candidate, stop, &accept)
+            {
+                emit(&txt, &addresses);
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn discover(
@@ -319,51 +447,21 @@ pub(super) fn discover(
     mut emit: impl FnMut(SocketAddr),
 ) -> Result<()> {
     let instance = CString::new(format!("mesh-{}", crate::protocol::nonce()))?;
-    let txt = [3, b'v', b'=', b'1'];
-    let registration = Query::start(|handle| unsafe {
-        DNSServiceRegister(
-            handle,
-            0,
-            0,
-            instance.as_ptr(),
-            SERVICE_TYPE.as_ptr(),
-            DOMAIN.as_ptr(),
-            ptr::null(),
-            port.to_be(),
-            txt.len() as u16,
-            txt.as_ptr().cast(),
-            None,
-            ptr::null_mut(),
-        )
-    })?;
-    let mut discovered = Browse {
-        own: instance,
-        pending: VecDeque::new(),
+    let advert = Advertisement {
+        kind: SERVICE_TYPE,
+        instance: &instance,
+        port,
+        txt: &[3, b'v', b'=', b'1'],
     };
-    let browser = Query::start(|handle| unsafe {
-        DNSServiceBrowse(
-            handle,
-            0,
-            0,
-            SERVICE_TYPE.as_ptr(),
-            DOMAIN.as_ptr(),
-            browse_reply,
-            (&raw mut discovered).cast(),
-        )
-    })?;
-    let mut fds = [registration.pollfd()?, browser.pollfd()?];
-    let started = Instant::now();
     let interfaces = if_addrs::get_if_addrs()?;
     let mut seen = BTreeSet::new();
-    while !stop.load(Ordering::Acquire) && started.elapsed() < Duration::from_secs(60) {
-        poll(&mut fds)?;
-        registration.process(&fds[0])?;
-        browser.process(&fds[1])?;
-        if let Some(candidate) = discovered.pending.pop_front()
-            && seen.len() < CAPACITY
-            && let Ok(addresses) = resolve(candidate, stop)
-        {
-            for address in addresses {
+    advert.run(
+        stop,
+        Some(Instant::now() + Duration::from_secs(60)),
+        true,
+        protocol_v1,
+        |_, addresses| {
+            for &address in addresses {
                 let std::net::IpAddr::V4(ip) = address.ip() else {
                     continue;
                 };
@@ -377,9 +475,8 @@ pub(super) fn discover(
                     emit(address);
                 }
             }
-        }
-    }
-    Ok(())
+        },
+    )
 }
 
 #[cfg(test)]

@@ -55,4 +55,3 @@ public enum ProfileAvatar {
         catch let error as CocoaError where error.code == .fileNoSuchFile {}
     }
 }
-

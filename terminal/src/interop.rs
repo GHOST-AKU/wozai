@@ -75,7 +75,7 @@ fn exchange(java_initiator: bool) {
         cmd.arg("server").arg(&portfile);
     }
     let mut java = JavaGuard(Some(
-        cmd.arg(dir.path().join("java"))
+        cmd.arg(dir.path().canonicalize().unwrap().join("java"))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

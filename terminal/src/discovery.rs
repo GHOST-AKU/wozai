@@ -1,11 +1,13 @@
 //! DNS-SD advertisements are untrusted routing hints, never identity proofs.
 use crate::profile::Identity;
 use anyhow::Result;
+#[cfg(not(target_os = "macos"))]
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use serde::Serialize;
+#[cfg(not(target_os = "macos"))]
+use std::collections::HashMap;
 use std::{
     cmp::Reverse,
-    collections::HashMap,
     net::Ipv4Addr,
     sync::{
         Arc,
@@ -15,6 +17,7 @@ use std::{
     thread,
     time::Duration,
 };
+#[cfg(not(target_os = "macos"))]
 const TYPE: &str = "_nearbyim._tcp.local.";
 #[derive(Clone, Debug, Serialize)]
 pub struct Found {
@@ -24,9 +27,13 @@ pub struct Found {
 }
 pub struct Discovery {
     pub events: Receiver<Found>,
+    #[cfg(not(target_os = "macos"))]
     daemon: ServiceDaemon,
     stop: Arc<AtomicBool>,
+    #[cfg(not(target_os = "macos"))]
     fullname: String,
+    #[cfg(target_os = "macos")]
+    worker: Option<thread::JoinHandle<Result<()>>>,
 }
 impl Discovery {
     pub fn start(identity: &Identity, port: u16) -> Result<Self> {
@@ -35,6 +42,7 @@ impl Discovery {
     pub fn advertise(identity: &Identity, port: u16) -> Result<Self> {
         Self::create(identity, port, false)
     }
+    #[cfg(not(target_os = "macos"))]
     fn create(identity: &Identity, port: u16, scan: bool) -> Result<Self> {
         let daemon = ServiceDaemon::new()?;
         let instance = format!("nearby-terminal-{}", &identity.id[..8]);
@@ -96,13 +104,97 @@ impl Discovery {
             fullname,
         })
     }
+
+    #[cfg(target_os = "macos")]
+    fn create(identity: &Identity, port: u16, scan: bool) -> Result<Self> {
+        use nearby_mesh::discovery::bonjour::Advertisement;
+        use std::{ffi::CString, net::IpAddr};
+
+        let instance = CString::new(format!("nearby-terminal-{}", &identity.id[..8]))?;
+        let own = identity.id.clone();
+        let fields = [format!("id={own}"), format!("name={}", identity.name)];
+        let mut txt = Vec::new();
+        for field in fields {
+            txt.push(u8::try_from(field.len())?);
+            txt.extend_from_slice(field.as_bytes());
+        }
+        let (tx, events) = mpsc::sync_channel(128);
+        let stop = Arc::new(AtomicBool::new(false));
+        let end = stop.clone();
+        let worker = thread::Builder::new()
+            .name("private-bonjour".into())
+            .spawn(move || {
+                Advertisement {
+                    kind: c"_nearbyim._tcp",
+                    instance: &instance,
+                    port,
+                    txt: &txt,
+                }
+                .run(
+                    &end,
+                    None,
+                    scan,
+                    |record| peer_metadata(record, &own).is_some(),
+                    |record, addresses| {
+                        let Some((id, name)) = peer_metadata(record, &own) else {
+                            return;
+                        };
+                        let hosts: Vec<_> = addresses
+                            .iter()
+                            .filter_map(|address| match address.ip() {
+                                IpAddr::V4(ip) => Some(ip),
+                                IpAddr::V6(_) => None,
+                            })
+                            .collect();
+                        if let Some(ip) = preferred_host(&hosts, &local_subnets()) {
+                            let _ = tx.try_send(Found {
+                                id: id.into(),
+                                name: name.into(),
+                                endpoint: format!("{ip}:{}", addresses[0].port()),
+                            });
+                        }
+                    },
+                )
+            })?;
+        Ok(Self {
+            events,
+            stop,
+            worker: Some(worker),
+        })
+    }
 }
 impl Drop for Discovery {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        let _ = self.daemon.unregister(&self.fullname);
-        let _ = self.daemon.shutdown();
+        self.stop.store(true, Ordering::Release);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = self.daemon.unregister(&self.fullname);
+            let _ = self.daemon.shutdown();
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn peer_metadata<'a>(mut record: &'a [u8], own: &str) -> Option<(&'a str, &'a str)> {
+    let mut id = None;
+    let mut name = None;
+    while let Some((&size, tail)) = record.split_first() {
+        let (field, rest) = tail.split_at_checked(size.into())?;
+        if let Some(value) = field.strip_prefix(b"id=") {
+            id = id.or(Some(std::str::from_utf8(value).ok()?));
+        } else if let Some(value) = field.strip_prefix(b"name=") {
+            name = name.or(Some(std::str::from_utf8(value).ok()?));
+        }
+        record = rest;
+    }
+    let id = id?;
+    let name = name.unwrap_or("NearbyIM");
+    (id != own && crate::wire::uuid(id, true) && crate::wire::nickname(name).is_ok())
+        .then_some((id, name))
 }
 
 fn local_subnets() -> Vec<(Ipv4Addr, Ipv4Addr)> {
@@ -254,29 +346,38 @@ mod tests {
             time::Instant,
         };
         let root = tempfile::tempdir().unwrap();
-        let a = crate::profile::Profile::open(root.path().join("a"), Some("Ethernet A")).unwrap();
-        let b = crate::profile::Profile::open(root.path().join("b"), Some("Ethernet B")).unwrap();
+        let a = crate::profile::Profile::open(root.path().join("a"), Some("设备 A 🍎")).unwrap();
+        let b = crate::profile::Profile::open(root.path().join("b"), Some("设备 B 🌲")).unwrap();
         let listener_a = TcpListener::bind("0.0.0.0:0").unwrap();
         let listener_b = TcpListener::bind("0.0.0.0:0").unwrap();
-        let first = Discovery::start(&a.identity, listener_a.local_addr().unwrap().port()).unwrap();
-        let second =
+        let mut first =
+            Discovery::start(&a.identity, listener_a.local_addr().unwrap().port()).unwrap();
+        let mut second =
             Discovery::start(&b.identity, listener_b.local_addr().unwrap().port()).unwrap();
-        let find = |events: &Receiver<Found>, expected: &str| {
+        let find = |discovery: &mut Discovery, expected: &Identity| {
             let deadline = Instant::now() + Duration::from_secs(25);
             loop {
                 assert!(
                     Instant::now() < deadline,
-                    "mDNS did not discover the other LAN endpoint"
+                    "mDNS did not discover the other endpoint; eligible IPv4 subnets: {:?}",
+                    local_subnets()
                 );
-                if let Ok(peer) = events.recv_timeout(Duration::from_millis(200))
-                    && peer.id == expected
-                {
-                    break peer;
+                match discovery.events.recv_timeout(Duration::from_millis(200)) {
+                    Ok(peer) if peer.id == expected.id => {
+                        assert_eq!(peer.name, expected.name);
+                        break peer;
+                    }
+                    #[cfg(target_os = "macos")]
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        let result = discovery.worker.take().unwrap().join();
+                        panic!("Bonjour worker stopped: {result:?}");
+                    }
+                    _ => {}
                 }
             }
         };
-        let found_b = find(&first.events, &b.identity.id);
-        let found_a = find(&second.events, &a.identity.id);
+        let found_b = find(&mut first, &b.identity);
+        let found_a = find(&mut second, &a.identity);
         for (peer, listener) in [(found_b, listener_b), (found_a, listener_a)] {
             let address: SocketAddr = peer.endpoint.parse().unwrap();
             assert!(!address.ip().is_loopback());

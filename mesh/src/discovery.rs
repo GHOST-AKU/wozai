@@ -18,7 +18,7 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-mod bonjour;
+pub mod bonjour;
 
 pub const WORKER_COMMAND: &str = "discovery-worker";
 
