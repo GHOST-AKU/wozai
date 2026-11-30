@@ -5,6 +5,25 @@ import UIKit
 #endif
 
 final class NativeChatTests: XCTestCase {
+    #if os(macOS)
+    override func setUp() {
+        super.setUp()
+        addUIInterruptionMonitor(withDescription: "NearbyIM macOS network permissions") { dialog in
+            let text = dialog.staticTexts.allElementsBoundByIndex.map { element in
+                (element.value as? String ?? "") + " " + element.label
+            }.joined(separator: " ").lowercased()
+            guard text.contains("nearbyim"),
+                  ["local network", "bluetooth", "incoming network connections", "devices on your network"].contains(where: text.contains)
+            else { return false }
+            for label in ["Allow", "OK"] {
+                let confirm = dialog.buttons[label].firstMatch
+                if confirm.exists { confirm.click(); return true }
+            }
+            return false
+        }
+    }
+    #endif
+
     func testReadReceiptForegroundVisibilityWithJavaPeer() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
