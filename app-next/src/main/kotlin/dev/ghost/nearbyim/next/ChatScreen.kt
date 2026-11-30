@@ -33,10 +33,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -63,11 +63,11 @@ fun ChatScreen(
     meshDeviceCount: Int? = null,
     onOpenPrivateDevices: (() -> Unit)? = null,
     onVerifyIdentity: () -> Unit = {},
-    consumedInsets: WindowInsets = WindowInsets(0),
 ) {
     val peer = state.selectedId ?: return
     var attachments by remember { mutableStateOf(false) }
     var emoji by rememberSaveable(peer) { mutableStateOf(false) }
+    var pickerCreated by remember(peer) { mutableStateOf(emoji) }
     var waitingForKeyboard by remember(peer) { mutableStateOf(false) }
     var replacingKeyboard by remember(peer) { mutableStateOf(false) }
     val emojiSearch = remember(peer) { mutableStateOf(false) }
@@ -79,9 +79,23 @@ fun ChatScreen(
     val imeTarget = WindowInsets.imeAnimationTarget
     val systemBottom = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
     val density = LocalDensity.current
-    // Screen height stays fixed while the IME changes the constraints seen by the chat.
-    val emojiHeight = (LocalConfiguration.current.screenHeightDp.dp * .44f).coerceIn(148.dp, 264.dp)
+    val window = LocalWindowInfo.current.containerSize
+    val windowHeight = with(density) { window.height.toDp() }.takeIf { it > 0.dp } ?: 600.dp
+    val heightLimit = (windowHeight - 176.dp).coerceAtLeast(96.dp)
+    val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences("ui", 0) }
+    val heightKey = if (window.width > window.height) "nextImeLandscapeDp" else "nextImePortraitDp"
+    var observedHeight by remember(preferences, heightKey) { mutableFloatStateOf(preferences.getFloat(heightKey, 0f)) }
+    val emojiHeight = if (observedHeight >= 96) observedHeight.dp.coerceAtMost(heightLimit)
+        else (windowHeight * .44f).coerceIn(148.dp, 264.dp).coerceAtMost(heightLimit)
     val dockHeight = if (searchingEmoji) minOf(208.dp, emojiHeight) else emojiHeight
+    fun rememberKeyboardHeight(height: Int) {
+        val dp = with(density) { height.toDp().value }
+        if (dp in 96f..800f && dp != observedHeight) {
+            observedHeight = dp
+            preferences.edit().putFloat(heightKey, dp).apply()
+        }
+    }
     fun returnToKeyboard(requestFocus: Boolean) {
         waitingForKeyboard = !searchingEmoji
         searchingEmoji = false
@@ -91,8 +105,14 @@ fun ChatScreen(
             keyboard?.show()
         }
     }
-    val context = LocalContext.current
     LaunchedEffect(context) { EmojiPickerCatalog.load(context.applicationContext) }
+    LaunchedEffect(ime, imeTarget, systemBottom, density, heightKey, emoji, waitingForKeyboard) {
+        if (emoji || waitingForKeyboard) return@LaunchedEffect
+        snapshotFlow {
+            val shown = ime.getBottom(density)
+            if (shown == imeTarget.getBottom(density)) shown - systemBottom.getBottom(density) else 0
+        }.collect(::rememberKeyboardHeight)
+    }
     LaunchedEffect(waitingForKeyboard, peer) {
         if (!waitingForKeyboard) return@LaunchedEffect
         // A hardware keyboard or a denied show request may leave the IME hidden.
@@ -144,153 +164,164 @@ fun ChatScreen(
             }
         }.collect { host.visibleMessages(peer, it) }
     }
-    Column(modifier.fillMaxHeight().testTag("chat-root")) {
-        TopAppBar(
-            modifier = Modifier.testTag("chat-header"),
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    DeviceAvatar(host.avatarRoot(peer), state.selectedName, Modifier.size(36.dp))
-                    Column {
-                        Text(state.selectedName, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleMedium)
-                        Text(if (state.encrypted) t("encryptionActive") + " · " + t(if (state.verification?.verified == true) "identityVerified" else "identityUnverified")
-                            else t("localHistoryDisconnected"), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            },
-            navigationIcon = { if (showBack) IconButton(onClick = onBack) { AppIcon(R.drawable.outline_arrow_back_24, t("backToChats")) } },
-            actions = {
-                if (onOpenPrivateDevices != null) {
-                    NetworkStatusButton(state, meshDeviceCount, onOpenPrivateDevices, peerId = peer)
-                }
-                IconButton(onClick = {
-                    focus.clearFocus()
-                    keyboard?.hide()
-                    emoji = false
-                    waitingForKeyboard = false
-                    onVerifyIdentity()
-                }) { AppIcon(R.drawable.outline_lock_24, t("verificationTitle")) }
-            },
-        )
-        val connectedHere = state.connected && state.connectedId == peer
-        val remembered = state.trusted.firstOrNull { it.id == peer }
-        val offerAuto = remembered != null && !state.lanAutoReception &&
-            (remembered.bluetoothAddress == null || !state.bluetoothAutoReception)
-        if (!connectedHere && !state.canSend) Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(when {
-                    state.sendingAfterConnect -> stringResource(R.string.next_private_queued_draft)
-                    state.connectingSelected -> state.status
-                    state.waitingForIdleSession -> stringResource(R.string.next_private_busy)
-                    state.canConnectOnSend && !state.privateRetryPaused -> stringResource(R.string.next_private_finding)
-                    state.privateRetryPaused && state.status.isNotEmpty() -> state.status
-                    offerAuto -> stringResource(R.string.next_private_reception_hint)
-                    else -> t("draftRetainedHint")
-                }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                when {
-                    state.sendingAfterConnect -> TextButton(onClick = host::cancelDeferredSend) { Text(t("cancel")) }
-                    state.connectingSelected -> TextButton(onClick = host::disconnect) { Text(t("cancel")) }
-                    offerAuto -> TextButton(
-                        onClick = { host.start(remembered.mode) }, enabled = state.ready) {
-                        Text(stringResource(R.string.next_private_enable_auto))
-                    }
-                    (!state.canConnectOnSend || state.privateRetryPaused) && remembered != null ->
-                        TextButton(onClick = { host.reconnect(peer) }, enabled = state.ready && state.canSwitchPrivateSession) { Text(t("reconnect")) }
-                }
-            }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().testTag("chat-messages")) {
-            if (messages.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                EmptyState(R.drawable.outline_chat_bubble_24, t("noMessageTitle"), t("firstMessageHint"))
-            }
-            LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize()
-                .onGloballyPositioned { viewport = it.boundsInWindow() },
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(messages, key = { it.timelineKey }) { message ->
-                    val key = message.timelineKey
-                    MessageBubble(message, host, peer, state.ready, state.canAttach, state.transferMeasurements[key] ?: TransferProgress.UNKNOWN) { bounds ->
-                        if (!message.outgoing) {
-                            if (bounds == null) bodyBounds.remove(key) else bodyBounds[key] = bounds
-                        }
-                    }
-                }
-            }
-            if (showLatest) SmallFloatingActionButton(
-                onClick = { scope.launch { listState.animateScrollToItem(0) } },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-            ) { AppIcon(R.drawable.outline_keyboard_arrow_down_24, t("newMessages")) }
-        }
-        if (state.draftLoading) TextButton(onClick = host::retryDraft) { Text(t("draftLoadRetry")) }
-        val overLimit = remember(state.draft, state.textLimit) { TextLimits.draftBytes(state.draft) > state.textLimit }
-        if (overLimit)
-            Text(t("messageTooLong"), Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        Row(Modifier.fillMaxWidth().testTag("chat-composer").padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.Bottom) {
-            val scheme = MaterialTheme.colorScheme
-            TextField(editor, { value ->
-                editor = value
-                if (value.text != state.draft) host.editDraft(value.text)
-            }, modifier = Modifier.weight(1f).focusRequester(composerFocus).onFocusChanged {
-                if (it.isFocused && emoji) returnToKeyboard(requestFocus = false)
-            },
-                shape = RoundedCornerShape(28.dp), placeholder = { Text(t("androidComposer")) },
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = scheme.surfaceContainerHigh,
-                    unfocusedContainerColor = scheme.surfaceContainer,
-                    disabledContainerColor = scheme.surfaceContainer,
-                    errorContainerColor = scheme.surfaceContainer,
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent, errorIndicatorColor = Color.Transparent,
-                ),
-                leadingIcon = {
-                    IconButton(onClick = {
-                        if (emoji) {
-                            returnToKeyboard(requestFocus = true)
-                        } else {
-                            replacingKeyboard = ime.getBottom(density) > systemBottom.getBottom(density)
-                            waitingForKeyboard = false
-                            emoji = true
-                            keyboard?.hide()
-                            focus.clearFocus()
-                        }
-                    }, enabled = state.ready && !state.draftLoading) {
-                        AppIcon(if (emoji) R.drawable.outline_keyboard_24 else R.drawable.outline_emoji_emotions_24,
-                            t(if (emoji) "emojiKeyboard" else "emoji"))
-                    }
-                },
-                trailingIcon = {
-                    Box {
-                        IconButton(onClick = { attachments = true }, enabled = state.canAttach && state.ready) {
-                            AppIcon(R.drawable.outline_attach_file_24, t("attachments"))
-                        }
-                        DropdownMenu(expanded = attachments, onDismissRequest = { attachments = false }) {
-                            DropdownMenuItem(text = { Text(t("sendPhoto")) }, leadingIcon = { AppIcon(R.drawable.outline_photo_24) },
-                                onClick = { attachments = false; host.pickAttachments(true) })
-                            DropdownMenuItem(text = { Text(t("sendFile")) }, leadingIcon = { AppIcon(R.drawable.outline_attach_file_24) },
-                                onClick = { attachments = false; host.pickAttachments(false) })
-                        }
-                    }
-                },
-                enabled = state.ready && !state.draftLoading, minLines = 1, maxLines = 5,
-                isError = overLimit)
-            FilledIconButton(onClick = host::sendText, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
-                enabled = !state.sendingAfterConnect && canSubmitText(state.draft, state.textLimit,
-                    state.canSend || state.canConnectOnSend, state.draftLoading)) {
-                if (state.saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else AppIcon(R.drawable.outline_send_24, t("send"))
-            }
-        }
-        key(peer) {
-            ComposerInputDock(emoji || waitingForKeyboard, replacingKeyboard, searchingEmoji, dockHeight,
-                consumedInsets, ime, systemBottom) {
-                EmojiPanel(dockHeight, searchState = emojiSearch) { text ->
+    ComposerInputDock(modifier.fillMaxHeight().testTag("chat-root"),
+        open = emoji || waitingForKeyboard, keepPicker = pickerCreated, replacingKeyboard = replacingKeyboard,
+        searching = searchingEmoji, height = dockHeight, keyboard = ime, systemBottom = systemBottom,
+        picker = {
+            key(peer) {
+                EmojiPanel(dockHeight, searchState = emojiSearch, active = emoji) { text ->
                     if (emoji && host.state.selectedId == peer && !host.state.draftLoading) {
                         val inserted = insertEmoji(editor, text)
                         host.editDraft(inserted.text)
                         if (host.state.draft == inserted.text) editor = inserted
                     }
+                }
+            }
+        },
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            TopAppBar(
+                modifier = Modifier.testTag("chat-header"),
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DeviceAvatar(host.avatarRoot(peer), state.selectedName, Modifier.size(36.dp))
+                        Column {
+                            Text(state.selectedName, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium)
+                            Text(if (state.encrypted) t("encryptionActive") + " · " + t(if (state.verification?.verified == true) "identityVerified" else "identityUnverified")
+                                else t("localHistoryDisconnected"), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
+                navigationIcon = { if (showBack) IconButton(onClick = onBack) { AppIcon(R.drawable.outline_arrow_back_24, t("backToChats")) } },
+                actions = {
+                    if (onOpenPrivateDevices != null) {
+                        NetworkStatusButton(state, meshDeviceCount, onOpenPrivateDevices, peerId = peer)
+                    }
+                    IconButton(onClick = {
+                        focus.clearFocus()
+                        keyboard?.hide()
+                        emoji = false
+                        waitingForKeyboard = false
+                        onVerifyIdentity()
+                    }) { AppIcon(R.drawable.outline_lock_24, t("verificationTitle")) }
+                },
+            )
+            val connectedHere = state.connected && state.connectedId == peer
+            val remembered = state.trusted.firstOrNull { it.id == peer }
+            val offerAuto = remembered != null && !state.lanAutoReception &&
+                (remembered.bluetoothAddress == null || !state.bluetoothAutoReception)
+            if (!connectedHere && !state.canSend) Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(when {
+                        state.sendingAfterConnect -> stringResource(R.string.next_private_queued_draft)
+                        state.connectingSelected -> state.status
+                        state.waitingForIdleSession -> stringResource(R.string.next_private_busy)
+                        state.canConnectOnSend && !state.privateRetryPaused -> stringResource(R.string.next_private_finding)
+                        state.privateRetryPaused && state.status.isNotEmpty() -> state.status
+                        offerAuto -> stringResource(R.string.next_private_reception_hint)
+                        else -> t("draftRetainedHint")
+                    }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    when {
+                        state.sendingAfterConnect -> TextButton(onClick = host::cancelDeferredSend) { Text(t("cancel")) }
+                        state.connectingSelected -> TextButton(onClick = host::disconnect) { Text(t("cancel")) }
+                        offerAuto -> TextButton(
+                            onClick = { host.start(remembered.mode) }, enabled = state.ready) {
+                            Text(stringResource(R.string.next_private_enable_auto))
+                        }
+                        (!state.canConnectOnSend || state.privateRetryPaused) && remembered != null ->
+                            TextButton(onClick = { host.reconnect(peer) }, enabled = state.ready && state.canSwitchPrivateSession) { Text(t("reconnect")) }
+                    }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth().testTag("chat-messages")) {
+                if (messages.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    EmptyState(R.drawable.outline_chat_bubble_24, t("noMessageTitle"), t("firstMessageHint"))
+                }
+                LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize()
+                    .onGloballyPositioned { viewport = it.boundsInWindow() },
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(messages, key = { it.timelineKey }) { message ->
+                        val key = message.timelineKey
+                        MessageBubble(message, host, peer, state.ready, state.canAttach, state.transferMeasurements[key] ?: TransferProgress.UNKNOWN) { bounds ->
+                            if (!message.outgoing) {
+                                if (bounds == null) bodyBounds.remove(key) else bodyBounds[key] = bounds
+                            }
+                        }
+                    }
+                }
+                if (showLatest) SmallFloatingActionButton(
+                    onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                ) { AppIcon(R.drawable.outline_keyboard_arrow_down_24, t("newMessages")) }
+            }
+            if (state.draftLoading) TextButton(onClick = host::retryDraft) { Text(t("draftLoadRetry")) }
+            val overLimit = remember(state.draft, state.textLimit) { TextLimits.draftBytes(state.draft) > state.textLimit }
+            if (overLimit)
+                Text(t("messageTooLong"), Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth().testTag("chat-composer").padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.Bottom) {
+                val scheme = MaterialTheme.colorScheme
+                TextField(editor, { value ->
+                    editor = value
+                    if (value.text != state.draft) host.editDraft(value.text)
+                }, modifier = Modifier.weight(1f).focusRequester(composerFocus).onFocusChanged {
+                    if (it.isFocused && emoji) returnToKeyboard(requestFocus = false)
+                },
+                    shape = RoundedCornerShape(28.dp), placeholder = { Text(t("androidComposer")) },
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = scheme.surfaceContainerHigh,
+                        unfocusedContainerColor = scheme.surfaceContainer,
+                        disabledContainerColor = scheme.surfaceContainer,
+                        errorContainerColor = scheme.surfaceContainer,
+                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent, errorIndicatorColor = Color.Transparent,
+                    ),
+                    leadingIcon = {
+                        IconButton(onClick = {
+                            if (emoji) {
+                                returnToKeyboard(requestFocus = true)
+                            } else {
+                                val bottom = ime.getBottom(density)
+                                val bars = systemBottom.getBottom(density)
+                                replacingKeyboard = bottom > bars
+                                if (replacingKeyboard) {
+                                    val target = imeTarget.getBottom(density)
+                                    rememberKeyboardHeight((if (target > bars) target else bottom) - bars)
+                                }
+                                waitingForKeyboard = false
+                                pickerCreated = true
+                                emoji = true
+                                keyboard?.hide()
+                                focus.clearFocus()
+                            }
+                        }, enabled = state.ready && !state.draftLoading) {
+                            AppIcon(if (emoji) R.drawable.outline_keyboard_24 else R.drawable.outline_emoji_emotions_24,
+                                t(if (emoji) "emojiKeyboard" else "emoji"))
+                        }
+                    },
+                    trailingIcon = {
+                        Box {
+                            IconButton(onClick = { attachments = true }, enabled = state.canAttach && state.ready) {
+                                AppIcon(R.drawable.outline_attach_file_24, t("attachments"))
+                            }
+                            DropdownMenu(expanded = attachments, onDismissRequest = { attachments = false }) {
+                                DropdownMenuItem(text = { Text(t("sendPhoto")) }, leadingIcon = { AppIcon(R.drawable.outline_photo_24) },
+                                    onClick = { attachments = false; host.pickAttachments(true) })
+                                DropdownMenuItem(text = { Text(t("sendFile")) }, leadingIcon = { AppIcon(R.drawable.outline_attach_file_24) },
+                                    onClick = { attachments = false; host.pickAttachments(false) })
+                            }
+                        }
+                    },
+                    enabled = state.ready && !state.draftLoading, minLines = 1, maxLines = 5,
+                    isError = overLimit)
+                FilledIconButton(onClick = host::sendText, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+                    enabled = !state.sendingAfterConnect && canSubmitText(state.draft, state.textLimit,
+                        state.canSend || state.canConnectOnSend, state.draftLoading)) {
+                    if (state.saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else AppIcon(R.drawable.outline_send_24, t("send"))
                 }
             }
         }

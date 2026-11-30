@@ -94,6 +94,7 @@ private class EmojiAnchor {
 internal fun EmojiPanel(
     height: Dp,
     searchState: MutableState<Boolean> = remember { mutableStateOf(false) },
+    active: Boolean = true,
     onPick: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -106,9 +107,15 @@ internal fun EmojiPanel(
     var recent by remember { mutableStateOf(preferences.getString("emojiRecent", "") ?: "") }
     var bubble by remember { mutableStateOf<EmojiBubbleSelection?>(null) }
     val origin = remember { EmojiAnchor() }
-    BackHandler(bubble != null) { bubble = null }
+    BackHandler(active && bubble != null) { bubble = null }
     val searchFocus = remember { FocusRequester() }
     val locale = AppLanguage.locale(context)
+    LaunchedEffect(active) {
+        if (!active) {
+            bubble = null
+            query = ""
+        }
+    }
     LaunchedEffect(context) {
         catalog = EmojiPickerCatalog.load(context.applicationContext)
         failed = catalog == null

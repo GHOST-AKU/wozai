@@ -1,7 +1,9 @@
 package dev.ghost.nearbyim.next
 
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
@@ -13,10 +15,13 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Density
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import dev.ghost.nearbyim.MainActivity
 import dev.ghost.nearbyim.ChatService
 import android.content.ComponentName
@@ -111,18 +116,47 @@ class NextUiTest {
         val keyboardBottom = composerBottom()
         compose.onNodeWithContentDescription("表情").performClick()
         assertEquals("A raised keyboard must not stack with the emoji dock", keyboardBottom, composerBottom(), density)
-        keyboard(200)
-        val partiallyHidden = composerBottom()
+        for (height in listOf(280, 200, 100)) {
+            keyboard(height)
+            assertEquals("Replacing the keyboard must hold the composer at the measured IME height",
+                keyboardBottom, composerBottom(), density)
+        }
         keyboard(0)
         compose.onNodeWithTag("emoji-dock").assertIsDisplayed()
         val emojiBottom = composerBottom()
-        assertEquals("The dock should already hold the composer as the keyboard finishes hiding",
-            emojiBottom, partiallyHidden, density)
+        assertEquals("The emoji panel must match the keyboard it replaced", keyboardBottom, emojiBottom, density)
+        compose.onNodeWithContentDescription("人物与身体").performClick()
         compose.onNodeWithContentDescription("键盘").performClick()
         assertEquals("Keep the dock occupied until the keyboard starts replacing it", emojiBottom, composerBottom(), density)
         keyboard(320)
         assertEquals(keyboardBottom, composerBottom(), density)
         compose.onNode(hasSetTextAction()).assertTextContains("Keep this draft")
+        compose.onNodeWithContentDescription("表情").performClick()
+        keyboard(0)
+        compose.onNodeWithContentDescription("人物与身体").assertIsOn()
+    }
+
+    @Test fun sameHeightHandoffDoesNotRemeasureChatContent() {
+        val keyboard = mutableIntStateOf(320)
+        val measurements = AtomicInteger()
+        val trackMeasure = Modifier.layout { measurable, constraints ->
+            measurements.incrementAndGet()
+            val body = measurable.measure(constraints)
+            layout(body.width, body.height) { body.placeRelative(0, 0) }
+        }
+        compose.activity.setContent {
+            ComposerInputDock(
+                Modifier.fillMaxSize(), open = true, keepPicker = true, replacingKeyboard = true,
+                searching = false, height = 296.dp, keyboard = WindowInsets(bottom = keyboard.intValue.dp),
+                systemBottom = WindowInsets(bottom = 24.dp), picker = { Box(Modifier.fillMaxSize()) },
+            ) { Box(Modifier.fillMaxSize().then(trackMeasure)) }
+        }
+        val initialCount = compose.runOnIdle { measurements.get() }
+        assertTrue(initialCount > 0)
+        for (height in listOf(240, 120, 0)) {
+            compose.runOnIdle { keyboard.intValue = height }
+            compose.runOnIdle { assertEquals(initialCount, measurements.get()) }
+        }
     }
 
     @Test fun nearbyComposerTracksImeInsteadOfTheBottomNavigation() {
@@ -179,7 +213,9 @@ class NextUiTest {
                     .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, (height * density).toInt()))
                     .setVisible(WindowInsetsCompat.Type.ime(), height > 0)
                     .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, (24 * density).toInt(), 0, 0))
-                    .setVisible(WindowInsetsCompat.Type.statusBars(), true).build()
+                    .setVisible(WindowInsetsCompat.Type.statusBars(), true)
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, (24 * density).toInt()))
+                    .setVisible(WindowInsetsCompat.Type.navigationBars(), true).build()
                 ViewCompat.dispatchApplyWindowInsets(compose.activity.window.decorView, insets)
             }
             compose.waitForIdle()

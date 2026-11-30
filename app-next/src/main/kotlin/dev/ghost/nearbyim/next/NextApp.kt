@@ -93,6 +93,10 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
             BackHandler(detail || showPrivateDevices) {
                 if (showPrivateDevices) showPrivateDevices = false else detail = false
             }
+            val scaffoldInsets = if (showChat && !showVerification) {
+                contentWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+                    .union(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom))
+            } else contentWindowInsets
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbar) },
                 bottomBar = {
@@ -104,10 +108,10 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
                         NavigationItems(page) { page = it; detail = false }
                     }
                 },
-                contentWindowInsets = contentWindowInsets,
+                contentWindowInsets = scaffoldInsets,
                 containerColor = MaterialTheme.colorScheme.background,
             ) { padding ->
-                // Scaffold owns safe drawing (including IME); descendants must not apply it again.
+                // The private chat has its own shared IME and emoji slot.
                 Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     state.approvalId?.let { token ->
                         PrivateRequestBanner(state.approvalName, { host.reject(token) },
@@ -154,7 +158,7 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
                             }
                             if (showChat) ChatScreen(state, host, Modifier.weight(1f), showBack = !wide, onBack = { detail = false },
                                 meshDeviceCount = meshDeviceCount, onOpenPrivateDevices = openPrivateDevices,
-                                onVerifyIdentity = { verificationPeer = state.selectedId }, consumedInsets = contentWindowInsets)
+                                onVerifyIdentity = { verificationPeer = state.selectedId })
                             else if (wide && page == 0) Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                                 EmptyState(R.drawable.outline_chat_bubble_24, t("chats"), t("emptyChat"))
                             }

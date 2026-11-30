@@ -4,6 +4,8 @@ Preview.17 adds coverage for the Nearby chat. Its compact navigation bar is hidd
 
 Preview.18 adds a private chat regression for switching between the IME and the emoji dock. During the handoff, the dock reserves only the height the IME has left available. The fixture checks the composer while the IME is fully visible, partly hidden, and hidden, and checks that switching back preserves the draft and the composer position until the keyboard takes over.
 
+Preview.19 measures the software keyboard height and remembers portrait and landscape sizes separately. One layout reserves the chat's bottom slot and keeps the picker composed after it is first opened. A same-height handoff keeps the chat body's measurement constraints fixed as the picker takes over. The upstream implementations informed the layout and height handling. [Signal keyboard sheet](https://github.com/signalapp/Signal-Android/blob/2dd57038758b7630c028dcfd5eaf4e27acc0b11a/core/ui/src/main/java/org/signal/core/ui/compose/keyboard/KeyboardSheetScaffold.kt#L224-L240) · [Telegram composer](https://github.com/DrKLO/Telegram/blob/5fc363df8fdccbe9bf636a4be1a958c2832f3cd5/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java#L17123-L17149)
+
 ## Inset ownership
 
 `MainActivity` enables edge to edge; the manifest uses `adjustResize`.
