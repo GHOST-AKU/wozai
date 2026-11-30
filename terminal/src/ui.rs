@@ -264,10 +264,19 @@ impl App {
             .context("connect to this peer first")?
             .try_send(Command::Text(text.into()))?;
         let profile = self.store.lock().unwrap();
-        if !self.palette && self.selection.as_deref() == Some(id) && self.editor.text == text {
-            self.editor = Editor::default();
-            profile.save_draft(id, "")?;
-        } else if self.selection.as_deref() != Some(id) && profile.draft(id)? == text {
+        let editor = if self.palette {
+            self.chat_draft.as_mut()
+        } else {
+            Some(&mut self.editor)
+        };
+        if self.selection.as_deref() == Some(id) {
+            if let Some(editor) = editor
+                && editor.text == text
+            {
+                *editor = Editor::default();
+                profile.save_draft(id, "")?;
+            }
+        } else if profile.draft(id)? == text {
             profile.save_draft(id, "")?;
         }
         Ok(())
@@ -344,7 +353,7 @@ impl App {
                 self.scroll = 0;
                 self.focus = 2;
             }
-            "scan" | "devices" => {
+            "scan" | "devices" | "nearby" => {
                 self.scan_request = true;
                 self.view = "nearby".into();
                 self.focus = 0;
@@ -363,12 +372,33 @@ impl App {
                 self.focus = 1;
                 return Ok(false);
             }
+            "read" => {
+                let id = self.current().context("select a chat")?;
+                let ids = self
+                    .messages
+                    .iter()
+                    .rev()
+                    .filter(|message| {
+                        message.peer == id && !message.outgoing && message.state != "read"
+                    })
+                    .filter_map(|message| uuid::Uuid::parse_str(&message.id).ok())
+                    .take(crate::read_receipts::MAX_IDS)
+                    .collect();
+                self.command(Command::Observe(ids))?;
+            }
             "set" => {
                 let (key, value) = arg.split_once(' ').context("usage: set KEY VALUE")?;
                 let mut updated = self.cfg.clone();
                 updated.set(key, value)?;
                 updated.save(&self.store.lock().unwrap())?;
                 self.cfg = updated;
+                if key == "read_receipts" {
+                    for (peer, session) in &self.connections {
+                        if self.ready.contains(peer) {
+                            session.try_send(Command::ReadPolicy(self.cfg.read_receipts))?;
+                        }
+                    }
+                }
                 if key == "language" {
                     self.scroll = 0;
                 }
@@ -695,7 +725,16 @@ impl App {
                     .iter_mut()
                     .find(|m| m.peer == peer && m.id == id)
                 {
-                    m.state = "saved".into();
+                    if m.state != "read" {
+                        m.state = "saved".into();
+                    }
+                }
+            }
+            Event::Read { peer, ids } => {
+                for message in &mut self.messages {
+                    if message.peer == peer && ids.contains(&message.id) {
+                        message.state = "read".into();
+                    }
                 }
             }
             Event::File(s) => {
@@ -1120,39 +1159,55 @@ impl App {
             }
             let cols = Layout::horizontal(constraints).split(center);
             if wide || self.focus == 0 {
-                let items = ids
-                    .iter()
-                    .map(|id| {
-                        let name = self
-                            .peers
-                            .get(id)
-                            .map(|p| p.name.as_str())
-                            .or_else(|| self.nearby.get(id).map(|p| p.name.as_str()))
-                            .unwrap_or(id);
-                        let state = if self.ready.contains(id) {
-                            "peer.connected"
-                        } else if self.nearby.contains_key(id) {
-                            "peer.seen"
+                let mut items = Vec::new();
+                let mut selected_row = None;
+                let mut last_group = None;
+                let today = crate::profile::now() / 86_400_000;
+                for id in &ids {
+                    if self.view == "chats" {
+                        let last = self.activity.get(id).copied().unwrap_or_default();
+                        let group = if last == 0 {
+                            None
+                        } else if last / 86_400_000 == today {
+                            Some("threads.today")
                         } else {
-                            "peer.offline"
+                            Some("threads.earlier")
                         };
-                        ListItem::new(vec![
-                            Line::styled(
-                                fit(&safe(name), cols[0].width.saturating_sub(4) as usize),
-                                base.bold(),
-                            ),
-                            Line::styled(
-                                format!("{} · {}", id.get(..8).unwrap_or(id), self.t(state)),
-                                muted,
-                            ),
-                        ])
-                    })
-                    .collect::<Vec<_>>();
-                let mut state = ListState::default().with_selected(
-                    selected
-                        .as_ref()
-                        .and_then(|id| ids.iter().position(|p| p == id)),
-                );
+                        if group != last_group
+                            && let Some(group) = group
+                        {
+                            items.push(ListItem::new(Line::styled(self.t(group), muted)));
+                        }
+                        last_group = group;
+                    }
+                    if selected.as_ref() == Some(id) {
+                        selected_row = Some(items.len());
+                    }
+                    let name = self
+                        .peers
+                        .get(id)
+                        .map(|p| p.name.as_str())
+                        .or_else(|| self.nearby.get(id).map(|p| p.name.as_str()))
+                        .unwrap_or(id);
+                    let state = if self.ready.contains(id) {
+                        "peer.connected"
+                    } else if self.nearby.contains_key(id) {
+                        "peer.seen"
+                    } else {
+                        "peer.offline"
+                    };
+                    items.push(ListItem::new(vec![
+                        Line::styled(
+                            fit(&safe(name), cols[0].width.saturating_sub(4) as usize),
+                            base.bold(),
+                        ),
+                        Line::styled(
+                            format!("{} · {}", id.get(..8).unwrap_or(id), self.t(state)),
+                            muted,
+                        ),
+                    ]));
+                }
+                let mut state = ListState::default().with_selected(selected_row);
                 let block = panel(
                     self.ascii,
                     self.t(if self.focus == 0 {
@@ -2166,15 +2221,13 @@ pub fn run(
                                     if app.execute(&runtime, &text)? {
                                         return Ok(true);
                                     }
-                                } else {
-                                    if app.view == "public" {
-                                        if let Some(room) = &mut app.room {
-                                            room.send(&app.cfg.nickname)?;
-                                        }
-                                        app.scroll = 0;
-                                    } else {
-                                        app.send_text(&runtime, &text)?;
+                                } else if app.view == "public" {
+                                    if let Some(room) = &mut app.room {
+                                        room.send(&app.cfg.nickname)?;
                                     }
+                                    app.scroll = 0;
+                                } else {
+                                    app.send_text(&runtime, &text)?;
                                 }
                             }
                             KeyCode::Char(c) if app.focus == 2 => {

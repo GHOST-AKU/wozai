@@ -225,6 +225,9 @@ impl Profile {
     pub fn receipt(&self, peer: &str, id: &str) -> Result<()> {
         if let Some(mut m) = self.message(peer, id)? {
             ensure!(m.outgoing, "receipt for incoming text");
+            if m.state == "read" {
+                return Ok(());
+            }
             m.state = "saved".into();
             self.db.execute(
                 "UPDATE messages SET value=? WHERE peer=? AND id=?",
@@ -234,6 +237,26 @@ impl Profile {
             anyhow::bail!("receipt for unknown text");
         }
         Ok(())
+    }
+    pub fn mark_read(&self, peer: &str, ids: &[uuid::Uuid], outgoing: bool) -> Result<Vec<String>> {
+        let transaction = self.db.unchecked_transaction()?;
+        let mut changed = Vec::new();
+        for id in ids {
+            let id = id.to_string();
+            if let Some(mut message) = self.message(peer, &id)?
+                && message.outgoing == outgoing
+                && message.state != "read"
+            {
+                message.state = "read".into();
+                transaction.execute(
+                    "UPDATE messages SET value=? WHERE peer=? AND id=?",
+                    params![serde_json::to_string(&message)?, peer, id],
+                )?;
+                changed.push(id);
+            }
+        }
+        transaction.commit()?;
+        Ok(changed)
     }
     pub fn history(&self, peer: Option<&str>) -> Result<Vec<Message>> {
         Ok(self.history_page(peer, None, 500)?.0)

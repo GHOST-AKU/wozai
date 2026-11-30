@@ -8,6 +8,7 @@ mod nearby;
 mod network;
 mod profile;
 mod publish;
+mod read_receipts;
 mod text_capacity;
 mod ui;
 mod verification;
@@ -110,10 +111,10 @@ enum Action {
     Nearby {
         /// Local IPv4 address and port. A zero port lets the OS choose.
         #[arg(long, default_value = "0.0.0.0:0")]
-        bind: std::net::SocketAddr,
+        bind: std::net::SocketAddrV4,
         /// Optional known Mesh endpoint on this LAN. May be repeated.
         #[arg(long)]
-        peer: Vec<std::net::SocketAddr>,
+        peer: Vec<std::net::SocketAddrV4>,
     },
     /// Local conversations and message history.
     Chats {
@@ -1228,6 +1229,7 @@ fn foreground(
                     return Ok(());
                 }
             }
+            Event::Read { .. } => {}
             Event::File(s) => {
                 emit(
                     json!({"status":s.state,"transfer_id":s.info.id,"peer_id":s.peer,"bytes":s.offset,"total_bytes":s.info.size,"path":s.destination,"protocol":"NIM4"}),

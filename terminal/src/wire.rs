@@ -18,6 +18,7 @@ pub const BYE: u8 = 5;
 pub const PING: u8 = 6;
 pub const PONG: u8 = 7;
 pub const FILE: u8 = 16;
+use crate::read_receipts;
 
 pub fn uuid(s: &str, lower: bool) -> bool {
     s.len() == 36
@@ -156,21 +157,27 @@ impl Frame {
                 self.id.is_empty() && self.body.is_empty(),
                 "invalid control"
             ),
-            FILE | 17 => {
+            FILE | 17 | read_receipts::KIND => {
                 ensure!(
                     self.id.is_empty() && self.body.is_empty() && self.time == 0,
                     "invalid file metadata"
                 );
-                if self.kind == FILE {
-                    Packet::decode(&self.data)?;
-                } else {
-                    crate::avatar::Packet::decode(&self.data)?;
+                match self.kind {
+                    FILE => {
+                        Packet::decode(&self.data)?;
+                    }
+                    read_receipts::KIND => {
+                        read_receipts::Packet::decode(&self.data)?;
+                    }
+                    _ => {
+                        crate::avatar::Packet::decode(&self.data)?;
+                    }
                 }
             }
             _ => bail!("unsupported NIM4 record type {}", self.kind),
         }
         ensure!(
-            matches!(self.kind, FILE | 17) || self.data.is_empty(),
+            matches!(self.kind, FILE | 17 | read_receipts::KIND) || self.data.is_empty(),
             "unexpected binary data"
         );
         Ok(())
@@ -186,7 +193,7 @@ impl Frame {
         u64be(&mut b, self.time);
         string(&mut b, &self.id);
         string(&mut b, &self.body);
-        if matches!(self.kind, FILE | 17) {
+        if matches!(self.kind, FILE | 17 | read_receipts::KIND) {
             u32be(&mut b, self.data.len());
             b.extend(&self.data);
         }
@@ -214,9 +221,14 @@ impl Frame {
             body: d.str(limit)?,
             data: vec![],
         };
-        if matches!(f.kind, FILE | 17) {
+        if matches!(f.kind, FILE | 17 | read_receipts::KIND) {
             let n = d.int()? as usize;
-            ensure!(n <= 40960, "oversized file packet");
+            let max = if f.kind == read_receipts::KIND {
+                read_receipts::MAX_BYTES
+            } else {
+                40960
+            };
+            ensure!(n <= max, "oversized file packet");
             f.data = d.bytes(n)?;
         }
         d.done()?;
