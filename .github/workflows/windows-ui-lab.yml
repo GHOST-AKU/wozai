@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 4
       - name: Check whether the previously tested core still matches the source
         id: core-source
         shell: bash

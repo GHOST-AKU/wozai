@@ -209,6 +209,7 @@ public:
         MoveWindow(attach, 273, area.bottom - 52, 62, 35, TRUE);
         MoveWindow(composer, 348, area.bottom - 52, std::max(80L, area.right - 447), 35, TRUE);
         MoveWindow(send, area.right - 86, area.bottom - 52, 67, 35, TRUE);
+        redrawControls = true;
         InvalidateRect(host, nullptr, FALSE);
     }
 
@@ -325,6 +326,12 @@ public:
             if (target->EndDraw() == D2DERR_RECREATE_TARGET) { bitmap.Reset(); brush.Reset(); target.Reset(); }
         }
         EndPaint(host, &paint);
+        if (redrawControls) {
+            redrawControls = false;
+            // Refresh controls after the first parent frame and after resizing, outside the paint DC.
+            for (const auto item : {chats, nearby, attach, composer, send})
+                RedrawWindow(item, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+        }
     }
 
     HWND composer{};
@@ -371,7 +378,7 @@ private:
     HWND host, chats{}, nearby{}, attach{}, send{};
     HFONT font{};
     Room room;
-    bool showingNearby{}, ready{};
+    bool showingNearby{}, ready{}, redrawControls{true};
     float width{1000}, height{650}, scroll{};
     std::wstring status{L"正在启动 Mesh…"};
     std::vector<Message> history, live;
