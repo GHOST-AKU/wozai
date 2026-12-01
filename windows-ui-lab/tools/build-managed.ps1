@@ -13,7 +13,7 @@ switch ($Variant) {
     'wpf-mica' { $arguments += '-p:LabTheme=mica' }
     'wpf-material' { $arguments += '-p:LabTheme=material' }
     'wpf-net10' {
-        $arguments += @('-p:LabTheme=fluent', '-p:TargetFramework=net10.0-windows', '-r', 'win-x64', '--self-contained', 'true')
+        $arguments += @('-p:LabTheme=fluent', '-p:LabModern=true', '-r', 'win-x64', '--self-contained', 'true')
     }
     'winforms' { $project = Join-Path $lab 'winforms/FormsLab.csproj' }
     'avalonia-aot' { $project = Join-Path $lab 'avalonia/AvaloniaLab.csproj' }

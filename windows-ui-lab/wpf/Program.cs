@@ -14,7 +14,9 @@ namespace Wozai.UiLab
 {
     internal sealed class LabWindow : Window
     {
-#if WPF_UI
+#if WPF_NET10
+        private const string Variant = "WPF UI · .NET 10";
+#elif WPF_UI
         private const string Variant = "WPF UI · Fluent";
 #elif MATERIAL
         private const string Variant = "WPF · Material 3";

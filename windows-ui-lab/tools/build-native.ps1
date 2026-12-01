@@ -28,7 +28,14 @@ if ($Variant.StartsWith('qt-')) {
     if ($Variant -eq 'qt-quick') { $arguments += '-DLAB_QUICK=ON' }
 }
 $temp = Join-Path $env:RUNNER_TEMP "wozai-$Variant"
-cmake -S $source -B $temp -G 'Visual Studio 17 2022' -A x64 @arguments
+$vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+$vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json)[0]
+$generator = switch (([version]$vs.installationVersion).Major) {
+    17 { 'Visual Studio 17 2022' }
+    18 { 'Visual Studio 18 2026' }
+    default { throw "Unsupported Visual Studio version: $($vs.installationVersion)" }
+}
+cmake -S $source -B $temp -G $generator -A x64 @arguments
 cmake --build $temp --config Release --parallel
 $exe = Join-Path $outputPath 'WozaiUiLab.exe'
 Copy-Item (Join-Path $temp 'Release/WozaiUiLab.exe') $exe
@@ -36,8 +43,7 @@ if ($Variant.StartsWith('qt-')) {
     $deployArgs = @('--release', '--no-translations', '--no-compiler-runtime', '--no-opengl-sw')
     if ($Variant -eq 'qt-quick') { $deployArgs += @('--qmldir', (Join-Path $source 'qml')) }
     & (Join-Path $env:QT_ROOT_DIR 'bin/windeployqt.exe') @deployArgs $exe
-    $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -version '[17.0,18.0)' -latest -products '*' -property installationPath
-    $crt = Get-ChildItem "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1
+    $crt = Get-ChildItem "$($vs.installationPath)/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1
     if (-not $crt) { throw 'MSVC app-local redistributables are unavailable' }
     Copy-Item "$($crt.FullName)/*.dll" $outputPath
 }

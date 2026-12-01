@@ -1,11 +1,13 @@
 """Make comparable, auditable x64 bundles and exercise them before upload."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
+import platform
 import shutil
 import subprocess
-import sys
+from tempfile import TemporaryDirectory
 import zipfile
 
 import smoke
@@ -71,12 +73,15 @@ def main():
     with zipfile.ZipFile(args.core) as supplied:
         for item in supplied.infolist():
             # The input is the exact build artifact from this repository. Keep its own attributions.
-            relative = Path(*item.filename.split("/")[1:])
-            if not item.is_dir() and relative.name:
-                destination = core / relative
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                with supplied.open(item) as source, destination.open("wb") as dest:
-                    shutil.copyfileobj(source, dest)
+            if item.is_dir():
+                continue
+            parts = item.filename.split("/")[1:]
+            if not parts or any(part in ("", ".", "..") or ":" in part or "\\" in part for part in parts):
+                raise ValueError("Unexpected path in Terminal package")
+            destination = core.joinpath(*parts)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with supplied.open(item) as source, destination.open("wb") as dest:
+                shutil.copyfileobj(source, dest)
     info = json.loads((core / "BUILD_INFO.json").read_text("utf-8"))
     if info["executable_sha256"] != digest(core / "nearbyim.exe"):
         raise AssertionError("Core executable differs from build manifest")
@@ -86,6 +91,7 @@ def main():
         "variant": args.variant,
         "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "core_commit": info["git_commit"], "core_sha256": info["executable_sha256"],
+        "core_installed_bytes": directory_bytes(core), "windows_runner": platform.platform(),
         "runtime": runtime, "portable": {}, "smoke": {"status": "not run"},
     }
 
@@ -94,6 +100,12 @@ def main():
 
     try:
         archive(stage, archive_path)
+        with zipfile.ZipFile(archive_path) as bundle:
+            report["largest_files"] = [
+                {"path": file.filename.split("/", 1)[1], "installed_bytes": file.file_size,
+                 "compressed_bytes": file.compress_size}
+                for file in sorted(bundle.infolist(), key=lambda item: item.file_size, reverse=True)[:10]
+            ]
         portable = report["portable"]
         portable.update(filename=archive_path.name, download_bytes=archive_path.stat().st_size,
                         installed_bytes=directory_bytes(stage), sha256=digest(archive_path))
@@ -121,10 +133,8 @@ def main():
         save()
         if not report["portable"].get("included"):
             archive_path.unlink(missing_ok=True)
-
-
-from contextlib import contextmanager
-from tempfile import TemporaryDirectory
+        if not report.get("installer", {}).get("included"):
+            (output / f"{name}-Setup.exe").unlink(missing_ok=True)
 
 
 @contextmanager

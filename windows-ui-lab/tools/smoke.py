@@ -1,5 +1,4 @@
 """Exercise the actual Windows window and two independent Mesh processes."""
-import argparse
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
