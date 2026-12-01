@@ -1,0 +1,19 @@
+{
+  "filename": "WoZai-next-0.4.0-preview.22-windows-x64.zip",
+  "sha256": "b60221c7832a2dddd985695337c04ccce8f5439c057a83dbc1bde79b1dae83c4",
+  "download_bytes": 89175535,
+  "installed_bytes": 167934562,
+  "kernel_installed_bytes": 75913574,
+  "other_installed_bytes": 92020988,
+  "build_info": {
+    "platform": "win-x64",
+    "meshCoreSha256": "d77b69c7f03906052a4f365da5d4ba20b96853e94658710970eba59bbe5ac984",
+    "kernel": "DesktopClient + independent Mesh Core",
+    "dotnet": "Framework-dependent .NET 8 x64",
+    "version": "0.4.0-preview.22",
+    "ui": "WinUI 3",
+    "source": "7dc16b0746effe216b0d8848aba9e017e1bd8a96",
+    "buildNumber": 37
+  },
+  "ci": "https://github.com/GHOST-AKU/wozai/actions/runs/46462152450"
+}

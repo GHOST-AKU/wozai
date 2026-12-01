@@ -1,0 +1,63 @@
+name: Stage verified Windows UI release assets
+on:
+  push:
+    branches: [experiment/windows-ui-lab-publish]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    env:
+      RESULT_RUN: '46646696125'
+      RESULT_SOURCE: '0fe9fd949e05ea7a1ab976d7b639eddbcc880505'
+      RELEASE_TAG: 'v0.4.0-preview.22.windows-ui-lab.1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check the source build and release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh run view "$RESULT_RUN" --json conclusion --jq .conclusion)" = success
+          test "$(gh run view "$RESULT_RUN" --json headSha --jq .headSha)" = "$RESULT_SOURCE"
+          gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,targetCommitish > "$RUNNER_TEMP/draft.json"
+          jq -e --arg source "$RESULT_SOURCE" '.isDraft and .isPrerelease and .targetCommitish == $source' "$RUNNER_TEMP/draft.json"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.RESULT_RUN }}
+          pattern: windows-ui-lab-*
+          path: output/actions
+      - name: Verify the tested packages and assemble the comparison
+        run: |
+          python -m pip install Pillow==12.0.0
+          mkdir -p output/results
+          for artifact in output/actions/windows-ui-lab-*; do
+            label=${artifact##*/windows-ui-lab-}
+            if [ "$label" != core ]; then mv "$artifact" "output/results/$label"; fi
+          done
+          python windows-ui-lab-publish/release-evidence.py output/results "$RESULT_SOURCE" "$RESULT_RUN"
+          (cd output/release && sha256sum --strict -c SHA256SUMS.txt)
+      - name: Attach the tested packages to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$RELEASE_TAG" output/release/*
+          gh release view "$RELEASE_TAG" --json assets,isDraft,isPrerelease,targetCommitish,url > output/remote-assets.json
+          python windows-ui-lab-publish/verify-release.py output/remote-assets.json output/release "$RESULT_SOURCE" true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verified-release-evidence
+          path: |
+            output/release/Windows-UI-Lab-Comparison.png
+            output/release/Windows-UI-Lab-Evidence.zip
+            output/release/SHA256SUMS.txt
+            output/release-notes.md
+            output/remote-assets.json
+          if-no-files-found: warn
