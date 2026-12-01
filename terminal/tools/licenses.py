@@ -1,32 +1,49 @@
 #!/usr/bin/env python3
 """Inventory locked crate licenses and retain upstream license/notice files in packages."""
-import json
+import argparse
 import hashlib
+import json
 from pathlib import Path
 import shutil
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-host=next(line.split(": ",1)[1] for line in subprocess.check_output(["rustc","-vV"],text=True).splitlines() if line.startswith("host: "))
-metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--manifest-path", str(root / "Cargo.toml"), "--locked", "--format-version", "1", "--filter-platform", host], text=True))
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--target", action="append", help="Rust target included in the archive")
+targets = parser.parse_args().target
+if not targets:
+    version = subprocess.check_output(["rustc", "-vV"], text=True)
+    targets = [next(line.removeprefix("host: ") for line in version.splitlines() if line.startswith("host: "))]
+
+def locked_dependencies(target):
+    metadata = json.loads(subprocess.check_output([
+        "cargo", "metadata", "--manifest-path", str(root / "Cargo.toml"),
+        "--locked", "--format-version", "1", "--filter-platform", target,
+    ], text=True))
+    nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+    selected = set()
+    pending = [metadata["resolve"]["root"]]
+    while pending:
+        package_id = pending.pop()
+        if package_id in selected:
+            continue
+        selected.add(package_id)
+        pending.extend(dep["pkg"] for dep in nodes[package_id]["deps"]
+                       if any(kind["kind"] != "dev" for kind in dep["dep_kinds"]))
+    return {package["id"]: package for package in metadata["packages"] if package["id"] in selected}
+
+packages = {}
+for target in targets:
+    packages.update(locked_dependencies(target))
 destination = root / "target" / "licenses"
 if destination.exists():
     shutil.rmtree(destination)
 destination.mkdir(parents=True, exist_ok=True)
-nodes={node["id"]:node for node in metadata["resolve"]["nodes"]}
-selected=set()
-pending=[metadata["resolve"]["root"]]
-while pending:
-    package_id=pending.pop()
-    if package_id in selected:
-        continue
-    selected.add(package_id)
-    pending.extend(dep["pkg"] for dep in nodes[package_id]["deps"] if any(kind["kind"]!="dev" for kind in dep["dep_kinds"]))
 records = []
 fallback_root=root / "vendor-licenses"
 fallbacks=json.loads((fallback_root / "sources.json").read_text(encoding="utf-8"))
-for package in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
-    if package["name"] in {"nearbyim-terminal", "nearby-mesh"} or package["id"] not in selected:
+for package in sorted(packages.values(), key=lambda p: (p["name"], p["version"])):
+    if package["name"] in {"nearbyim-terminal", "nearby-mesh"}:
         continue
     directory = Path(package["manifest_path"]).parent
     folder = destination / f'{package["name"]}-{package["version"]}'

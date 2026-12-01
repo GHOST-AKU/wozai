@@ -42,7 +42,10 @@ info={"schema":1,"version":version,"git_commit":subprocess.check_output(["git","
 (stage / "BUILD_INFO.json").write_text(json.dumps(info,indent=2)+"\n",encoding="utf-8")
 for source, target in [(root / "README.md", "README.md"), (root / "README.zh-CN.md", "README.zh-CN.md"), (root / "../LICENSE", "LICENSE"), (root / "THIRD_PARTY.md", "THIRD_PARTY.md")]:
     shutil.copy2(source, stage / target)
-subprocess.run(["python", str(root / "tools" / "licenses.py")], check=True)
+licenses = [sys.executable, str(root / "tools" / "licenses.py")]
+if system == "Darwin":
+    licenses += ["--target", "aarch64-apple-darwin", "--target", "x86_64-apple-darwin"]
+subprocess.run(licenses, check=True)
 shutil.copytree(root / "target" / "licenses", stage / "licenses", dirs_exist_ok=True)
 for shell in ["bash", "zsh", "fish", "powershell"]:
     output = subprocess.check_output([str(exe), "completions", shell])
