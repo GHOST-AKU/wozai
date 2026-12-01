@@ -1,0 +1,24 @@
+:root { font-family: "Segoe UI", sans-serif; color: #17202f; background: white; }
+* { box-sizing: border-box; }
+body { display: grid; grid-template-columns: 242px 1fr; margin: 0; height: 100vh; }
+aside { padding: 19px; background: #f3f5f9; border-right: 1px solid #e4e8ef; }
+h1 { margin: 2px 0 18px; font-size: 29px; font-weight: 650; }
+h2 { margin: 0 0 5px; font-size: 24px; font-weight: 650; }
+nav { display: flex; gap: 8px; margin-bottom: 24px; }
+button { padding: 9px 13px; border: 0; border-radius: 9px; background: #edf0f5; color: inherit; font: inherit; cursor: pointer; }
+button:hover, button[aria-pressed="true"] { background: #e1eafe; }
+nav button { flex: 1; }
+.contact { padding: 11px 12px; border-radius: 10px; background: #e8edfa; color: #475569; line-height: 1.55; }
+.contact strong { color: #17202f; }
+.device { background: transparent; }
+main { min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+header { padding: 15px 18px; border-bottom: 1px solid #ecedf1; }
+#status { color: #566274; font-size: 13px; }
+#history { overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 14px 18px; }
+.bubble { align-self: start; max-width: min(385px, 80%); padding: 9px 12px; border-radius: 13px; background: #f0f2f6; overflow-wrap: anywhere; }
+.bubble.outgoing { align-self: end; background: #e1eafe; }
+.bubble img { display: block; width: 94px; height: 94px; border-radius: 11px; margin: 0 0 6px; }
+.bubble small { display: block; color: #566274; margin-top: 4px; font-size: 12px; }
+form { display: flex; gap: 8px; padding: 12px 18px; border-top: 1px solid #ecedf1; }
+input { flex: 1; min-width: 80px; padding: 9px 12px; border: 1px solid #dbe0e8; border-radius: 9px; font: inherit; }
+#send { background: #244fd1; color: white; }

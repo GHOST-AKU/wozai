@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>WozaiUiLab</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup><Compile Include="../shared/Room.cs" Link="Room.cs" /></ItemGroup>
+</Project>

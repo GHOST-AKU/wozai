@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.25)
+project(WozaiWin32Lab LANGUAGES CXX)
+add_executable(WozaiUiLab WIN32 main.cpp)
+target_compile_features(WozaiUiLab PRIVATE cxx_std_17)
+target_compile_definitions(WozaiUiLab PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(WozaiUiLab PRIVATE /utf-8 /W4)
+set_property(TARGET WozaiUiLab PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+target_link_libraries(WozaiUiLab PRIVATE d2d1 dwrite windowscodecs ole32 comdlg32 comctl32)

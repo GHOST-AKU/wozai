@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework Condition="'$(LabModern)' != 'true'">net48</TargetFramework>
+    <TargetFramework Condition="'$(LabModern)' == 'true'">net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>WozaiUiLab</AssemblyName>
+    <DefineConstants Condition="'$(LabTheme)' == 'fluent'">$(DefineConstants);WPF_UI</DefineConstants>
+    <DefineConstants Condition="'$(LabTheme)' == 'material'">$(DefineConstants);MATERIAL</DefineConstants>
+    <DefineConstants Condition="'$(LabTheme)' == 'mica'">$(DefineConstants);MICA</DefineConstants>
+    <DefineConstants Condition="'$(LabModern)' == 'true'">$(DefineConstants);WPF_NET10</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../shared/Room.cs" Link="Room.cs" />
+    <PackageReference Include="WPF-UI" Version="4.3.0" Condition="'$(LabTheme)' == 'fluent'" />
+    <PackageReference Include="MaterialDesignThemes" Version="5.4.0" Condition="'$(LabTheme)' == 'material'" />
+  </ItemGroup>
+</Project>
