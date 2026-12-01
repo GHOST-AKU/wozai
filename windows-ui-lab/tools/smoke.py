@@ -156,7 +156,7 @@ def run(exe, output):
         try:
             endpoint = until(address, "Loopback Mesh peer did not start")
             env = {**os.environ, "WOZAI_UI_PEER": endpoint, "WOZAI_UI_PROBE_DIR": str(output)}
-            system = Path(env["SystemRoot"])
+            system = Path(os.environ["SystemRoot"])
             env["PATH"] = os.pathsep.join(str(directory) for directory in (system / "System32", system))
             for name in ("DOTNET_ROOT", "QT_PLUGIN_PATH", "QML_IMPORT_PATH", "QML2_IMPORT_PATH"):
                 env.pop(name, None)
