@@ -1,0 +1,26 @@
+name: Windows UI comparison
+on:
+  push:
+    branches: [experiment/windows-ui-comparison]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  core:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: terminal
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cargo build --manifest-path terminal/Cargo.toml --locked --release
+      - run: python terminal/tools/package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-ui-lab-core
+          path: terminal/target/dist/*.zip*
+          if-no-files-found: error

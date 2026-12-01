@@ -115,6 +115,9 @@ enum Action {
         /// Optional known Mesh endpoint on this LAN. May be repeated.
         #[arg(long)]
         peer: Vec<std::net::SocketAddrV4>,
+        /// Skip LAN discovery and connect only to explicitly supplied peers.
+        #[arg(long)]
+        no_discovery: bool,
     },
     /// Local conversations and message history.
     Chats {
@@ -444,7 +447,12 @@ fn run(mut cli: Cli) -> Result<()> {
         profile.identity.name = cfg.nickname.clone();
     }
     i18n::set_current(&cfg.language);
-    if let Some(Action::Nearby { bind, peer }) = &cli.command {
+    if let Some(Action::Nearby {
+        bind,
+        peer,
+        no_discovery,
+    }) = &cli.command
+    {
         if cli.json {
             return Err(fail(
                 2,
@@ -462,11 +470,13 @@ fn run(mut cli: Cli) -> Result<()> {
                 .into(),
             "--listen".into(),
             bind.to_string(),
-            "--discover".into(),
             "--relay".into(),
             "--chat".into(),
             profile.identity.name.clone(),
         ];
+        if !no_discovery {
+            args.push("--discover".into());
+        }
         for endpoint in peer {
             args.extend(["--peer".into(), endpoint.to_string()]);
         }
