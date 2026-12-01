@@ -135,7 +135,7 @@ public final class AppleInteropPeer {
     /** An out-of-band test driver injects real encrypted messages while the UI is reading history. */
     private static void exerciseReadingPosition(NoiseRecordChannel channel,ReadReceiptCapability readCapability,java.util.Set<String> ownReads,String initialID,ServerSocket control) throws Exception {
         java.util.concurrent.atomic.AtomicReference<String> readProbe=new java.util.concurrent.atomic.AtomicReference<>();
-        java.util.concurrent.atomic.AtomicInteger acknowledgements = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.Set<String> acknowledgements = java.util.concurrent.ConcurrentHashMap.newKeySet();
         Path fileRoot = Files.createTempDirectory("wozai-ui-files-");
         byte[] fileBytes = new byte[3 * TransferLimits.BLOCK_BYTES + 17];
         for (int i = 0; i < fileBytes.length; i++) fileBytes[i] = (byte)(i * 31 + 7);
@@ -159,7 +159,7 @@ public final class AppleInteropPeer {
                     if (frame.type == Frame.PING) { channel.write(ProtocolV4.encode(new Frame(Frame.PONG, "", "", 0))); }
                     else {
                         require(frame.type == Frame.ACK || frame.type == Frame.PONG, "Unexpected UI fixture response");
-                        if (frame.type == Frame.ACK) { acknowledgements.incrementAndGet(); }
+                        if (frame.type == Frame.ACK) { acknowledgements.add(frame.id); }
                     }
                 }
             } catch (Throwable closed) { readFailure.compareAndSet(null, closed); }
@@ -216,22 +216,28 @@ public final class AppleInteropPeer {
                     } else if ("history-200".equals(command) || "history-400".equals(command)) {
                         int target = command.equals("history-200") ? 200 : 400;
                         require(historyCount < target, "History boundary was already passed");
+                        String tailID = null;
                         while (historyCount < target) {
                             historyCount++;
-                            channel.write(ProtocolV4.encode(new Frame(Frame.TEXT, UUID.randomUUID().toString(), "History boundary " + historyCount, ++timestamp)));
+                            tailID = UUID.randomUUID().toString();
+                            channel.write(ProtocolV4.encode(new Frame(Frame.TEXT, tailID, "History boundary " + historyCount, ++timestamp)));
                         }
+                        awaitSaved(tailID, acknowledgements, readFailure);
                     } else if ("populate".equals(command)) {
+                        String tailID = null;
                         for (int index = 0; index < 80; index++) {
-                            channel.write(ProtocolV4.encode(new Frame(Frame.TEXT, UUID.randomUUID().toString(),
+                            tailID = UUID.randomUUID().toString();
+                            channel.write(ProtocolV4.encode(new Frame(Frame.TEXT, tailID,
                                 String.format(java.util.Locale.ROOT, "Reading message %02d\nPreserve this reading position when new messages arrive.", fixtureIndex++), ++timestamp)));
                         }
+                        awaitSaved(tailID, acknowledgements, readFailure);
                         historyCount += 80;
                         System.out.println("UI fixture: sent 80 reading messages; total=" + fixtureIndex);
                     } else if ("append".equals(command)) {
                         historyCount++;
                         channel.write(ProtocolV4.encode(new Frame(Frame.TEXT, UUID.randomUUID().toString(), "A new message while reading history " + (++appended), System.currentTimeMillis())));
                     } else { require("finish".equals(command), "Unknown UI driver command"); }
-                    System.out.println("UI driver: " + command + ", durable ACKs=" + acknowledgements.get());
+                    System.out.println("UI driver: " + command + ", durable ACKs=" + acknowledgements.size());
                     driver.getOutputStream().write("ok\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
                     if ("finish".equals(command)) { return; }
                 }
@@ -240,6 +246,16 @@ public final class AppleInteropPeer {
             files.shutdown().get(5, java.util.concurrent.TimeUnit.SECONDS);
             try (var paths = Files.walk(fileRoot)) { for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path); }
         }
+    }
+
+    private static void awaitSaved(String id, java.util.Set<String> acknowledgements,
+                                   java.util.concurrent.atomic.AtomicReference<Throwable> readFailure) throws Exception {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+        while (!acknowledgements.contains(id) && System.nanoTime() < deadline) {
+            if (readFailure.get() != null) throw new IOException("History UI peer failed", readFailure.get());
+            Thread.sleep(20);
+        }
+        require(acknowledgements.contains(id), "Most recent fixture message did not receive a durable ACK");
     }
 
     private static void require(boolean valid, String message) { if (!valid) throw new AssertionError(message); }

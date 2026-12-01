@@ -17,6 +17,7 @@ struct ChatDetailView: View {
     @Environment(\.scenePhase) private var scenePhase
     #if os(macOS)
     @Environment(\.controlActiveState) private var controlActiveState
+    @State private var conversationOwner = UUID()
     #endif
     @State private var readVisible = Set<String>()
     @State private var readVisibility = ReadVisibility()
@@ -111,7 +112,15 @@ struct ChatDetailView: View {
             }
         }
         .onDisappear { readVisible.removeAll(); readVisibility = ReadVisibility() }
-        #if os(iOS)
+        #if os(macOS)
+        .onChange(of: controlActiveState, initial: true) { _, state in
+            if state == .key { model.showConversation(contact, owner: conversationOwner) }
+        }
+        .onChange(of: contact.remembered) { _, _ in
+            if controlActiveState == .key { model.showConversation(contact, owner: conversationOwner) }
+        }
+        .onDisappear { model.clearViewedConversation(peerID: contact.id, owner: conversationOwner) }
+        #else
         .onAppear { model.showConversation(contact) }
         .onDisappear { model.clearViewedConversation(peerID: contact.id) }
         .onChange(of: contact.remembered) { _, _ in model.showConversation(contact) }
@@ -151,9 +160,12 @@ struct ChatDetailView: View {
                         ContentUnavailableView("No messages yet", systemImage: "bubble.left", description: Text("Send a greeting when the devices are connected."))
                     }
                     let entries = timelineEntries
+                    #if os(macOS)
+                    let calendar = Calendar.current
+                    #endif
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         #if os(macOS)
-                        if index == 0 || !Calendar.current.isDate(entries[index - 1].date, inSameDayAs: entry.date) {
+                        if index == 0 || !calendar.isDate(entries[index - 1].date, inSameDayAs: entry.date) {
                             Text(entry.date, format: .dateTime.year().month().day())
                                 .font(.caption).foregroundStyle(.secondary)
                                 .padding(.top, 4)
@@ -308,7 +320,6 @@ struct ChatDetailView: View {
                         else { Label("Not connected · Draft stays here", systemImage: "wifi.slash") }
                     }.foregroundStyle(.secondary)
                     Spacer(minLength: 8)
-                    #if os(iOS)
                     if model.connectingPeerID == contact.id {
                         Button("Cancel") { model.disconnect() }
                     } else if contact.remembered {
@@ -318,9 +329,6 @@ struct ChatDetailView: View {
                             Button("Enable auto-connect") { model.retryAutomaticConnection(contact) }
                         }
                     } else { Button("Find nearby devices", action: findNearby) }
-                    #else
-                    Button("Find nearby devices", action: findNearby)
-                    #endif
                 }.font(.caption)
             }
             if tooLong {

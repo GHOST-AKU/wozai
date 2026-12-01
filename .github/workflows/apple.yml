@@ -114,12 +114,17 @@ jobs:
       - name: Compile the independent Java peer for a focused UI run
         if: ${{ inputs.screen != 'settings' && (inputs.validation == 'macos-ui' || inputs.validation == 'mobile-ui' || inputs.validation == 'mobile-candidate-ui') }}
         run: bash tools/test-apple-interop.sh --compile-java
-      - name: Exercise native macOS consent, chat and receipts
+      - name: Prepare native macOS UI tests
+        id: macos_prepare
         if: ${{ inputs.validation != 'core-builds' && inputs.validation != 'core-ios' && inputs.validation != 'mobile-ui' && !startsWith(inputs.validation, 'mobile-candidate') }}
         timeout-minutes: 8
-        run: bash tools/test-apple-ui.sh 'platform=macOS' macos
+        run: bash tools/test-apple-ui.sh 'platform=macOS' macos --prepare-only
+      - name: Exercise native macOS consent, chat and receipts
+        if: ${{ !cancelled() && steps.macos_prepare.outcome == 'success' }}
+        timeout-minutes: 8
+        run: bash tools/test-apple-ui.sh 'platform=macOS' macos --test-only
       - name: Verify native macOS read visibility and safety-sheet exclusion
-        if: ${{ inputs.validation != 'core-builds' && inputs.validation != 'core-ios' && inputs.validation != 'mobile-ui' && !startsWith(inputs.validation, 'mobile-candidate') }}
+        if: ${{ !cancelled() && steps.macos_prepare.outcome == 'success' && inputs.screen != 'settings' }}
         timeout-minutes: 8
         env:
           WOZAI_APPLE_READ_UI: 'true'

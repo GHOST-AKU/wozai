@@ -184,6 +184,7 @@ struct PublicMeshView: View {
                     .frame(minHeight: 44)
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22))
                     .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary) }
+                    .accessibilityIdentifier("publicComposer")
                     .accessibilityHint(model.running ? Text("Composes a public message") : Text("Start public reception before sending."))
                 #if os(macOS)
                 Button { NSApp.orderFrontCharacterPalette(nil) } label: {

@@ -262,7 +262,7 @@ private struct MacNavigation: View {
             } detail: {
                 if let contact = model.conversations.first(where: { "chat:" + $0.id == selection }) {
                     ChatDetailView(contact: contact).id(contact.id)
-                } else if selection == "mesh" { PublicMeshView(onPrivate: { selection = "nearby" }) }
+                } else if selection == "mesh" { PublicMeshView() }
                 else { NearbyView() }
             }
             .navigationSplitViewStyle(.balanced)

@@ -231,11 +231,12 @@ final class NativeChatTests: XCTestCase {
         let anotherWindow = NSPredicate { _, _ in app.windows.count == windowCount + 1 }
         expectation(for: anotherWindow, evaluatedWith: app)
         waitForExpectations(timeout: 8)
-        XCTAssertTrue(app.textFields["manualHost"].waitForExistence(timeout: 8))
-        // A scene command in the new Nearby window must not navigate the existing chat window.
-        app.typeKey("n", modifierFlags: [.command, .shift])
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "composer").firstMatch.waitForExistence(timeout: 5))
         let secondWindow = app.windows.firstMatch
+        XCTAssertTrue(secondWindow.textFields["publicComposer"].waitForExistence(timeout: 8))
+        // Open private discovery in the key scene while leaving the first chat open.
+        app.typeKey("n", modifierFlags: [.command, .shift])
+        XCTAssertTrue(secondWindow.textFields["manualHost"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "composer").firstMatch.waitForExistence(timeout: 5))
         javaConversation(in: secondWindow).tap()
         let secondComposer = secondWindow.descendants(matching: .any).matching(identifier: "composer").firstMatch
         XCTAssertTrue(secondComposer.waitForExistence(timeout: 5))
@@ -301,12 +302,12 @@ final class NativeChatTests: XCTestCase {
     #if os(macOS)
     private func verifyExactHistoryBoundaries(_ app: XCUIApplication) throws {
         let timeline = app.scrollViews["messageTimeline"]
-        try drivePeer("history-200")
+        try drivePeer("history-200", timeout: 35)
         let boundary200 = timeline.staticTexts["History boundary 200"]
         XCTAssertTrue(boundary200.waitForExistence(timeout: 10))
         XCTAssertTrue(waitForVisible(boundary200, in: timeline))
         XCTAssertFalse(app.buttons["Earlier messages"].exists, "Exactly 200 messages must not offer an empty older page")
-        try drivePeer("history-400")
+        try drivePeer("history-400", timeout: 35)
         let boundary400 = timeline.staticTexts["History boundary 400"]
         XCTAssertTrue(boundary400.waitForExistence(timeout: 10))
         XCTAssertTrue(waitForVisible(boundary400, in: timeline))
@@ -325,7 +326,7 @@ final class NativeChatTests: XCTestCase {
     #endif
 
     private func verifyReadingPosition(_ app: XCUIApplication, cycle: Int) throws {
-        try drivePeer("populate")
+        try drivePeer("populate", timeout: 35)
         let timeline = app.scrollViews["messageTimeline"]
         let last = timeline.staticTexts[String(format: "Reading message %02d\nPreserve this reading position when new messages arrive.", (cycle + 1) * 80 - 1)]
         XCTAssertTrue(last.waitForExistence(timeout: 10), app.debugDescription)
@@ -439,7 +440,7 @@ final class NativeChatTests: XCTestCase {
         add(evidence)
     }
 
-    private func drivePeer(_ command: String) throws {
+    private func drivePeer(_ command: String, timeout: TimeInterval = 10) throws {
         let connection = NWConnection(host: "127.0.0.1", port: 47832, using: .tcp)
         defer { connection.cancel() }
         let completed = expectation(description: "Java UI peer: " + command)
@@ -460,7 +461,7 @@ final class NativeChatTests: XCTestCase {
             }
         }
         connection.start(queue: DispatchQueue(label: "apple-ui-driver"))
-        wait(for: [completed], timeout: 10)
+        wait(for: [completed], timeout: timeout)
         if let failure {
             let app = XCUIApplication()
             print("Native UI after failed peer command \(command): \(app.debugDescription)")

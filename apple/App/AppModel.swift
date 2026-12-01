@@ -65,6 +65,7 @@ final class AppModel {
     @ObservationIgnored private var bootstrapping = false
     @ObservationIgnored private var foreground = true
     @ObservationIgnored private var viewedConversation: Conversation?
+    @ObservationIgnored private var conversationOwner: UUID?
     @ObservationIgnored private var automaticTask: Task<Void, Never>?
     @ObservationIgnored private var automaticTaskID: UUID?
     @ObservationIgnored private var deferredExpiry: Task<Void, Never>?
@@ -405,7 +406,13 @@ final class AppModel {
         Task { await previous?.stop() }
     }
 
-    func showConversation(_ contact: Conversation) {
+    func showConversation(_ contact: Conversation, owner: UUID? = nil) {
+        if let owner {
+            if let previous = viewedConversation, previous.id != contact.id || previous.root != contact.root {
+                clearViewedConversation()
+            }
+            conversationOwner = owner
+        }
         guard viewedConversation?.id != contact.id || viewedConversation?.root != contact.root ||
               viewedConversation?.remembered != contact.remembered else { return }
         viewedConversation = contact
@@ -415,10 +422,12 @@ final class AppModel {
         scheduleAutomaticConnection()
     }
 
-    func clearViewedConversation(peerID: String? = nil) {
-        guard peerID == nil || viewedConversation?.id == peerID else { return }
+    func clearViewedConversation(peerID: String? = nil, owner: UUID? = nil) {
+        guard owner == nil || conversationOwner == owner,
+              peerID == nil || viewedConversation?.id == peerID else { return }
         let previous = viewedConversation?.id
         viewedConversation = nil
+        conversationOwner = nil
         automaticTask?.cancel(); automaticTask = nil; automaticTaskID = nil
         cancelDeferred()
         if previous != nil, automaticAttempt, connectionState == .connecting, connectingPeerID == previous { disconnect() }

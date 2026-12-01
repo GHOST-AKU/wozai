@@ -98,6 +98,30 @@ struct ManualDisconnectProbe {
             throw ProbeFailure(description: "Refreshed history did not show its durable unconfirmed status")
         }
         print("PASS: manual disconnect refreshes unconfirmed history; immediate reconnect=\(reconnect)")
+        if reconnect {
+            guard let active = model.activePeer, let localRoot = model.identity?.root else {
+                throw ProbeFailure(description: "The reconnected session did not retain verified identities")
+            }
+            try await store.remember(active, localRoot: localRoot)
+            guard let contact = try await store.conversations(localRoot: localRoot).first else {
+                throw ProbeFailure(description: "Remembered chat did not become available")
+            }
+            model.disconnect()
+            model.discoveryEnabled = true
+            let first = UUID(), key = UUID()
+            model.showConversation(contact, owner: first)
+            model.showConversation(contact, owner: key)
+            model.clearViewedConversation(peerID: contact.id, owner: first)
+            model.queueText("Deferred from the key window", to: contact)
+            guard model.hasDeferredSend(to: contact.id) else {
+                throw ProbeFailure(description: "A background window cleared the key window's reconnect target")
+            }
+            model.clearViewedConversation(peerID: contact.id, owner: key)
+            guard !model.hasDeferredSend(to: contact.id) else {
+                throw ProbeFailure(description: "Closing the owning chat left a deferred send armed")
+            }
+            print("PASS: only the owning Mac window clears a deferred private send")
+        }
     }
 
     @MainActor private static func wait(_ message: String, until condition: () async throws -> Bool) async throws {
