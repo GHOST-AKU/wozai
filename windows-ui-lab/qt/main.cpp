@@ -214,7 +214,6 @@ void widgets(Room& room, QWidget& window) {
         for (const auto& item : room.messages()) {
             const auto row = item.toMap();
             auto bubble = new QFrame;
-            bubble->setMaximumWidth(385);
             auto contents = new QVBoxLayout(bubble);
             contents->setContentsMargins(12, 8, 12, 8);
             const bool outgoing = row["kind"] == "outgoing";
@@ -228,6 +227,10 @@ void widgets(Room& room, QWidget& window) {
             auto text = new QLabel(row["body"].toString());
             text->setTextFormat(Qt::PlainText);
             text->setWordWrap(true);
+            const auto textWidth = text->fontMetrics().horizontalAdvance(text->text());
+            const auto estimate = row["kind"] == "image" ? 168 : qBound(123, textWidth + 34, 385);
+            bubble->setFixedWidth(estimate);
+            text->setMinimumHeight(text->heightForWidth(estimate - 24));
             contents->addWidget(text);
             auto time = new QLabel(row["time"].toString());
             time->setTextFormat(Qt::PlainText);

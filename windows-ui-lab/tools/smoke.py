@@ -72,8 +72,9 @@ def capture(window, path):
         if not user.GetWindowRect(window, c.byref(bounds)):
             raise c.WinError(c.get_last_error())
     with ImageGrab.grab(bbox=(bounds.left, bounds.top, bounds.right, bounds.bottom)) as image:
-        if not any(low != high for low, high in image.getextrema()):
-            raise AssertionError("Window screenshot is a flat color")
+        with image.crop((24, 60, image.width - 24, image.height - 60)) as content:
+            if not any(low != high for low, high in content.getextrema()):
+                raise AssertionError("The title bar appeared before the application rendered its content")
         image.save(path)
 
 
@@ -199,7 +200,7 @@ def run(exe, output):
             if window and app.poll() is None:
                 try:
                     capture(window, output / "failure.png")
-                except (OSError, ValueError):
+                except (AssertionError, OSError, ValueError):
                     pass
             raise
         finally:

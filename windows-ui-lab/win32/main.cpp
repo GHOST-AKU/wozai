@@ -13,6 +13,8 @@
 #include <thread>
 #include <vector>
 
+#pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+
 using Microsoft::WRL::ComPtr;
 namespace fs = std::filesystem;
 
@@ -285,9 +287,11 @@ public:
             fill(0, 0, 245, height, sidebar);
             fill(245, 0, 246, height, 0xdfe3eb);
             text(L"我在", 20, 19, 210, 38, 28, ink, true);
-            text(L"林间 · 设计", 29, 150, 198, 30, 17, ink, true);
-            text(L"下午到图书馆吗？", 29, 183, 197, 28, 14, muted);
-            text(L"附近的设备", 29, 232, 198, 30, 16, ink);
+            brush->SetColor(D2D1::ColorF(0xe5ebfa));
+            target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(19, 141, 224, 204), 10, 10), brush.Get());
+            text(L"林间 · 设计", 29, 150, 213, 176, 17, ink, true);
+            text(L"下午到图书馆吗？", 29, 177, 213, 198, 14, muted);
+            text(L"附近的设备", 29, 225, 213, 254, 16, ink);
             text(showingNearby ? L"附近" : L"林间 · 设计", 269, 16, width - 20, 48, 25, ink, true);
             text(showingNearby ? status : L"私聊 · 样例", 269, 53, width - 20, 74, 13, muted);
             fill(246, 80, width, 81, 0xe9ecf3);
@@ -412,6 +416,8 @@ LRESULT CALLBACK dispatch(HWND hwnd, UINT event, WPARAM w, LPARAM l) {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     SetProcessDPIAware();
+    INITCOMMONCONTROLSEX commonControls{sizeof(commonControls), ICC_STANDARD_CLASSES};
+    InitCommonControlsEx(&commonControls);
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
     WNDCLASSW kind{};
     kind.hInstance = instance;

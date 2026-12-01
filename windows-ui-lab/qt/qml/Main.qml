@@ -48,8 +48,8 @@ ApplicationWindow {
                 Label { text: "我在"; color: "#17202f"; font.pixelSize: 29; font.weight: Font.DemiBold }
                 RowLayout {
                     Layout.fillWidth: true
-                    Button { text: "聊天"; Layout.fillWidth: true; onClicked: window.page(false) }
-                    Button { text: "附近"; Layout.fillWidth: true; onClicked: window.page(true) }
+                    Button { text: "聊天"; Layout.fillWidth: true; Layout.preferredHeight: 36; onClicked: window.page(false) }
+                    Button { text: "附近"; Layout.fillWidth: true; Layout.preferredHeight: 36; onClicked: window.page(true) }
                 }
                 Rectangle {
                     radius: 10; color: "#e5ebfa"
@@ -108,9 +108,16 @@ ApplicationWindow {
             }
             RowLayout {
                 Layout.fillWidth: true
-                Button { text: "附件"; onClicked: picker.open() }
-                TextField { id: edit; placeholderText: "说点什么…"; Layout.fillWidth: true; onAccepted: window.sendText() }
-                Button { text: "发送"; highlighted: true; onClicked: window.sendText() }
+                Button { text: "附件"; Layout.preferredWidth: 60; Layout.preferredHeight: 38; onClicked: picker.open() }
+                TextField {
+                    id: edit
+                    placeholderText: "说点什么…"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 38
+                    verticalAlignment: TextInput.AlignVCenter
+                    onAccepted: window.sendText()
+                }
+                Button { text: "发送"; Layout.preferredWidth: 60; Layout.preferredHeight: 38; highlighted: true; onClicked: window.sendText() }
             }
         }
     }

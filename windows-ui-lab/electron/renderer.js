@@ -88,4 +88,9 @@ room.onLine(line => {
     room.observe('received|' + match[2]);
   }
 });
-room.scene().then(rows => { chatRows.push(...rows); render(); });
+room.scene().then(async rows => {
+  chatRows.push(...rows);
+  render();
+  await Promise.allSettled([...history.querySelectorAll('img')].map(image => image.decode()));
+  room.ready();
+});

@@ -76,7 +76,9 @@ app.whenReady().then(() => {
     }
   });
   window.removeMenu();
-  window.once('ready-to-show', () => window.show());
+  const firstPaint = new Promise(resolve => window.once('ready-to-show', resolve));
+  const firstScene = new Promise(resolve => ipcMain.once('scene-ready', resolve));
+  Promise.all([firstPaint, firstScene]).then(() => window.show());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.loadFile(path.join(__dirname, 'index.html'));
