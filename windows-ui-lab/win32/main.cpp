@@ -209,7 +209,6 @@ public:
         MoveWindow(attach, 273, area.bottom - 52, 62, 35, TRUE);
         MoveWindow(composer, 348, area.bottom - 52, std::max(80L, area.right - 447), 35, TRUE);
         MoveWindow(send, area.right - 86, area.bottom - 52, 67, 35, TRUE);
-        if (target) target->Resize(D2D1::SizeU(area.right, area.bottom));
         InvalidateRect(host, nullptr, FALSE);
     }
 
@@ -271,17 +270,20 @@ public:
 
     void paint() {
         PAINTSTRUCT paint{};
-        BeginPaint(host, &paint);
+        const auto dc = BeginPaint(host, &paint);
+        RECT client{};
+        GetClientRect(host, &client);
         if (!target && factory) {
-            if (SUCCEEDED(factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(),
-                          D2D1::HwndRenderTargetProperties(host, D2D1::SizeU(UINT(width), UINT(height))),
-                          target.GetAddressOf()))) {
+            // A render target bound to the paint DC honors the exclusion of native child controls.
+            const auto properties = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+            if (SUCCEEDED(factory->CreateDCRenderTarget(&properties, target.GetAddressOf()))) {
                 target->SetDpi(96, 96);
                 target->CreateSolidColorBrush(D2D1::ColorF(ink), brush.GetAddressOf());
                 if (bitmapSource) target->CreateBitmapFromWicBitmap(bitmapSource.Get(), bitmap.GetAddressOf());
             }
         }
-        if (target && brush) {
+        if (target && brush && SUCCEEDED(target->BindDC(dc, &client))) {
             target->BeginDraw();
             target->Clear(D2D1::ColorF(D2D1::ColorF::White));
             fill(0, 0, 245, height, sidebar);
@@ -377,7 +379,7 @@ private:
     ComPtr<IDWriteFactory> writer;
     ComPtr<IWICImagingFactory> imaging;
     ComPtr<IWICFormatConverter> bitmapSource;
-    ComPtr<ID2D1HwndRenderTarget> target;
+    ComPtr<ID2D1DCRenderTarget> target;
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<ID2D1Bitmap> bitmap;
 };

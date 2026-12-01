@@ -10,15 +10,40 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Check whether the previously tested core still matches the source
+        id: core-source
+        shell: bash
+        run: |
+          core_source=8b1f4547c3fe6093b8aec2876d3b172c30dde9cf
+          if git cat-file -e "$core_source^{commit}" 2>/dev/null &&
+             git diff --quiet "$core_source" HEAD -- . ':!windows-ui-lab/**' ':!.github/workflows/windows-ui-lab.yml'; then
+            echo 'reuse=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        id: reuse-core
+        if: steps.core-source.outputs.reuse == 'true'
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: '46645430068'
+          name: windows-ui-lab-core
+          path: terminal/target/dist
       - uses: dtolnay/rust-toolchain@1.88.0
+        if: steps.reuse-core.outcome != 'success'
       - uses: Swatinem/rust-cache@v2
+        if: steps.reuse-core.outcome != 'success'
         with:
           workspaces: terminal
       - uses: actions/setup-python@v5
+        if: steps.reuse-core.outcome != 'success'
         with:
           python-version: '3.12'
       - run: cargo build --manifest-path terminal/Cargo.toml --locked --release
+        if: steps.reuse-core.outcome != 'success'
       - run: python terminal/tools/package.py
+        if: steps.reuse-core.outcome != 'success'
       - uses: actions/upload-artifact@v4
         with:
           name: windows-ui-lab-core
