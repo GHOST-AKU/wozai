@@ -20,6 +20,8 @@ user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
 user.IsWindowVisible.argtypes = [w.HWND]
 user.GetWindowTextLengthW.argtypes = [w.HWND]
 user.GetWindowRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
+user.GetDlgItem.argtypes = [w.HWND, c.c_int]
+user.GetDlgItem.restype = w.HWND
 user.ShowWindow.argtypes = [w.HWND, c.c_int]
 user.MoveWindow.argtypes = [w.HWND, c.c_int, c.c_int, c.c_int, c.c_int, w.BOOL]
 user.SetForegroundWindow.argtypes = [w.HWND]
@@ -65,17 +67,27 @@ def find_window(pid):
     return hits[0] if hits else None
 
 
-def capture(window, path):
+def capture(window, path, native_buttons=False):
     time.sleep(.45)
     bounds = w.RECT()
     if dwm.DwmGetWindowAttribute(window, 9, c.byref(bounds), c.sizeof(bounds)) != 0:
         if not user.GetWindowRect(window, c.byref(bounds)):
             raise c.WinError(c.get_last_error())
     with ImageGrab.grab(bbox=(bounds.left, bounds.top, bounds.right, bounds.bottom)) as image:
+        image.save(path)
         with image.crop((24, 60, image.width - 24, image.height - 60)) as content:
             if not any(low != high for low, high in content.getextrema()):
                 raise AssertionError("The title bar appeared before the application rendered its content")
-        image.save(path)
+        if native_buttons:
+            for control_id in (1, 2, 3, 4):  # Chats, Nearby, Attach, Send.
+                control = user.GetDlgItem(window, control_id)
+                rect = w.RECT()
+                if not control or not user.GetWindowRect(control, c.byref(rect)):
+                    raise AssertionError(f"Native button {control_id} was not created")
+                with image.crop((rect.left - bounds.left + 5, rect.top - bounds.top + 5,
+                                 rect.right - bounds.left - 5, rect.bottom - bounds.top - 5)) as pixels:
+                    if not any(high - low > 20 for low, high in pixels.getextrema()):
+                        raise AssertionError(f"Direct2D drawing obscured native button {control_id}")
 
 
 def keys(*codes):
@@ -123,7 +135,7 @@ def stop(process, window=None):
             process.wait()
 
 
-def run(exe, output):
+def run(exe, output, native_buttons=False):
     output.mkdir(parents=True, exist_ok=True)
     for name in ("observed.txt", "chat.png", "nearby.png", "failure.png"):
         (output / name).unlink(missing_ok=True)
@@ -174,7 +186,7 @@ def run(exe, output):
                             min(720, user.GetSystemMetrics(1) - 48), True)
             until(lambda: user.SetForegroundWindow(window) or user.GetForegroundWindow() == window,
                   "Could not focus application window", timeout=8)
-            capture(window, output / "chat.png")
+            capture(window, output / "chat.png", native_buttons)
             keys(0x11, 0x32)  # Ctrl+2 brings up Nearby and focuses the composer.
 
             def observations():
@@ -192,7 +204,7 @@ def run(exe, output):
             peer.stdin.flush()
             until(lambda: "received|" + inbound in observations(),
                   "Application did not render the returning text")
-            capture(window, output / "nearby.png")
+            capture(window, output / "nearby.png", native_buttons)
             return {"status": "passed", "visible_window_ms": startup_ms,
                     "outbound_text_and_sender": True, "incoming_text_in_window": True,
                     "mica_request_accepted": "mica-request-accepted" in observations()}

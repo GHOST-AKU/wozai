@@ -426,7 +426,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     kind.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     kind.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
     if (!RegisterClassW(&kind)) { CoUninitialize(); return 2; }
-    auto hwnd = CreateWindowW(kind.lpszClassName, L"我在 · Win32 / Direct2D", WS_OVERLAPPEDWINDOW,
+    auto hwnd = CreateWindowW(kind.lpszClassName, L"我在 · Win32 / Direct2D", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                               CW_USEDEFAULT, CW_USEDEFAULT, 1080, 720, nullptr, nullptr, instance, nullptr);
     if (!hwnd) { CoUninitialize(); return 3; }
     ShowWindow(hwnd, show);

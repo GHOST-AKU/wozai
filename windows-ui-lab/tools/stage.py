@@ -111,7 +111,7 @@ def main():
                         installed_bytes=directory_bytes(stage), sha256=digest(archive_path))
         portable["under_30mb"] = max(portable["download_bytes"], portable["installed_bytes"]) <= LIMIT
         save()
-        report["smoke"] = smoke.run(stage / "WozaiUiLab.exe", output)
+        report["smoke"] = smoke.run(stage / "WozaiUiLab.exe", output, native_buttons=args.variant == "win32")
         portable["included"] = portable["under_30mb"] and eligible
         if args.iscc:
             with tempfile_installer(args.iscc, stage, output, name) as (installer, installed):
