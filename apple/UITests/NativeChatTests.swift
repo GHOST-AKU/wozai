@@ -8,18 +8,37 @@ final class NativeChatTests: XCTestCase {
     #if os(macOS)
     override func setUp() {
         super.setUp()
-        addUIInterruptionMonitor(withDescription: "NearbyIM macOS network permissions") { dialog in
-            let text = dialog.staticTexts.allElementsBoundByIndex.map { element in
-                (element.value as? String ?? "") + " " + element.label
-            }.joined(separator: " ").lowercased()
-            guard text.contains("nearbyim"),
-                  ["local network", "bluetooth", "incoming network connections", "devices on your network"].contains(where: text.contains)
-            else { return false }
-            for label in ["Allow", "OK"] {
-                let confirm = dialog.buttons[label].firstMatch
-                if confirm.exists { confirm.click(); return true }
+        addUIInterruptionMonitor(withDescription: "NearbyIM macOS network permissions", handler: Self.allowNetworkPermission)
+    }
+
+    private static func allowNetworkPermission(_ dialog: XCUIElement) -> Bool {
+        let text = dialog.staticTexts.allElementsBoundByIndex.map { element in
+            (element.value as? String ?? "") + " " + element.label
+        }.joined(separator: " ").lowercased()
+        guard text.contains("nearbyim"),
+              ["local network", "bluetooth", "incoming network connections", "devices on your network"].contains(where: text.contains)
+        else { return false }
+        for label in ["Allow", "OK"] {
+            let confirm = dialog.buttons[label].firstMatch
+            if confirm.exists { confirm.click(); return true }
+        }
+        return false
+    }
+
+    private func handleLaunchPermissions(_ app: XCUIApplication) {
+        let system = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter")
+        let prompt = system.descendants(matching: .any).matching(identifier: "alert").firstMatch
+        // The prompt can disable the app even when it does not overlap the sidebar action.
+        for _ in 0..<3 {
+            guard prompt.waitForExistence(timeout: 2) else { break }
+            guard Self.allowNetworkPermission(prompt) else {
+                print("Unhandled macOS system prompt: \(prompt.debugDescription)")
+                break
             }
-            return false
+        }
+        let window = app.windows.firstMatch
+        if window.exists && !window.isEnabled {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).click()
         }
     }
     #endif
@@ -119,6 +138,9 @@ final class NativeChatTests: XCTestCase {
     }
 
     private func openManualConnection(_ app: XCUIApplication) {
+        #if os(macOS)
+        handleLaunchPermissions(app)
+        #endif
         if app.textFields["manualHost"].isHittable { return }
         #if os(macOS)
         let devices = app.descendants(matching: .any).matching(identifier: "nearbyDestination").firstMatch
