@@ -63,3 +63,39 @@ jobs:
           name: windows-ui-lab-${{ matrix.variant }}
           path: windows-ui-lab/out/result/
           if-no-files-found: warn
+  native:
+    needs: core
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [win32, qt-widgets, qt-quick, electron]
+    env:
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: jurplel/install-qt-action@v4
+        if: startsWith(matrix.variant, 'qt-')
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+          cache: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-ui-lab-core
+          path: windows-ui-lab/out/core
+      - run: python -m pip install Pillow==12.0.0
+      - run: windows-ui-lab/tools/build-native.ps1 -Variant $env:VARIANT -Output windows-ui-lab/out/build
+      - name: Measure packages and verify two-way Mesh text through the Windows UI
+        run: |
+          $core = (Get-Item windows-ui-lab/out/core/*.zip).FullName
+          python windows-ui-lab/tools/stage.py $env:VARIANT windows-ui-lab/out/build $core windows-ui-lab/out/result
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-ui-lab-${{ matrix.variant }}
+          path: windows-ui-lab/out/result/
+          if-no-files-found: warn
