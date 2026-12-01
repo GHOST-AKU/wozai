@@ -5,6 +5,17 @@ import shutil
 import sys
 import xml.etree.ElementTree as xml
 
+licenses = Path(__file__).resolve().parents[1] / "notices"
+known_mit = {
+    "MaterialDesignColors": "MaterialDesignInXamlToolkit.txt",
+    "MaterialDesignThemes": "MaterialDesignInXamlToolkit.txt",
+    "Microsoft.Xaml.Behaviors.Wpf": "XamlBehaviorsWpf.txt",
+    "System.Buffers": "dotnet-maintenance-packages.txt",
+    "System.Memory": "dotnet-maintenance-packages.txt",
+    "System.Numerics.Vectors": "dotnet-maintenance-packages.txt",
+    "System.Runtime.CompilerServices.Unsafe": "dotnet-maintenance-packages.txt",
+}
+
 assets, output = map(Path, sys.argv[1:])
 project = json.loads(assets.read_text("utf-8-sig"))
 notices = []
@@ -25,6 +36,8 @@ for name, details in sorted(project["libraries"].items()):
     candidates = {metadata}
     if license_entry is not None and license_entry.get("type") == "file":
         candidates.add(path / license_hint)
+    elif license_hint == "MIT" and package_id in known_mit:
+        candidates.add(licenses / known_mit[package_id])
     candidates.update(file for file in path.iterdir() if file.is_file() and
                       file.name.lower().startswith(("license", "notice", "thirdparty", "copying")))
     for file in candidates:

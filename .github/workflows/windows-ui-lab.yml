@@ -83,6 +83,7 @@ jobs:
           version: '6.8.3'
           arch: win64_msvc2022_64
           cache: true
+          setup-python: false
       - uses: actions/download-artifact@v4
         with:
           name: windows-ui-lab-core
