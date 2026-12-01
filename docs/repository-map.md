@@ -8,6 +8,7 @@
 | `app-next/` | Kotlin/Compose Android 客户端，Gradle `sharedJava` 从原核心生成同源编译输入；独立应用沙箱和身份 |
 | `desktop/` | Java Desktop 客户端、平台原生蓝牙桥接与打包；也是 Windows Next 的私聊内核来源 |
 | `windows-next/` | WinUI 3 C# 界面、JSONL Java bridge、Windows 公共 Mesh 适配和独立测试/打包工具 |
+| `windows-ui-lab/` | Windows 特别预览的界面实验、统一场景、包体对比及回环测试 |
 | `apple/` | Swift/SwiftUI iOS/iPadOS/macOS App、WozaiCore、Xcode 项目、Swift Package 与测试；Draft 功能以对应分支为准 |
 | `terminal/` | 独立 Rust NIM4 TUI/CLI、自己的 Cargo.lock/测试与许可文件 |
 | `mesh/` | 独立 Rust 公共 Mesh Core/CLI、原生 radio/probe、隔离实验、evidence 和依赖许可；自己的 Cargo.lock，与终端不是同一个 crate |

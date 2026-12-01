@@ -24,3 +24,42 @@ jobs:
           name: windows-ui-lab-core
           path: terminal/target/dist/*.zip*
           if-no-files-found: error
+  managed:
+    needs: core
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [wpf48, wpf-ui, wpf-mica, wpf-material, wpf-net10, winforms, avalonia-aot]
+    env:
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-ui-lab-core
+          path: windows-ui-lab/out/core
+      - run: python -m pip install Pillow==12.0.0
+      - run: windows-ui-lab/tools/build-managed.ps1 -Variant $env:VARIANT -Output windows-ui-lab/out/build
+      - name: Measure packages and verify two-way Mesh text through the Windows UI
+        run: |
+          $core = (Get-Item windows-ui-lab/out/core/*.zip).FullName
+          $arguments = @()
+          if ($env:VARIANT -eq 'wpf48') {
+            $iscc = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
+            if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress }
+            $arguments += @('--iscc', $iscc)
+          }
+          python windows-ui-lab/tools/stage.py $env:VARIANT windows-ui-lab/out/build $core windows-ui-lab/out/result @arguments
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-ui-lab-${{ matrix.variant }}
+          path: windows-ui-lab/out/result/
+          if-no-files-found: warn
