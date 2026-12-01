@@ -68,6 +68,7 @@ app.whenReady().then(() => {
   window = new BrowserWindow({
     width: 1080, height: 720, minWidth: 800, minHeight: 525,
     title: '我在 · Electron',
+    show: false,
     backgroundColor: '#ffffff',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -75,6 +76,7 @@ app.whenReady().then(() => {
     }
   });
   window.removeMenu();
+  window.once('ready-to-show', () => window.show());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.loadFile(path.join(__dirname, 'index.html'));
