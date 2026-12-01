@@ -206,14 +206,15 @@ void widgets(Room& room, QWidget& window) {
     auto refresh = [=, &room] {
         heading->setText(room.heading());
         status->setText(room.status());
-        auto history = new QWidget;
+        auto history = new QWidget(scroll);
         history->setStyleSheet("background:white;");
         auto rows = new QVBoxLayout(history);
         rows->setContentsMargins(0, 10, 0, 10);
         rows->setSpacing(9);
         for (const auto& item : room.messages()) {
             const auto row = item.toMap();
-            auto bubble = new QFrame;
+            auto bubble = new QFrame(history);
+            bubble->setFixedWidth(385);
             auto contents = new QVBoxLayout(bubble);
             contents->setContentsMargins(12, 8, 12, 8);
             const bool outgoing = row["kind"] == "outgoing";
@@ -224,13 +225,11 @@ void widgets(Room& room, QWidget& window) {
                 preview->setPixmap(QPixmap(room.asset("wozai.png")).scaled(92, 92, Qt::KeepAspectRatio, Qt::SmoothTransformation));
                 contents->addWidget(preview);
             }
-            auto text = new QLabel(row["body"].toString());
+            auto text = new QLabel(row["body"].toString(), bubble);
             text->setTextFormat(Qt::PlainText);
             text->setWordWrap(true);
-            const auto textWidth = text->fontMetrics().horizontalAdvance(text->text());
-            const auto estimate = row["kind"] == "image" ? 168 : qBound(123, textWidth + 34, 385);
-            bubble->setFixedWidth(estimate);
-            text->setMinimumHeight(text->heightForWidth(estimate - 24));
+            text->ensurePolished();
+            text->setMinimumHeight(text->heightForWidth(361));
             contents->addWidget(text);
             auto time = new QLabel(row["time"].toString());
             time->setTextFormat(Qt::PlainText);

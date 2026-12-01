@@ -286,7 +286,7 @@ public:
             target->Clear(D2D1::ColorF(D2D1::ColorF::White));
             fill(0, 0, 245, height, sidebar);
             fill(245, 0, 246, height, 0xdfe3eb);
-            text(L"我在", 20, 19, 210, 38, 28, ink, true);
+            text(L"我在", 20, 19, 210, 65, 28, ink, true);
             brush->SetColor(D2D1::ColorF(0xe5ebfa));
             target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(19, 141, 224, 204), 10, 10), brush.Get());
             text(L"林间 · 设计", 29, 150, 213, 176, 17, ink, true);
