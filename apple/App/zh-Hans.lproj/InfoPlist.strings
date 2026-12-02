@@ -3,4 +3,4 @@
 
 "NSCameraUsageDescription" = "扫描对方设备的身份二维码，核对完整安全码。相机图像仅在本机处理。";
 
-"NSBluetoothAlwaysUsageDescription" = "我在使用蓝牙发现附近公共 Mesh 节点并交换公共消息。公共消息不提供端到端加密。";
+"NSBluetoothAlwaysUsageDescription" = "我在使用蓝牙进行加密私聊，以及你开启后附近设备可以阅读的公共聊天。";
