@@ -19,11 +19,17 @@ enum AppAccent: String, CaseIterable, Identifiable {
         case .orange: return "Orange"
         }
     }
-    // Preset tint roles match Android Next. System accent follows the native platform.
+    // Preset tint roles match Android Next.
     func color(_ scheme: ColorScheme) -> Color {
         let rgb: UInt32
         switch self {
-        case .system: return .accentColor
+        case .system:
+            #if os(iOS)
+            // Resolve the app's default accent independently of the active preset's tint.
+            return Color("AccentColor")
+            #else
+            return .accentColor
+            #endif
         case .purple: rgb = scheme == .dark ? 0xD8BFFF : 0x624398
         case .blue: rgb = scheme == .dark ? 0xAAC9FF : 0x185BAA
         case .teal: rgb = scheme == .dark ? 0x85D6C8 : 0x006B61
@@ -45,7 +51,9 @@ extension EnvironmentValues {
 @MainActor
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    #if os(macOS)
     @Environment(\.colorScheme) private var colorScheme
+    #endif
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("accent") private var accent = AppAccent.purple
     @State private var name = ""
@@ -56,16 +64,28 @@ struct SettingsView: View {
                 #if os(iOS)
                 ProfileAvatarRow()
                 #endif
-                TextField("Device name", text: $name).disabled(model.busy)
-                Button("Save name") { model.updateNickname(name) }.disabled(model.busy || name == model.nickname)
+                HStack(spacing: 12) {
+                    #if os(iOS)
+                    Image(systemName: "person.text.rectangle").foregroundStyle(.secondary).accessibilityHidden(true)
+                    #endif
+                    TextField("Device name", text: $name).disabled(model.busy)
+                }
+                Button { model.updateNickname(name) } label: {
+                    SettingsLabel("Save name", systemImage: "checkmark.circle")
+                }.disabled(model.busy || name == model.nickname)
                 if model.busy { Text("Disconnect before changing the device name.").font(.caption).foregroundStyle(.secondary) }
             }
             Section("Appearance") {
-                Picker("Theme", selection: $appearance) {
+                Picker(selection: $appearance) {
                     Text("System").tag("system")
                     Text("Light").tag("light")
                     Text("Dark").tag("dark")
+                } label: {
+                    SettingsLabel("Theme", systemImage: "circle.lefthalf.filled")
                 }
+                #if os(iOS)
+                AccentColorSetting(selection: $accent)
+                #else
                 Picker("Accent color", selection: $accent) {
                     ForEach(AppAccent.allCases) { swatch in
                         Label { Text(swatch.title) } icon: {
@@ -73,11 +93,16 @@ struct SettingsView: View {
                         }.tag(swatch)
                     }
                 }
+                #endif
             }
             ReceiveFolderSettings()
             Section {
-                Toggle("Read receipts", isOn: Binding(get: { model.readReceiptsEnabled }, set: { value in Task { await model.setReadReceiptsEnabled(value) } })).disabled(model.readSettingSaving)
-                NavigationLink("Privacy and security") {
+                Toggle(isOn: Binding(get: { model.readReceiptsEnabled }, set: { value in
+                    Task { await model.setReadReceiptsEnabled(value) }
+                })) {
+                    SettingsLabel("Read receipts", systemImage: "checkmark.bubble")
+                }.disabled(model.readSettingSaving)
+                NavigationLink {
                     Form {
                         Section("Read receipts") {
                             Text("Read receipts are exchanged only when both people enable them. Turning this off stops new read receipts; previously confirmed receipts remain.")
@@ -88,6 +113,8 @@ struct SettingsView: View {
                         }
                     }
                     .navigationTitle("Privacy and security")
+                } label: {
+                    SettingsLabel("Privacy and security", systemImage: "lock.shield")
                 }
             } header: {
                 Text("Privacy")
@@ -108,7 +135,11 @@ struct SettingsView: View {
                         }
                         .navigationTitle("Device identity")
                     } label: {
-                        LabeledContent("Device identity") { Text(String(identity.fingerprint.prefix(12))).font(.caption.monospaced()) }
+                        LabeledContent {
+                            Text(String(identity.fingerprint.prefix(12))).font(.caption.monospaced())
+                        } label: {
+                            SettingsLabel("Device identity", systemImage: "person.badge.key")
+                        }
                     }
                 }
             }
@@ -117,8 +148,12 @@ struct SettingsView: View {
                     Form {
                         LabeledContent("NearbyIM", value: Bundle.main.object(forInfoDictionaryKey: "WOZAI_VERSION") as? String
                                        ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
-                        Link("Source code", destination: URL(string: "https://github.com/GHOST-AKU/wozai")!)
-                        Link("License", destination: URL(string: "https://github.com/GHOST-AKU/wozai/blob/main/LICENSE")!)
+                        Link(destination: URL(string: "https://github.com/GHOST-AKU/wozai")!) {
+                            SettingsLabel("Source code", systemImage: "chevron.left.forwardslash.chevron.right")
+                        }
+                        Link(destination: URL(string: "https://github.com/GHOST-AKU/wozai/blob/main/LICENSE")!) {
+                            SettingsLabel("License", systemImage: "doc.text")
+                        }
                         ShareLink(item: model.networkDiagnostics) { Label("Share connection diagnostics", systemImage: "square.and.arrow.up") }
                     }.navigationTitle("About")
                 } label: { Label("About", systemImage: "info.circle") }
@@ -129,14 +164,84 @@ struct SettingsView: View {
         #if os(iOS)
         .modifier(SettingsScrollEdge())
         .modifier(PrivateRequestInset())
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .mobileRootTitle("Settings")
+        #else
         .navigationTitle("Settings")
+        #endif
         .onAppear { name = model.nickname }
     }
 }
 
+private struct SettingsLabel: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+
+    init(_ title: LocalizedStringKey, systemImage: String) {
+        self.title = title
+        self.systemImage = systemImage
+    }
+
+    var body: some View {
+        #if os(iOS)
+        Label(title, systemImage: systemImage)
+        #else
+        Text(title)
+        #endif
+    }
+}
+
 #if os(iOS)
+private struct AccentColorSetting: View {
+    @Binding var selection: AppAccent
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.wozaiAccent) private var accent
+
+    var body: some View {
+        NavigationLink {
+            List(AppAccent.allCases) { swatch in
+                Button { selection = swatch } label: {
+                    HStack(spacing: 12) {
+                        colorPreview(swatch)
+                        Text(swatch.title)
+                        Spacer()
+                        if selection == swatch {
+                            Image(systemName: "checkmark")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(accent)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selection == swatch ? .isSelected : [])
+            }
+            .listStyle(.insetGrouped)
+            .modifier(PrivateRequestInset())
+            .navigationTitle("Accent color")
+            .navigationBarTitleDisplayMode(.inline)
+        } label: {
+            LabeledContent {
+                HStack(spacing: 6) {
+                    colorPreview(selection)
+                    Text(selection.title)
+                }
+            } label: {
+                Label("Accent color", systemImage: "paintpalette")
+            }
+        }
+    }
+
+    private func colorPreview(_ swatch: AppAccent) -> some View {
+        Circle()
+            .fill(swatch.color(colorScheme))
+            .frame(width: 18, height: 18)
+            .overlay { Circle().strokeBorder(.primary.opacity(0.12)) }
+            .accessibilityHidden(true)
+    }
+}
+
 @MainActor
 private struct ProfileAvatarRow: View {
     @Environment(AppModel.self) private var model
@@ -185,7 +290,7 @@ private struct ProfileAvatarRow: View {
             Button("OK", role: .cancel) {}
         }
         if model.profileAvatar != nil {
-            Button("Use default avatar") {
+            Button("Use default avatar", systemImage: "person.crop.circle") {
                 do {
                     try MobileProfileAvatar.remove()
                     model.profileAvatar = nil

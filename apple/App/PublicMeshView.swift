@@ -57,10 +57,11 @@ struct PublicMeshView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
-        .navigationTitle("Nearby")
         #if os(iOS)
         .modifier(PrivateRequestInset())
-        .navigationBarTitleDisplayMode(.inline)
+        .mobileRootTitle("Nearby")
+        #else
+        .navigationTitle("Nearby")
         #endif
         .toolbar {
             if let onPrivate {
