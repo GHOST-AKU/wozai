@@ -266,6 +266,8 @@ export component ChatWindow inherits Window {
                 height: 58px;
                 padding-left: 18px;
                 padding-right: 18px;
+                padding-top: 11px;
+                padding-bottom: 11px;
                 spacing: 9px;
                 Text { text: "我在"; color: ChatColors.ink; font-size: 22px; font-weight: 700; width: 65px; vertical-alignment: center; }
                 Button { width: 66px; height: 35px; text: "聊天"; primary: !root.nearby; clicked => { root.page(false); } }
@@ -309,6 +311,8 @@ export component ChatWindow inherits Window {
                         height: 59px;
                         padding-left: 19px;
                         padding-right: 17px;
+                        padding-top: 12px;
+                        padding-bottom: 12px;
                         spacing: 10px;
                         if root.compact && !root.nearby: Button {
                             width: 58px;
@@ -330,9 +334,13 @@ export component ChatWindow inherits Window {
                             width: parent.width;
                             height: parent.height;
                             horizontal-scrollbar-policy: always-off;
-                            scrolled => {
+                            private property <length> previous-position: 0px;
+                            changed content-y => {
                                 if (root.at-end) { root.new-message-hint = false; }
-                                if (root.probe && !root.nearby && !root.at-end) { root.scroll-observed(); }
+                                if (root.probe && !root.nearby && self.content-y > previous-position && !root.at-end) {
+                                    root.scroll-observed();
+                                }
+                                previous-position = self.content-y;
                             }
                             for line in root.messages: MessageRow {
                                 width: timeline.visible-width;

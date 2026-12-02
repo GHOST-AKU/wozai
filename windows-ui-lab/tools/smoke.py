@@ -238,9 +238,11 @@ def exercise_chat(window, output, observations):
     if not user.ClientToScreen(window, c.byref(position)):
         raise c.WinError(c.get_last_error())
     user.SetCursorPos(position.x, position.y)
+    previous_checks = observations().count("history-scrolled")
     started = time.perf_counter()
     user.mouse_event(0x0800, 0, 0, 360, 0)
-    until(lambda: "history-scrolled" in observations(), "Mouse wheel did not scroll the long history")
+    until(lambda: observations().count("history-scrolled") > previous_checks,
+          "Mouse wheel did not scroll the long history")
     observed_scroll_ms = round((time.perf_counter() - started) * 1000)
 
     keys(0x11, 0x44)  # Ctrl+D switches theme.
