@@ -61,6 +61,20 @@ jobs:
         run: |
           $core = (Get-Item windows-ui-lab/out/core/*.zip).FullName
           python windows-ui-lab/tools/stage.py $env:VARIANT windows-ui-lab/out/build $core windows-ui-lab/out/result
+      - name: Report size and interaction results
+        if: always()
+        run: |
+          $path = 'windows-ui-lab/out/result/report.json'
+          if (Test-Path $path) {
+            $report = Get-Content $path -Raw | ConvertFrom-Json
+            $size = "ZIP $($report.portable.download_bytes) bytes; unpacked $($report.portable.installed_bytes) bytes"
+            $result = "Smoke $($report.smoke.status); history $($report.smoke.history_rows); wheel $($report.smoke.wheel_observed_ms_poll_50ms) ms (50 ms poll)"
+            "::notice title=$env:VARIANT preview::$size. $result."
+            "### $env:VARIANT" >> $env:GITHUB_STEP_SUMMARY
+            "" >> $env:GITHUB_STEP_SUMMARY
+            "- $size" >> $env:GITHUB_STEP_SUMMARY
+            "- $result" >> $env:GITHUB_STEP_SUMMARY
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

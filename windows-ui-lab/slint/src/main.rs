@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::mpsc::{self, Receiver, SyncSender},
+    thread::JoinHandle,
     time::Duration,
 };
 
@@ -37,8 +38,9 @@ struct ConversationState {
 }
 
 struct MeshRoom {
-    commands: SyncSender<Value>,
-    events: Receiver<Value>,
+    commands: Option<SyncSender<Value>>,
+    events: Option<Receiver<Value>>,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl MeshRoom {
@@ -52,7 +54,7 @@ impl MeshRoom {
             .filter(|address| address.ip().is_loopback())
             .into_iter()
             .collect();
-        std::thread::Builder::new().name("nearby-mesh".into()).spawn(move || {
+        let worker = std::thread::Builder::new().name("nearby-mesh".into()).spawn(move || {
             let options = runtime::Options {
                 state: profile.path().to_owned(),
                 listen: ([127, 0, 0, 1], 0).into(),
@@ -72,7 +74,18 @@ impl MeshRoom {
                 let _ = output.send(json!({"event": "stopped"}));
             }
         })?;
-        Ok(Self { commands, events })
+        Ok(Self { commands: Some(commands), events: Some(events), worker: Some(worker) })
+    }
+}
+
+impl Drop for MeshRoom {
+    fn drop(&mut self) {
+        // Close both channels before joining so a full event queue cannot block shutdown.
+        drop(self.events.take());
+        drop(self.commands.take());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -206,8 +219,8 @@ impl ConversationState {
         if !self.ready || self.pending.is_some() {
             return;
         }
-        let Some(room) = &self.room else { return };
-        if room.commands.try_send(json!({
+        let Some(commands) = self.room.as_ref().and_then(|room| room.commands.as_ref()) else { return };
+        if commands.try_send(json!({
             "cmd": "send", "nickname": NICKNAME, "text": text, "ttl": 60, "hops": 4, "request": "ui"
         })).is_ok() {
             self.pending = Some(value);
@@ -233,7 +246,7 @@ impl ConversationState {
 
     fn poll(&mut self, window: &ChatWindow) {
         for _ in 0..24 {
-            let event = self.room.as_ref().map(|room| room.events.try_recv());
+            let event = self.room.as_ref().and_then(|room| room.events.as_ref()).map(Receiver::try_recv);
             let event = match event {
                 Some(Ok(event)) => event,
                 Some(Err(mpsc::TryRecvError::Disconnected)) => json!({"event":"stopped"}),
@@ -417,6 +430,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    window.run()?;
+    let result = window.run();
+    timer.stop();
+    state.borrow_mut().room.take();
+    result?;
     Ok(())
 }

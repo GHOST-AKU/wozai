@@ -87,7 +87,7 @@ component MessageRow inherits Rectangle {
     private property <bool> picture: message.kind == "image";
     private property <bool> file: message.kind == "file";
     private property <bool> attachment: picture || file;
-    private property <length> bubble-width: min(parent.width - 42px, 370px);
+    private property <length> bubble-width: min(root.width - 42px, 370px);
     private property <length> body-width: min(bubble-width, max(54px, min(400, message.body.character-count) * 13px + 24px));
     private property <length> row-content-height: 18px + 20px * min(9, max(1, ceil(message.body.character-count * 13px / max(body-width - 25px, 12px))));
 
@@ -258,6 +258,10 @@ export component ChatWindow inherits Window {
         forward-focus: composer;
         key-pressed(event) => { root.keys(event) }
         VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
             HorizontalLayout {
                 height: 58px;
                 padding-left: 18px;
@@ -275,7 +279,6 @@ export component ChatWindow inherits Window {
                 Rectangle {
                     width: root.show-threads ? (root.compact ? 220px : 280px) : 0px;
                     visible: root.show-threads;
-                    min-width: 0px;
                     clip: true;
                     background: ChatColors.sidebar;
                     VerticalLayout {
