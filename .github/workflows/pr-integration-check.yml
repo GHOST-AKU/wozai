@@ -1,0 +1,121 @@
+name: Verify WoZai PR integration
+on:
+  push:
+    branches: ['integration/verify-pr*']
+permissions:
+  contents: read
+concurrency:
+  group: integrate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    if: github.ref_name == 'integration/verify-pr110'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - run: python3 tools/version.py --check
+      - run: sh tools/test-core.sh && sh tools/test-trust.sh
+      - run: ./gradlew --no-daemon :app:compileDebugJavaWithJavac
+  mesh:
+    if: github.ref_name == 'integration/verify-pr103'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mesh
+      - run: |
+          cargo fmt --manifest-path mesh/Cargo.toml --check
+          cargo clippy --manifest-path mesh/Cargo.toml --locked --all-targets -- -D warnings
+          cargo test --manifest-path mesh/Cargo.toml --locked
+          cargo build --manifest-path mesh/Cargo.toml --release --locked
+          python3 mesh/tools/lab.py --output mesh/target/integration-tcp.json
+        env:
+          MESH_BINARY: ${{ github.workspace }}/mesh/target/release/mesh-lab
+  terminal:
+    if: github.ref_name == 'integration/verify-pr103'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: terminal
+      - run: bash terminal/tools/test-interop.sh
+  apple:
+    if: github.ref_name == 'integration/verify-pr103' || github.ref_name == 'integration/verify-pr111' || github.ref_name == 'integration/verify-pr108'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mesh/apple-bridge -> ../target/apple-native
+      - run: bash tools/build-apple-mesh.sh
+      - name: Verify embedded Core and Apple/Java interoperability
+        if: github.ref_name != 'integration/verify-pr108'
+        run: |
+          python3 tools/version.py --check
+          python3 tools/validate-apple-localizations.py
+          bash tools/test-apple-lifecycle.sh
+          bash tools/test-apple-interop.sh
+          xcodebuild -project apple/NearbyIM.xcodeproj -scheme NearbyIM -destination 'generic/platform=iOS' -configuration Release -derivedDataPath apple/DeviceBuild CODE_SIGNING_ALLOWED=NO build
+      - name: iPhone timeline and keyboard regression
+        if: github.ref_name == 'integration/verify-pr111'
+        timeout-minutes: 20
+        run: |
+          udid=$(python3 - <<'PY'
+          import json,subprocess
+          devices=json.loads(subprocess.check_output(["xcrun","simctl","list","devices","available","--json"]))["devices"]
+          print(next(d["udid"] for runtime, vals in devices.items() if ".iOS-" in runtime for d in vals if d["name"].startswith("iPhone")))
+          PY
+          )
+          bash tools/test-apple-ui.sh "platform=iOS Simulator,id=$udid" iphone
+      - uses: actions/setup-dotnet@v4
+        if: github.ref_name == 'integration/verify-pr108'
+        with:
+          dotnet-version: '8.0.x'
+      - name: Private GATT carrier interoperability (simulated ATT)
+        if: github.ref_name == 'integration/verify-pr108'
+        run: bash tools/test-apple-interop.sh && bash tools/test-ble-private-interop.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-integration-test-logs
+          path: build/apple-ui/*.log
+          if-no-files-found: ignore
+  windows:
+    if: github.ref_name == 'integration/verify-pr108'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - run: ./windows-next/tools/build.ps1 -Test
+      - run: ./windows-next/tools/capture.ps1
