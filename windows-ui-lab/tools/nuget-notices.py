@@ -7,6 +7,7 @@ import xml.etree.ElementTree as xml
 
 licenses = Path(__file__).resolve().parents[1] / "notices"
 known_mit = {
+    "HandyControl": "HandyControl.txt",
     "MaterialDesignColors": "MaterialDesignInXamlToolkit.txt",
     "MaterialDesignThemes": "MaterialDesignInXamlToolkit.txt",
     "Microsoft.Xaml.Behaviors.Wpf": "XamlBehaviorsWpf.txt",

@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('wpf48','wpf-ui','wpf-mica','wpf-material','wpf-net10','winforms','avalonia-aot')][string]$Variant,
+    [Parameter(Mandatory)][ValidateSet('wpf48','wpf-ui','wpf-mica','wpf-material','wpf-net10','winforms','avalonia-aot','handycontrol')][string]$Variant,
     [Parameter(Mandatory)][string]$Output
 )
 $ErrorActionPreference = 'Stop'
@@ -17,6 +17,7 @@ switch ($Variant) {
     }
     'winforms' { $project = Join-Path $lab 'winforms/FormsLab.csproj' }
     'avalonia-aot' { $project = Join-Path $lab 'avalonia/AvaloniaLab.csproj' }
+    'handycontrol' { $project = Join-Path $lab 'handy/ChatLab.csproj' }
 }
 
 dotnet publish $project -c Release -o $outputPath @arguments

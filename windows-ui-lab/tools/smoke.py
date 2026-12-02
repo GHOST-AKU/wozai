@@ -20,6 +20,10 @@ user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
 user.IsWindowVisible.argtypes = [w.HWND]
 user.GetWindowTextLengthW.argtypes = [w.HWND]
 user.GetWindowRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
+user.GetClientRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
+user.ClientToScreen.argtypes = [w.HWND, c.POINTER(w.POINT)]
+user.SetCursorPos.argtypes = [c.c_int, c.c_int]
+user.mouse_event.argtypes = [w.DWORD, w.DWORD, w.DWORD, w.DWORD, c.c_size_t]
 user.GetDlgItem.argtypes = [w.HWND, c.c_int]
 user.GetDlgItem.restype = w.HWND
 user.ShowWindow.argtypes = [w.HWND, c.c_int]
@@ -135,9 +139,9 @@ def stop(process, window=None):
             process.wait()
 
 
-def run(exe, output, native_buttons=False):
+def run(exe, output, native_buttons=False, chat_preview=False, peer_exe=None):
     output.mkdir(parents=True, exist_ok=True)
-    for name in ("observed.txt", "chat.png", "nearby.png", "failure.png"):
+    for name in ("observed.txt", "chat.png", "chat-dark.png", "compact.png", "nearby.png", "failure.png"):
         (output / name).unlink(missing_ok=True)
     user.SetProcessDPIAware()
     outbound, inbound = "同一界面场景 · 发出", "回环节点 · 收到"
@@ -145,7 +149,7 @@ def run(exe, output, native_buttons=False):
             (output / "peer.log").open("wb") as log, \
             (output / "window.log").open("wb") as app_log:
         peer = subprocess.Popen(
-            [str(exe.parent / "core" / "nearbyim.exe"), "--profile", profile,
+            [str(peer_exe or (exe.parent / "core" / "nearbyim.exe")), "--profile", profile,
              "--name", "Loopback peer", "nearby", "--bind", "127.0.0.1:0", "--no-discovery"],
             text=True, encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -186,13 +190,17 @@ def run(exe, output, native_buttons=False):
                             min(720, user.GetSystemMetrics(1) - 48), True)
             until(lambda: user.SetForegroundWindow(window) or user.GetForegroundWindow() == window,
                   "Could not focus application window", timeout=8)
-            capture(window, output / "chat.png", native_buttons)
-            keys(0x11, 0x32)  # Ctrl+2 brings up Nearby and focuses the composer.
 
             def observations():
                 path = output / "observed.txt"
                 return path.read_text("utf-8").splitlines() if path.exists() else []
 
+            if chat_preview:
+                until(lambda: "chat-ready|1287" in observations(), "Long history did not load")
+            capture(window, output / "chat.png", native_buttons)
+
+            extra = exercise_chat(window, output, observations) if chat_preview else {}
+            keys(0x11, 0x32)  # Ctrl+2 brings up Nearby and focuses the composer.
             until(lambda: "ready" in observations(), "Nearby did not open a real loopback listener")
             clipboard(outbound)
             keys(0x11, 0x56)
@@ -207,7 +215,7 @@ def run(exe, output, native_buttons=False):
             capture(window, output / "nearby.png", native_buttons)
             return {"status": "passed", "visible_window_ms": startup_ms,
                     "outbound_text_and_sender": True, "incoming_text_in_window": True,
-                    "mica_request_accepted": "mica-request-accepted" in observations()}
+                    "mica_request_accepted": "mica-request-accepted" in observations(), **extra}
         except Exception:
             if window and app.poll() is None:
                 try:
@@ -220,3 +228,27 @@ def run(exe, output, native_buttons=False):
                 stop(app, window)
             stop(peer)
             reader.join(timeout=5)
+
+
+def exercise_chat(window, output, observations):
+    rect = w.RECT()
+    if not user.GetClientRect(window, c.byref(rect)):
+        raise c.WinError(c.get_last_error())
+    position = w.POINT(rect.right * 2 // 3, rect.bottom // 2)
+    if not user.ClientToScreen(window, c.byref(position)):
+        raise c.WinError(c.get_last_error())
+    user.SetCursorPos(position.x, position.y)
+    started = time.perf_counter()
+    user.mouse_event(0x0800, 0, 0, 360, 0)
+    until(lambda: "history-scrolled" in observations(), "Mouse wheel did not scroll the long history")
+    observed_scroll_ms = round((time.perf_counter() - started) * 1000)
+
+    keys(0x11, 0x44)  # Ctrl+D switches theme.
+    until(lambda: "theme-dark" in observations(), "Dark theme shortcut did not take effect")
+    capture(window, output / "chat-dark.png")
+    user.MoveWindow(window, 16, 16, 640, min(660, user.GetSystemMetrics(1) - 48), True)
+    until(lambda: "sidebar-compact" in observations(), "Narrow window did not switch sidebar layout")
+    capture(window, output / "compact.png")
+    return {"history_rows": 1287, "wheel_scroll_observed": True,
+            "wheel_observed_ms_poll_50ms": observed_scroll_ms,
+            "dark_theme": True, "compact_layout": True}

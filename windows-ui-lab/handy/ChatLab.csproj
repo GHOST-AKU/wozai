@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>WozaiUiLab</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../shared/Room.cs" Link="Room.cs" />
+    <PackageReference Include="HandyControl" Version="3.5.1" />
+  </ItemGroup>
+</Project>

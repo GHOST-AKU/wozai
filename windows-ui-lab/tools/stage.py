@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import zipfile
 
 import smoke
+from chat_scene import write_scene
 
 LAB = Path(__file__).resolve().parents[1]
 ROOT = LAB.parent
@@ -28,7 +29,10 @@ VARIANTS = {
     "qt-widgets": ("Qt and MSVC redistributables, bundled", False),
     "qt-quick": ("Qt, QML, and MSVC redistributables, bundled", False),
     "electron": ("Chromium and Node.js, bundled", False),
+    "handycontrol": (".NET Framework 4.8 (Windows); HandyControl 3.5.1", True),
+    "slint": ("Slint 1.19.1 software renderer; embedded Rust Mesh", True),
 }
+CHAT_VARIANTS = {"handycontrol", "slint"}
 
 
 def digest(path):
@@ -45,6 +49,28 @@ def archive(directory, output):
         for file in sorted(directory.rglob("*")):
             if file.is_file():
                 bundle.write(file, f"{directory.name}/{file.relative_to(directory).as_posix()}")
+
+
+@contextmanager
+def extract_terminal(archive_path, stage, embedded):
+    with TemporaryDirectory(prefix="wozai-ui-peer-core-") as temporary:
+        core = Path(temporary) if embedded else stage / "core"
+        with zipfile.ZipFile(archive_path) as supplied:
+            for item in supplied.infolist():
+                # This is the exact Terminal artifact from this repository.
+                if item.is_dir():
+                    continue
+                parts = item.filename.split("/")[1:]
+                if not parts or any(part in ("", ".", "..") or ":" in part or "\\" in part for part in parts):
+                    raise ValueError("Unexpected path in Terminal package")
+                destination = core.joinpath(*parts)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with supplied.open(item) as source, destination.open("wb") as dest:
+                    shutil.copyfileobj(source, dest)
+        info = json.loads((core / "BUILD_INFO.json").read_text("utf-8"))
+        if info["executable_sha256"] != digest(core / "nearbyim.exe"):
+            raise AssertionError("Terminal executable differs from build manifest")
+        yield core, info
 
 
 def main():
@@ -69,29 +95,24 @@ def main():
     assets.mkdir()
     shutil.copy2(LAB / "shared" / "scene.txt", assets)
     shutil.copy2(ROOT / "apple/App/Assets.xcassets/AppIcon.appiconset/icon-128.png", assets / "wozai.png")
-    core = stage / "core"
-    with zipfile.ZipFile(args.core) as supplied:
-        for item in supplied.infolist():
-            # The input is the exact build artifact from this repository. Keep its own attributions.
-            if item.is_dir():
-                continue
-            parts = item.filename.split("/")[1:]
-            if not parts or any(part in ("", ".", "..") or ":" in part or "\\" in part for part in parts):
-                raise ValueError("Unexpected path in Terminal package")
-            destination = core.joinpath(*parts)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            with supplied.open(item) as source, destination.open("wb") as dest:
-                shutil.copyfileobj(source, dest)
-    info = json.loads((core / "BUILD_INFO.json").read_text("utf-8"))
-    if info["executable_sha256"] != digest(core / "nearbyim.exe"):
-        raise AssertionError("Core executable differs from build manifest")
+    if args.variant in CHAT_VARIANTS:
+        write_scene(assets)
+    embedded = args.variant == "slint"
+    with extract_terminal(args.core, stage, embedded) as (core, info):
+        validate_package(args, output, name, stage, archive_path, core, info, embedded)
 
+
+def validate_package(args, output, name, stage, archive_path, core, info, embedded):
     runtime, eligible = VARIANTS[args.variant]
+    source_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     report = {
         "variant": args.variant,
-        "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-        "core_commit": info["git_commit"], "core_sha256": info["executable_sha256"],
-        "core_installed_bytes": directory_bytes(core), "windows_runner": platform.platform(),
+        "source_commit": source_commit,
+        "core_commit": source_commit if embedded else info["git_commit"],
+        "core_sha256": None if embedded else info["executable_sha256"],
+        "core_installed_bytes": None if embedded else directory_bytes(core),
+        "mesh_embedded": embedded, "test_peer_commit": info["git_commit"],
+        "test_peer_sha256": info["executable_sha256"], "windows_runner": platform.platform(),
         "runtime": runtime, "portable": {}, "smoke": {"status": "not run"},
     }
 
@@ -111,8 +132,14 @@ def main():
                         installed_bytes=directory_bytes(stage), sha256=digest(archive_path))
         portable["under_30mb"] = max(portable["download_bytes"], portable["installed_bytes"]) <= LIMIT
         save()
-        report["smoke"] = smoke.run(stage / "WozaiUiLab.exe", output, native_buttons=args.variant == "win32")
+        extended = args.variant in CHAT_VARIANTS
+        report["smoke"] = smoke.run(stage / "WozaiUiLab.exe", output,
+                                    native_buttons=args.variant == "win32",
+                                    chat_preview=extended, peer_exe=core / "nearbyim.exe")
         portable["included"] = portable["under_30mb"] and eligible
+        if extended:
+            # Keep a working test build for inspection even when it misses the size target.
+            portable["available_for_testing"] = True
         if args.iscc:
             with tempfile_installer(args.iscc, stage, output, name) as (installer, installed):
                 report["installer"] = {
@@ -131,7 +158,7 @@ def main():
         raise
     finally:
         save()
-        if not report["portable"].get("included"):
+        if not (report["portable"].get("included") or report["portable"].get("available_for_testing")):
             archive_path.unlink(missing_ok=True)
         if not report.get("installer", {}).get("included"):
             (output / f"{name}-Setup.exe").unlink(missing_ok=True)

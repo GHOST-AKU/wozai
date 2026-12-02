@@ -1,0 +1,428 @@
+import { Button, LineEdit, ListView, Palette } from "std-widgets.slint";
+
+export struct ChatLine {
+    kind: string,
+    author: string,
+    body: string,
+    stamp: string,
+    path: string,
+    photo: image,
+}
+
+export struct ChatThread {
+    key: int,
+    initial: string,
+    title: string,
+    summary: string,
+    stamp: string,
+}
+
+global ChatColors {
+    in-out property <bool> dark: false;
+    out property <brush> canvas: dark ? #18181b : #ffffff;
+    out property <brush> sidebar: dark ? #202024 : #f7f7f8;
+    out property <brush> surface: dark ? #29292e : #f1f1f3;
+    out property <brush> line: dark ? #34343a : #e7e7eb;
+    out property <color> ink: dark ? #f2f1f5 : #202026;
+    out property <color> muted: dark ? #b0afbb : #63636d;
+    out property <color> accent: dark ? #cbb7ff : #6342b3;
+    out property <brush> accent-soft: dark ? #392b5c : #efe7ff;
+}
+
+component Rule inherits Rectangle {
+    height: 1px;
+    background: ChatColors.line;
+}
+
+component ThreadRow inherits Rectangle {
+    in property <ChatThread> thread;
+    in property <bool> selected;
+    callback activate();
+
+    height: 59px;
+    border-radius: 9px;
+    background: selected ? ChatColors.accent-soft : mouse.has-hover ? ChatColors.surface : transparent;
+    accessible-role: button;
+    accessible-label: thread.title;
+    accessible-action-default => { activate(); }
+
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 9px;
+        Rectangle {
+            width: 38px;
+            height: 38px;
+            border-radius: 13px;
+            background: selected ? ChatColors.canvas : ChatColors.accent-soft;
+            Text {
+                text: thread.initial;
+                color: ChatColors.accent;
+                font-size: 15px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: thread.title; color: ChatColors.ink; font-size: 14px; font-weight: 600; overflow: elide; horizontal-stretch: 1; }
+                Text { text: thread.stamp; color: ChatColors.muted; font-size: 11px; }
+            }
+            Text { text: thread.summary; color: ChatColors.muted; font-size: 12px; overflow: elide; }
+        }
+    }
+    mouse := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { activate(); }
+    }
+}
+
+component MessageRow inherits Rectangle {
+    in property <ChatLine> message;
+    callback open(ChatLine);
+    private property <bool> outgoing: message.kind == "outgoing" || message.author == "我";
+    private property <bool> picture: message.kind == "image";
+    private property <bool> file: message.kind == "file";
+    private property <bool> attachment: picture || file;
+    private property <length> bubble-width: min(parent.width - 42px, 370px);
+    private property <length> body-width: min(bubble-width, max(54px, min(400, message.body.character-count) * 13px + 24px));
+    private property <length> row-content-height: 18px + 20px * min(9, max(1, ceil(message.body.character-count * 13px / max(body-width - 25px, 12px))));
+
+    height: message.kind == "date" ? 42px : (picture ? 157px : (file ? 67px : row-content-height))
+              + (message.author == "" ? 0px : 17px) + 23px;
+    accessible-role: list-item;
+    accessible-label: message.author == "" ? message.body : message.author + " " + message.body;
+
+    if message.kind == "date": Text {
+        text: message.body;
+        color: ChatColors.muted;
+        font-size: 12px;
+        font-weight: 600;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    if message.kind != "date": VerticalLayout {
+        x: outgoing ? parent.width - self.width - 19px : 19px;
+        width: attachment ? min(bubble-width, 216px) : body-width;
+        y: 2px;
+        height: parent.height - 5px;
+        spacing: 4px;
+
+        if message.author != "": Text {
+            height: 13px;
+            text: message.author;
+            font-size: 11px;
+            color: ChatColors.muted;
+        }
+        Rectangle {
+            background: outgoing ? ChatColors.accent-soft : ChatColors.surface;
+            border-radius: 12px;
+            clip: true;
+            vertical-stretch: 1;
+
+            if !attachment: Text {
+                x: 12px;
+                width: parent.width - 24px;
+                y: 7px;
+                height: parent.height - 14px;
+                text: message.body;
+                color: ChatColors.ink;
+                font-size: 14px;
+                wrap: word-wrap;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            if attachment: VerticalLayout {
+                if picture: Rectangle {
+                    height: 110px;
+                    background: ChatColors.accent-soft;
+                    Image {
+                        source: message.photo;
+                        image-fit: contain;
+                        x: 18px;
+                        y: 11px;
+                        width: parent.width - 36px;
+                        height: parent.height - 22px;
+                    }
+                }
+                VerticalLayout {
+                    padding: 9px;
+                    spacing: 4px;
+                    alignment: center;
+                    Text { text: message.body; color: ChatColors.ink; font-size: 13px; font-weight: 600; overflow: elide; }
+                    Text { text: picture ? "打开图片" : "本机文件"; color: ChatColors.muted; font-size: 11px; }
+                }
+            }
+            if attachment: TouchArea {
+                accessible-role: button;
+                accessible-label: message.body;
+                accessible-action-default => { root.open(message); }
+                mouse-cursor: pointer;
+                clicked => { root.open(message); }
+            }
+        }
+        Text {
+            height: 14px;
+            text: message.stamp;
+            color: ChatColors.muted;
+            font-size: 11px;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+export component ChatWindow inherits Window {
+    title: "我在 · Slint";
+    preferred-width: 1080px;
+    preferred-height: 720px;
+    min-width: 540px;
+    min-height: 475px;
+    background: ChatColors.canvas;
+    default-font-size: 14px;
+
+    in property <[ChatThread]> threads;
+    in property <[ChatLine]> messages;
+    in property <string> thread-title;
+    in property <string> status;
+    in property <int> active-thread;
+    in property <bool> nearby;
+    in-out property <string> draft <=> composer.text;
+    in-out property <bool> dark <=> ChatColors.dark;
+    in property <bool> probe;
+    out property <bool> at-end: timeline.content-height + timeline.content-y - timeline.visible-height < 38px;
+
+    private property <bool> compact: self.width < 760px;
+    private property <bool> show-compact-threads: false;
+    private property <bool> show-threads: !nearby && (!compact || show-compact-threads);
+    private property <bool> new-message-hint: false;
+    private property <bool> show-preview: false;
+    private property <ChatLine> preview;
+
+    callback page(bool);
+    callback choose-thread(int);
+    callback search(string);
+    callback send(string);
+    callback attach();
+    callback scroll-observed();
+    callback theme-changed(bool);
+    callback preview-opened();
+    callback sidebar-mode(bool);
+
+    changed dark => {
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+        theme-changed(dark);
+    }
+    changed compact => { sidebar-mode(compact); }
+    init => { Palette.color-scheme = ColorScheme.light; }
+
+    public function jump-latest() {
+        if (messages.length > 0) {
+            timeline.ensure-row-visible(messages.length - 1, ScrollBehavior.instant);
+        }
+        new-message-hint = false;
+    }
+
+    public function suggest-latest() { new-message-hint = true; }
+
+    public function focus-conversation() {
+        show-compact-threads = false;
+        composer.focus();
+    }
+
+    function keys(event: KeyEvent) -> EventResult {
+        if (event.text == Key.Escape && show-preview) {
+            show-preview = false;
+            composer.focus();
+            return accept;
+        }
+        if (event.modifiers.control) {
+            if (event.text == "1") { page(false); return accept; }
+            if (event.text == "2") { page(true); return accept; }
+            if ((event.text == "d" || event.text == "D")) { dark = !dark; return accept; }
+            if ((event.text == "f" || event.text == "F")) {
+                if (nearby) { page(false); }
+                show-compact-threads = true;
+                search-field.focus();
+                return accept;
+            }
+        }
+        return reject;
+    }
+
+    focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        forward-focus: composer;
+        key-pressed(event) => { root.keys(event) }
+        VerticalLayout {
+            HorizontalLayout {
+                height: 58px;
+                padding-left: 18px;
+                padding-right: 18px;
+                spacing: 9px;
+                Text { text: "我在"; color: ChatColors.ink; font-size: 22px; font-weight: 700; width: 65px; vertical-alignment: center; }
+                Button { width: 66px; height: 35px; text: "聊天"; primary: !root.nearby; clicked => { root.page(false); } }
+                Button { width: 66px; height: 35px; text: "附近"; primary: root.nearby; clicked => { root.page(true); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { width: 63px; height: 35px; text: root.dark ? "浅色" : "深色"; clicked => { root.dark = !root.dark; } }
+            }
+            Rule {}
+            HorizontalLayout {
+                vertical-stretch: 1;
+                Rectangle {
+                    width: root.show-threads ? (root.compact ? 220px : 280px) : 0px;
+                    visible: root.show-threads;
+                    min-width: 0px;
+                    clip: true;
+                    background: ChatColors.sidebar;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+                        search-field := LineEdit {
+                            height: 38px;
+                            placeholder-text: "搜索聊天";
+                            edited(text) => { root.search(text); }
+                        }
+                        Text { text: "最近聊天"; color: ChatColors.muted; font-size: 13px; height: 20px; vertical-alignment: center; }
+                        ListView {
+                            vertical-stretch: 1;
+                            horizontal-scrollbar-policy: always-off;
+                            for card in root.threads: ThreadRow {
+                                thread: card;
+                                selected: card.key == root.active-thread;
+                                activate => { root.choose-thread(card.key); }
+                            }
+                        }
+                        Text { text: "Slint · 界面预览"; color: ChatColors.muted; font-size: 11px; height: 17px; }
+                    }
+                }
+                Rectangle { width: root.show-threads ? 1px : 0px; background: ChatColors.line; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        height: 59px;
+                        padding-left: 19px;
+                        padding-right: 17px;
+                        spacing: 10px;
+                        if root.compact && !root.nearby: Button {
+                            width: 58px;
+                            height: 34px;
+                            text: "会话";
+                            clicked => { root.show-compact-threads = !root.show-compact-threads; }
+                        }
+                        VerticalLayout {
+                            spacing: 4px;
+                            alignment: center;
+                            Text { text: root.thread-title; color: ChatColors.ink; font-size: 17px; font-weight: 600; }
+                            Text { text: root.status; color: ChatColors.muted; font-size: 12px; overflow: elide; }
+                        }
+                    }
+                    Rule {}
+                    Rectangle {
+                        vertical-stretch: 1;
+                        timeline := ListView {
+                            width: parent.width;
+                            height: parent.height;
+                            horizontal-scrollbar-policy: always-off;
+                            scrolled => {
+                                if (root.at-end) { root.new-message-hint = false; }
+                                if (root.probe && !root.nearby && !root.at-end) { root.scroll-observed(); }
+                            }
+                            for line in root.messages: MessageRow {
+                                width: timeline.visible-width;
+                                message: line;
+                                open(content) => {
+                                    root.preview = content;
+                                    root.show-preview = true;
+                                    close-preview.focus();
+                                    root.preview-opened();
+                                }
+                            }
+                        }
+                        if root.new-message-hint || (!root.at-end && root.messages.length > 0): Button {
+                            x: max(0px, parent.width - self.width - 15px);
+                            y: max(0px, parent.height - self.height - 12px);
+                            height: 33px;
+                            text: "↓ 最新消息";
+                            primary: true;
+                            clicked => { root.jump-latest(); }
+                        }
+                    }
+                    Rule {}
+                    HorizontalLayout {
+                        height: 58px;
+                        padding: 10px;
+                        padding-left: 15px;
+                        padding-right: 15px;
+                        spacing: 8px;
+                        if !root.nearby: Button {
+                            text: "＋";
+                            width: 39px;
+                            height: 36px;
+                            accessible-label: "添加附件";
+                            clicked => { root.attach(); }
+                        }
+                        composer := LineEdit {
+                            height: 36px;
+                            placeholder-text: "说点什么…";
+                            horizontal-stretch: 1;
+                            accepted(text) => { root.send(text); }
+                        }
+                        Button {
+                            text: "发送";
+                            primary: true;
+                            width: 66px;
+                            height: 36px;
+                            clicked => { root.send(composer.text); }
+                        }
+                    }
+                }
+            }
+        }
+        overlay := Rectangle {
+            visible: root.show-preview;
+            width: parent.width;
+            height: parent.height;
+            background: #0008;
+            TouchArea {
+                clicked => { root.show-preview = false; composer.focus(); }
+            }
+            Rectangle {
+                width: min(parent.width - 56px, 640px);
+                height: root.preview.kind == "image" ? min(parent.height - 64px, 490px) : 185px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: ChatColors.canvas;
+                border-radius: 15px;
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        height: 35px;
+                        spacing: 10px;
+                        Text { text: root.preview.body; color: ChatColors.ink; font-weight: 600; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                        close-preview := Button {
+                            text: "关闭";
+                            clicked => { root.show-preview = false; composer.focus(); }
+                        }
+                    }
+                    if root.preview.kind == "image": Rectangle {
+                        background: ChatColors.sidebar;
+                        vertical-stretch: 1;
+                        Image { source: root.preview.photo; image-fit: contain; x: 12px; y: 12px; width: parent.width - 24px; height: parent.height - 24px; }
+                    }
+                    if root.preview.kind == "file": Text {
+                        text: "本机文件\n" + root.preview.path;
+                        color: ChatColors.muted;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        vertical-stretch: 1;
+                    }
+                }
+            }
+        }
+    }
+}

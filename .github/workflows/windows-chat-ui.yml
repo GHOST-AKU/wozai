@@ -1,0 +1,69 @@
+name: Windows chat UI previews
+
+on:
+  push:
+    branches: [experiment/windows-chat-ui]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  preview:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [handycontrol, slint]
+    env:
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify the previously built Terminal peer matches the lab core sources
+        shell: bash
+        run: git diff --exit-code 8b1f4547c3fe6093b8aec2876d3b172c30dde9cf HEAD -- terminal mesh
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '46646696125'
+          name: windows-ui-lab-core
+          path: windows-ui-lab/out/core
+      - uses: actions/setup-dotnet@v4
+        if: matrix.variant == 'handycontrol'
+        with:
+          dotnet-version: '10.0.x'
+      - uses: dtolnay/rust-toolchain@master
+        if: matrix.variant == 'slint'
+        with:
+          toolchain: '1.100.1'
+      - uses: Swatinem/rust-cache@v2
+        if: matrix.variant == 'slint'
+        with:
+          workspaces: windows-ui-lab/slint
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow==12.0.0
+      - name: Build HandyControl on .NET Framework 4.8
+        if: matrix.variant == 'handycontrol'
+        run: windows-ui-lab/tools/build-managed.ps1 -Variant handycontrol -Output windows-ui-lab/out/build
+      - name: Build Slint with the in-process Rust Mesh core
+        if: matrix.variant == 'slint'
+        run: |
+          $manifest = 'windows-ui-lab/slint/Cargo.toml'
+          cargo build --manifest-path $manifest --locked --release
+          New-Item -Type Directory windows-ui-lab/out/build
+          Copy-Item windows-ui-lab/slint/target/release/WozaiUiLab.exe windows-ui-lab/out/build/
+          python windows-ui-lab/tools/rust-notices.py $manifest windows-ui-lab/out/build
+      - name: Measure and exercise the Windows chat window
+        run: |
+          $core = (Get-Item windows-ui-lab/out/core/*.zip).FullName
+          python windows-ui-lab/tools/stage.py $env:VARIANT windows-ui-lab/out/build $core windows-ui-lab/out/result
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-chat-ui-${{ matrix.variant }}
+          path: windows-ui-lab/out/result/
+          if-no-files-found: warn
