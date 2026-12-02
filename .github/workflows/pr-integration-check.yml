@@ -1,0 +1,38 @@
+name: Verify the WoZai iPhone regression on a fresh simulator
+on:
+  push:
+    branches: ['integration/verify-pr111-iphone']
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mesh/apple-bridge -> ../target/apple-native
+      - run: bash tools/build-apple-mesh.sh
+      - run: bash tools/test-apple-interop.sh --compile-java
+      - name: Reproduce on a disposable iPhone simulator
+        run: |
+          udid=$(python3 - <<'PY'
+          import json,subprocess
+          devices=json.loads(subprocess.check_output(["xcrun","simctl","list","devices","available","--json"]))["devices"]
+          runtime, template=next((r,d) for r,ds in devices.items() if ".iOS-" in r for d in ds if d["name"].startswith("iPhone"))
+          print(subprocess.check_output(["xcrun","simctl","create","WoZai integration iPhone",template["deviceTypeIdentifier"],runtime],text=True).strip())
+          PY
+          )
+          WOZAI_APPLE_UI_TRACE=true bash tools/test-apple-ui.sh "platform=iOS Simulator,id=$udid" iphone
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-iphone-integration-logs
+          path: build/apple-ui/*.log
+          if-no-files-found: ignore
