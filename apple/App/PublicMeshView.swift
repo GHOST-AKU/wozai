@@ -28,20 +28,22 @@ struct PublicMeshView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            #if os(iOS)
-            HStack {
-                networkStatus
-                Spacer(minLength: 8)
-                if model.failed {
-                    Button("Try again") { model.resume() }
+            Group {
+                #if os(iOS)
+                HStack {
+                    networkStatus
+                    Spacer(minLength: 8)
+                    if model.failed {
+                        Button("Try again") { model.resume() }
+                    }
                 }
+                #else
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { networkStatus; Spacer(minLength: 8); receptionButton }
+                    VStack(alignment: .leading, spacing: 8) { networkStatus; receptionButton }
+                }
+                #endif
             }
-            #else
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { networkStatus; Spacer(minLength: 8); receptionButton }
-                VStack(alignment: .leading, spacing: 8) { networkStatus; receptionButton }
-            }
-            #endif
             .frame(maxWidth: 760)
             .padding(.horizontal, 16).padding(.vertical, 8)
             Divider()
