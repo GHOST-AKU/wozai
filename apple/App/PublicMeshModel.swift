@@ -28,7 +28,9 @@ final class PublicMeshModel {
     private var pending:[String:String]=[:]
     @ObservationIgnored private var pendingOrder:[String]=[]
     @ObservationIgnored private var events:[String]=[]
+    #if os(macOS)
     var receptionEnabled = UserDefaults.standard.bool(forKey: "public-mesh-reception-v1")
+    #endif
     var coreAvailable: Bool { EmbeddedMeshCore.available }
     var canSend:Bool { running && !draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && draft.utf8.count<=2048 && pending.isEmpty }
     var status:String {
@@ -40,12 +42,14 @@ final class PublicMeshModel {
         if radioCode == "ble_unavailable" { return String(localized:"Bluetooth is unavailable or turned off.") }
         return String(localized:"Looking for nearby devices…")
     }
+    #if os(macOS)
     func enableReception() {
         guard coreAvailable else { return }
         receptionEnabled = true
         UserDefaults.standard.set(true, forKey: "public-mesh-reception-v1")
         start()
     }
+    #endif
     private func start() {
         guard coreAvailable, !running, !starting else { return }
         starting=true;failed=false;sendFailed=false;relay=false;radioCode="";let token=UUID();generation=token
@@ -80,6 +84,15 @@ final class PublicMeshModel {
         switch event.event {
         case "ready":
             guard let port=event.loopbackPort else { failure(token:token);return }
+            #if os(iOS)
+            do {
+                guard let core else { failure(token: token); return }
+                try core.command(["cmd": "relay", "enabled": true])
+            } catch {
+                failure(token: token)
+                return
+            }
+            #endif
             starting=false;running=true
             let adapter=BluetoothMeshRadio(corePort:port) { [weak self] code in
                 Task { @MainActor in guard let self,self.generation==token else { return };self.radioCode=code }
@@ -108,11 +121,13 @@ final class PublicMeshModel {
         if messages.count>200 { messages.removeFirst(messages.count-200) }
     }
     private func failure(token:UUID) { guard generation==token else { return };endRun();failed=true }
+    #if os(macOS)
     func stop() {
         receptionEnabled = false
         UserDefaults.standard.removeObject(forKey: "public-mesh-reception-v1")
         endRun()
     }
+    #endif
     private func endRun() {
         generation=UUID();radio?.stop();radio=nil
         let engine=core,task=reader;reader=nil;core=nil;task?.cancel()
@@ -122,16 +137,24 @@ final class PublicMeshModel {
         for index in messages.indices where messages[index].own && ["queued","handed"].contains(messages[index].state) { messages[index].state="stopped" }
     }
     func suspend() { endRun() }
-    func resume() { if receptionEnabled { start() } }
+    func resume() {
+        #if os(iOS)
+        start()
+        #else
+        if receptionEnabled { start() }
+        #endif
+    }
     func send() {
         guard canSend,let core else { return }
         let id=UUID().uuidString;pending[id]=draft;pendingOrder.append(id);sendFailed=false
         do { try core.command(["cmd":"send","text":draft,"ttl":600,"hops":4,"request":id]) }
         catch { pending.removeValue(forKey:id);pendingOrder.removeAll { $0==id };sendFailed=true }
     }
+    #if os(macOS)
     func setRelay(_ enabled:Bool) {
         do { try core?.command(["cmd":"relay","enabled":enabled]) } catch { failed=true }
     }
+    #endif
     func diagnostics()->String {
         let value:[String:Any]=["schema":"nearby-mesh-apple-v1","system":ProcessInfo.processInfo.operatingSystemVersionString,
             "cpu_cores":ProcessInfo.processInfo.processorCount,"physical_memory_bytes":ProcessInfo.processInfo.physicalMemory,

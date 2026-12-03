@@ -131,8 +131,13 @@ final class AppModel {
             })
             initialized = true
             startupError = nil
+            #if os(iOS)
+            setDiscovery(true)
+            setBluetooth(true)
+            #else
             setDiscovery(UserDefaults.standard.bool(forKey: "private-lan-reception"))
             setBluetooth(UserDefaults.standard.bool(forKey: "private-bluetooth-reception"))
+            #endif
             await refreshConversations()
         } catch { startupError = error.localizedDescription }
     }

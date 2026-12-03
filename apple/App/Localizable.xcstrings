@@ -6869,6 +6869,40 @@
         }
       }
     },
+    "The latest 200 public messages stay only until the app quits.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The latest 200 public messages stay only until the app quits."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近 200 条公共消息仅保留到应用退出。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近 200 則公開訊息僅保留至 App 結束。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最新の公開メッセージ200件は、アプリを終了するまで保持されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 공개 메시지 200개는 앱을 종료할 때까지만 보관됩니다."
+          }
+        }
+      }
+    },
     "Temporary history": {
       "localizations": {
         "en": {

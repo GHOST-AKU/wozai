@@ -17,7 +17,9 @@ private struct MeshReport: FileDocument {
 struct PublicMeshView: View {
     @Environment(PublicMeshModel.self) private var model
     @Environment(\.wozaiAccent) private var accent
+    #if os(macOS)
     @State private var consent = false
+    #endif
     @State private var options = false
     @State private var exporting = false
     @State private var report = MeshReport(text: "")
@@ -26,10 +28,20 @@ struct PublicMeshView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            #if os(iOS)
+            HStack {
+                networkStatus
+                Spacer(minLength: 8)
+                if model.failed {
+                    Button("Try again") { model.resume() }
+                }
+            }
+            #else
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { networkStatus; Spacer(minLength: 8); receptionButton }
                 VStack(alignment: .leading, spacing: 8) { networkStatus; receptionButton }
             }
+            #endif
             .frame(maxWidth: 760)
             .padding(.horizontal, 16).padding(.vertical, 8)
             Divider()
@@ -74,21 +86,29 @@ struct PublicMeshView: View {
                 Button("Nearby options", systemImage: "ellipsis.circle") { options = true }
             }
         }
+        #if os(macOS)
         .confirmationDialog("Start public reception?", isPresented: $consent, titleVisibility: .visible) {
             Button("Start reception") { model.enableReception() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Nearby devices and relays can read these messages. Public messages are not end-to-end encrypted. Reception resumes when you reopen the app. The latest 200 messages stay only until the app quits.")
         }
+        #endif
         .sheet(isPresented: $options) {
             NavigationStack {
                 Form {
+                    #if os(macOS)
                     Section {
                         Toggle("Relay public messages", isOn: Binding(get: { model.relay }, set: { model.setRelay($0) }))
                             .disabled(!model.running)
                     } footer: { Text("Relay passes public messages between nearby devices. It starts off every time.") }
+                    #endif
                     Section("Temporary history") {
+                        #if os(iOS)
+                        Text("The latest 200 public messages stay only until the app quits.")
+                        #else
                         Text("The latest 200 public messages are kept in this app session. Stopping reception preserves them until the app quits.")
+                        #endif
                     }
                     Section("Public messages") {
                         Text("Nearby devices and relays can read your messages. A device passing on a message does not confirm who received it.")
@@ -134,6 +154,7 @@ struct PublicMeshView: View {
         .font(.subheadline)
     }
 
+    #if os(macOS)
     @ViewBuilder private var receptionButton: some View {
         if model.receptionEnabled {
             Button("Stop public reception") { model.stop() }
@@ -142,6 +163,7 @@ struct PublicMeshView: View {
                 .buttonStyle(.bordered).disabled(!model.coreAvailable)
         }
     }
+    #endif
 
     private var composer: some View {
         @Bindable var model = model
@@ -157,7 +179,11 @@ struct PublicMeshView: View {
                     .frame(minHeight: 44)
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22))
                     .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary) }
+                    #if os(iOS)
+                    .accessibilityHint(model.running ? Text("Composes a public message") : Text(verbatim: model.status))
+                    #else
                     .accessibilityHint(model.running ? Text("Composes a public message") : Text("Start public reception before sending."))
+                    #endif
                 Button { model.send() } label: {
                     Label("Send", systemImage: "arrow.up.circle.fill").labelStyle(.iconOnly).font(.system(size: 30))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
