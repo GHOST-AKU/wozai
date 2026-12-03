@@ -1,0 +1,44 @@
+name: Stage verified Apple and Android preview 22
+on:
+  push:
+    branches: [release/stage-preview-22-mobile]
+permissions:
+  actions: read
+  contents: write
+env:
+  GH_REPO: ${{ github.repository }}
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'build-tools;35.0.0'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '47003382047'
+          name: android-next-verification
+          path: preview-input/android
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '47001081966'
+          name: apple-mobile-candidate
+          path: preview-input/ios
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '46591329949'
+          name: apple-macos-universal-preview
+          path: preview-input/macos
+      - name: Reverify package provenance and stage the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/stage-preview-22-mobile.py
