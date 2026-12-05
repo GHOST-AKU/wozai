@@ -63,4 +63,8 @@
     <string name="next_notification_reply_failed">未发送 · %1$s</string>
     <string name="next_notification_reply_unavailable">会话已变化，请打开聊天后重试。</string>
     <string name="next_recent_chats">最近 7 天</string>
+    <string name="next_forward_message">转发</string>
+    <string name="next_delete_message">删除消息</string>
+    <string name="next_delete_message_local">仅从此设备的聊天中移除这条消息。</string>
+    <string name="next_notification_conversations">%1$d 个会话有新消息</string>
 </resources>

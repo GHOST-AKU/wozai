@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,9 +57,19 @@ fun ChatScreen(
     onOpenPrivateDevices: (() -> Unit)? = null,
     onVerifyIdentity: () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
+    onForward: (ChatStore.Conversation, String) -> Unit = host::forwardText,
 ) {
     val peer = state.selectedId ?: return
     var attachments by remember { mutableStateOf(false) }
+    var reply by rememberSaveable(peer) { mutableStateOf<String?>(null) }
+    var submittedReply by rememberSaveable(peer) { mutableStateOf<String?>(null) }
+    var forwarding by rememberSaveable(peer) { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.draft) {
+        if (state.draft.isEmpty() && submittedReply != null) {
+            if (reply == submittedReply) reply = null
+            submittedReply = null
+        }
+    }
     var editor by remember(peer) { mutableStateOf(TextFieldValue(state.draft, TextRange(state.draft.length))) }
     // Controller save/load changes replace text; ordinary selection changes stay local.
     if (editor.text != state.draft) editor = TextFieldValue(state.draft, TextRange(editor.selection.end.coerceAtMost(state.draft.length)))
@@ -102,6 +113,9 @@ fun ChatScreen(
         onPick = { editFromPicker(insertEmoji(editor, it)) },
         canBackspace = state.ready && !state.draftLoading && editor.selection.max > 0,
         onBackspace = { editFromPicker(deletePreviousCharacter(editor)) }) { dock ->
+        LaunchedEffect(reply) {
+            if (reply != null && state.ready && !state.draftLoading) dock.focusRequester.requestFocus()
+        }
         Column(Modifier.fillMaxSize()) {
             TopAppBar(
                 modifier = Modifier.testTag("chat-header"),
@@ -163,7 +177,15 @@ fun ChatScreen(
                             if (day != null && day != days.getOrNull(index + 1)) {
                                 ChatDayHeading(message.time, day, calendar.today)
                             }
-                            MessageBubble(message, host, peer, state.canAttach) { bounds ->
+                            val preview = if (message.attachment == null) quotePreview(message.text) else ""
+                            val actions = TextMessageOptions(
+                                reply = if (preview.isNotBlank()) ({ reply = preview }) else null,
+                                forward = { forwarding = message.text },
+                                delete = if (state.ready) ({ host.deleteText(peer, message) }) else null,
+                                emojiReply = if (preview.isNotBlank() && state.canSend && !state.sendingAfterConnect)
+                                    ({ emoji -> host.sendEmojiReply(peer, preview, emoji) }) else null,
+                            )
+                            MessageBubble(message, host, peer, state.canAttach, actions) { bounds ->
                                 if (!message.outgoing) {
                                     if (bounds == null) bodyBounds.remove(key) else bodyBounds[key] = bounds
                                 }
@@ -177,7 +199,11 @@ fun ChatScreen(
                 ) { AppIcon(R.drawable.outline_keyboard_arrow_down_24, t("newMessages")) }
             }
             if (state.draftLoading) TextButton(onClick = host::retryDraft) { Text(t("draftLoadRetry")) }
-            val overLimit = remember(state.draft, state.textLimit) { TextLimits.draftBytes(state.draft) > state.textLimit }
+            reply?.let { quote ->
+                Box(Modifier.padding(horizontal = 12.dp)) { ReplyPreview(quote) { reply = null } }
+            }
+            val body = remember(state.draft, reply) { quotedText(reply, state.draft) }
+            val overLimit = remember(body, state.textLimit) { TextLimits.draftBytes(body) > state.textLimit }
             if (overLimit)
                 Text(t("messageTooLong"), Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -214,8 +240,9 @@ fun ChatScreen(
                     },
                     enabled = state.ready && !state.draftLoading, minLines = 1, maxLines = 5,
                     isError = overLimit)
-                FilledIconButton(onClick = host::sendText, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
-                    enabled = !state.sendingAfterConnect && canSubmitText(state.draft, state.textLimit,
+                FilledIconButton(onClick = { if (host.sendText(reply)) submittedReply = reply },
+                    modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+                    enabled = state.draft.isNotBlank() && !state.sendingAfterConnect && canSubmitText(body, state.textLimit,
                         state.canSend || state.canConnectOnSend, state.draftLoading)) {
                     if (state.saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     else AppIcon(R.drawable.outline_send_24, t("send"))
@@ -223,10 +250,17 @@ fun ChatScreen(
             }
         }
     }
+    forwarding?.let { text ->
+        ForwardTextDialog(state.conversations, onDismiss = { forwarding = null }) {
+            forwarding = null
+            onForward(it, text)
+        }
+    }
 }
 
 @Composable
-private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: String, canAttach: Boolean, bodyPosition: (Rect?) -> Unit) {
+private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: String, canAttach: Boolean,
+                          actions: TextMessageOptions, bodyPosition: (Rect?) -> Unit) {
     val context = LocalContext.current
     val record = message.attachment
     val finished = record?.state == "received" || record?.state == "delivered"
@@ -270,9 +304,8 @@ private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: 
                     color = if (message.outgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = bubble,
                 ) {
-                    if (record == null) TextMessageActions(message.text, shape) {
-                        Text(message.text, trackBody.padding(horizontal = 16.dp, vertical = 12.dp),
-                            style = MaterialTheme.typography.bodyLarge)
+                    if (record == null) TextMessageActions(message.text, shape, options = actions) {
+                        QuotedMessageText(message.text, trackBody.padding(horizontal = 16.dp, vertical = 12.dp))
                     } else Column(Modifier.width(bubbleCap).padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         AttachmentContent(record, host, peer, canAttach)

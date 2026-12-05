@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +45,9 @@ internal fun MeshChatContent(
     bodyLimit: Int = MeshText.MAX_BODY,
     privateState: NextState? = null,
     onDockOpen: ((Boolean) -> Unit)? = null,
+    reply: String? = null,
+    onCancelReply: () -> Unit = {},
+    messageOptions: (MeshMessage) -> TextMessageOptions = { TextMessageOptions() },
 ) {
     var editor by remember { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
     if (editor.text != draft) editor = TextFieldValue(draft, TextRange(editor.selection.end.coerceAtMost(draft.length)))
@@ -59,6 +63,7 @@ internal fun MeshChatContent(
     ChatComposerDock(Modifier.fillMaxSize(), onPick = { edit(insertEmoji(editor, it)) },
         canBackspace = editor.selection.max > 0, onBackspace = { edit(deletePreviousCharacter(editor)) },
         onDockOpen = onDockOpen) { dock ->
+        LaunchedEffect(reply) { if (reply != null) dock.focusRequester.requestFocus() }
         Column(Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(end = 16.dp),
@@ -103,19 +108,19 @@ internal fun MeshChatContent(
                             if (day != null && startsDay && (day != calendar.today || index < days.lastIndex)) {
                                 ChatDayHeading(message.createdMillis, day, calendar.today)
                             }
-                            MeshMessageBubble(message, day)
+                            MeshMessageBubble(message, day, messageOptions(message))
                         }
                     }
                 }
             }
-            MeshComposer(editor, draft, ::edit, dock, bodyLimit, state.running && !sending, onSend)
+            MeshComposer(editor, draft, ::edit, dock, bodyLimit, state.running && !sending, onSend, reply, onCancelReply)
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MeshMessageBubble(message: MeshMessage, day: LocalDate?) {
+private fun MeshMessageBubble(message: MeshMessage, day: LocalDate?, options: TextMessageOptions) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val time = remember(context, message.createdMillis, day) {
@@ -129,14 +134,14 @@ private fun MeshMessageBubble(message: MeshMessage, day: LocalDate?) {
             shape = shape,
             color = if (message.own) scheme.primaryContainer else scheme.surfaceContainer,
             contentColor = if (message.own) scheme.onPrimaryContainer else scheme.onSurface) {
-            TextMessageActions(message.body, shape) {
+            TextMessageActions(message.body, shape, options = options) {
                 Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                     if (!message.own) {
                         Text(message.nickname ?: message.origin.take(12), style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(message.body, style = MaterialTheme.typography.bodyLarge)
+                        QuotedMessageText(message.body)
                         if (time != null) {
                             Text(time, Modifier.align(Alignment.CenterVertically),
                                 style = MaterialTheme.typography.labelSmall,
@@ -158,10 +163,15 @@ private fun MeshComposer(
     bodyLimit: Int,
     ready: Boolean,
     onSend: () -> Unit,
+    reply: String?,
+    onCancelReply: () -> Unit,
 ) {
-    val bytes = remember(draft) { draft.toByteArray(Charsets.UTF_8).size }
+    val bytes = remember(draft, reply) { quotedText(reply, draft).toByteArray(Charsets.UTF_8).size }
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        reply?.let { quote ->
+            Box(Modifier.padding(bottom = 6.dp)) { ReplyPreview(quote, onCancelReply) }
+        }
         if (bytes > bodyLimit - 248) Text(
             if (bytes > bodyLimit) stringResource(R.string.mesh_too_long, bodyLimit) else "$bytes / $bodyLimit",
             Modifier.padding(start = 12.dp, bottom = 4.dp),

@@ -23,6 +23,10 @@ import kotlinx.coroutines.launch
 /** Notification actions address an existing alert and the session which produced it. */
 class MessageNotificationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == MessageNotifications.DISMISS) {
+            MessageNotifications.conversation(intent)?.let { MessageNotifications.completeAction(context, it) }
+            return
+        }
         val markRead = intent.action == MessageNotifications.READ
         if (!markRead && intent.action != MessageNotifications.REPLY) return
         if (context.getSystemService(KeyguardManager::class.java).isDeviceLocked) return

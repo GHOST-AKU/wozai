@@ -493,4 +493,21 @@ class NextFeatureUiTest {
         }
     }
 
+    @Test fun messageMenuQuickEmojiSendsAReadableReply() {
+        val host = compose.activity
+        val original = "原消息 👋\n其余内容"
+        var sent = ""
+        host.setContent { NextTheme {
+            TextMessageActions(original, RoundedCornerShape(20.dp), options = TextMessageOptions(
+                emojiReply = { emoji -> sent = quotedText(quotePreview(original), emoji) },
+            )) { Text(original) }
+        } }
+        compose.onNodeWithText(original).performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithText("👍").performClick()
+        compose.runOnIdle {
+            assertEquals("> 原消息 👋\n\n👍", sent)
+            assertEquals("原消息 👋" to "👍", splitQuote(sent))
+        }
+    }
+
 }

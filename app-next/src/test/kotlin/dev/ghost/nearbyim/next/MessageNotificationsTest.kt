@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.media.RingtoneManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,6 +34,14 @@ class MessageNotificationsTest {
         assertNotEquals("Latest message", private.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT))
         assertEquals(2, private.extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.size)
         assertEquals(1, nearby.extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.size)
+        assertNotNull(private.getLargeIcon())
+        assertTrue(!private.actions.first().remoteInputs.isNullOrEmpty())
+        assertEquals(private.group, nearby.group)
+        assertNotNull(private.group)
+        val summary = manager.activeNotifications.single { it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 }
+        assertEquals(private.group, summary.notification.group)
+        assertEquals(Notification.VISIBILITY_PRIVATE, summary.notification.visibility)
+        assertTrue(summary.notification.publicVersion.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES).isNullOrEmpty())
         val action = shadowOf(private.actions.single { !it.remoteInputs.isNullOrEmpty() }.actionIntent).savedIntent
         assertEquals("live-session", MessageNotifications.conversation(action)?.generation)
         assertEquals(listOf("first", "latest"), MessageNotifications.conversation(action)?.incomingIds)
@@ -48,6 +57,7 @@ class MessageNotificationsTest {
         try {
             MessageNotifications.post(app, peer, "Sender", "Still viewing", "quiet", generation = "another-session")
             assertEquals(listOf(MessageNotifications.NEARBY), manager.activeNotifications.map { it.tag })
+            assertEquals(null, manager.activeNotifications.single().notification.group)
             assertEquals(null, MessageNotifications.conversation(action))
         } finally {
             MessageNotifications.visible(app, 42, null)

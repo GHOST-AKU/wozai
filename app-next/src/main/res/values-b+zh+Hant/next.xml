@@ -54,4 +54,8 @@
     <string name="next_notification_reply_failed">未傳送 · %1$s</string>
     <string name="next_notification_reply_unavailable">對話已變更，請開啟聊天後重試。</string>
     <string name="next_recent_chats">最近 7 天</string>
+    <string name="next_forward_message">轉發</string>
+    <string name="next_delete_message">刪除訊息</string>
+    <string name="next_delete_message_local">只從此裝置上的聊天移除這則訊息。</string>
+    <string name="next_notification_conversations">%1$d 個對話有新訊息</string>
 </resources>

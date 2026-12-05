@@ -209,6 +209,10 @@ public final class ChatStore extends SQLiteOpenHelper {
         }
         Collections.reverse(list); return list;
     }
+    public void deleteText(String peerId, String id, boolean outgoing) {
+        getWritableDatabase().delete("messages", "peer_id=? AND id=? AND outgoing=? AND attachment IS NULL",
+                new String[]{peerId, id, outgoing ? "1" : "0"});
+    }
     public List<Conversation> conversations() {
         List<Conversation> list = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().rawQuery(StoreSchema.CONVERSATIONS, null)) {

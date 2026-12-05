@@ -54,4 +54,8 @@
     <string name="next_notification_reply_failed">전송되지 않음 · %1$s</string>
     <string name="next_notification_reply_unavailable">연결이 변경되었습니다. 채팅을 열고 다시 답장하세요.</string>
     <string name="next_recent_chats">최근 7일</string>
+    <string name="next_forward_message">전달</string>
+    <string name="next_delete_message">메시지 삭제</string>
+    <string name="next_delete_message_local">이 기기의 대화에서만 이 메시지를 삭제합니다.</string>
+    <string name="next_notification_conversations">채팅 %1$d개에 새 메시지</string>
 </resources>

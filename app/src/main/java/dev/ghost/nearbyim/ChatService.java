@@ -100,6 +100,7 @@ public final class ChatService extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder=new Notification.Builder(AppLanguage.wrap(this), CHANNEL).setSmallIcon(R.drawable.ic_app).setContentTitle(state.title)
                 .setContentText(state.text).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true);
+        if (nextReception) builder.setGroup("wozai.background").setCategory(Notification.CATEGORY_SERVICE).setShowWhen(false);
         if(state.active) {
             PendingIntent pause=PendingIntent.getService(this,2,new Intent(this,ChatService.class).setAction(PAUSE),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
             PendingIntent cancel=PendingIntent.getService(this,3,new Intent(this,ChatService.class).setAction(CANCEL),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);

@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
     private var restoredName: String? = null
     private var draftPeer: String? = null
     private var draft = ""
+    private var forwardedText: Pair<String, String>? = null
     private var draftLoading = false
     private var draftGeneration = 0
     private var notice = ""
@@ -116,7 +117,8 @@ class MainActivity : ComponentActivity() {
             service.onIncomingMessages { message ->
                 val author = message.name().ifBlank { AndroidText.get(service, "unnamedDevice") }
                 val preview = if (message.attachment()) service.getString(R.string.next_notification_file, message.body()) else message.body()
-                MessageNotifications.post(service, message.peer(), author, preview, message.id(), generation = message.generation())
+                MessageNotifications.post(service, message.peer(), author, preview, message.id(),
+                    generation = message.generation(), avatarRoot = service.controller.avatarRoot(message.peer()))
             }
             controller = service.controller
             controller?.useScopedAttachmentProgress()
@@ -452,6 +454,7 @@ class MainActivity : ComponentActivity() {
                 draft = value; draftLoading = error != null
                 if (error != null) notice = text("draftLoadRetry")
                 refresh()
+                applyForwardedDraft()
             }
         }
     }
@@ -469,23 +472,45 @@ class MainActivity : ComponentActivity() {
         if (canceledDeferredSend) controller?.let(::schedulePrivateWork)
     }
     fun retryDraft() { loadDraft(draftPeer); refresh() }
-    fun sendText() {
-        val c = controller ?: return
-        val peer = c.selectedId ?: return
-        if (!draftSelectionCurrent(state.selectedId, draftPeer, peer, draftLoading) || queuedText != null) return
-        if (canSubmitText(draft, c.textLimit(), c.canSend(), draftLoading)) {
-            c.send(draft)
-            return
-        }
+    fun sendText(quote: String? = null): Boolean {
+        val c = controller ?: return false
+        val peer = c.selectedId ?: return false
+        if (!draftSelectionCurrent(state.selectedId, draftPeer, peer, draftLoading) || queuedText != null) return false
+        val body = quotedText(quote, draft)
+        if (draft.isBlank()) return false
+        if (canSubmitText(body, c.textLimit(), c.canSend(), draftLoading)) return c.send(body, draft)
         if (!resumed || autoLink.peer != peer || !state.canConnectOnSend ||
-            !TextLimits.canSend(draft, TextLimits.LEGACY_BYTES)) return
+            !TextLimits.canSend(body, TextLimits.LEGACY_BYTES)) return false
         val savedRoot = c.rememberedRoot(peer)
         val proof = c.privateProof(peer)
-        val root = savedRoot ?: proof?.root() ?: return
+        val root = savedRoot ?: proof?.root() ?: return false
         val now = SystemClock.uptimeMillis()
-        queuedText = ConnectAndSend(peer, root, proof?.generation().takeIf { savedRoot == null }, draft, now + 60_000)
+        queuedText = ConnectAndSend(peer, root, proof?.generation().takeIf { savedRoot == null }, draft, now + 60_000, body)
         if (!c.connecting) autoLink.requestNow(now)
         refresh()
+        return true
+    }
+
+    internal fun sendEmojiReply(peer: String, quote: String, emoji: String) {
+        if (controller?.sendTextAction(peer, quotedText(quote, emoji)) != true) showNotice(text("notConnected"))
+    }
+
+    internal fun deleteText(peer: String, message: ChatStore.Message) {
+        controller?.deleteText(peer, message.id, message.outgoing)
+    }
+
+    internal fun forwardText(conversation: ChatStore.Conversation, body: String) {
+        if (controller == null) { showNotice(text("notConnected")); return }
+        forwardedText = conversation.id to body
+        select(conversation)
+        applyForwardedDraft()
+    }
+
+    private fun applyForwardedDraft() {
+        val (peer, body) = forwardedText ?: return
+        if (!draftSelectionCurrent(state.selectedId, draftPeer, controller?.selectedId, draftLoading) || peer != draftPeer) return
+        forwardedText = null
+        editDraft(if (draft.isEmpty()) body else "$draft\n\n$body")
     }
 
     internal fun showPrivateConversation(peer: String?) {
@@ -567,8 +592,8 @@ class MainActivity : ComponentActivity() {
             } else if (c.canSend()) {
                 queuedText = null
                 val proof = c.privateProof(peer)
-                if (request.matches(proof?.root(), proof?.generation()) && TextLimits.canSend(request.body, c.textLimit()))
-                    c.send(request.body)
+                if (request.matches(proof?.root(), proof?.generation()) && TextLimits.canSend(request.wireBody, c.textLimit()))
+                    c.send(request.wireBody, request.body)
                 else showNotice(getString(R.string.next_private_draft_kept))
                 refresh()
                 return
@@ -643,7 +668,11 @@ class MainActivity : ComponentActivity() {
         controller?.disconnectPrivately()
         refresh()
     }
-    fun select(conversation: ChatStore.Conversation) { controller?.selectConversation(conversation); refresh() }
+    fun select(conversation: ChatStore.Conversation) {
+        if (forwardedText?.first != conversation.id) forwardedText = null
+        controller?.selectConversation(conversation)
+        refresh()
+    }
     fun approve(token: String, remember: Boolean) { controller?.acceptPrivateRequest(token, remember) }
     fun reject(token: String) { controller?.reject(token) }
     fun setNickname(value: String) {

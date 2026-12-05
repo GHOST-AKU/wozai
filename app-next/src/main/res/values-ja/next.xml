@@ -54,4 +54,8 @@
     <string name="next_notification_reply_failed">未送信 · %1$s</string>
     <string name="next_notification_reply_unavailable">接続が変わりました。チャットを開いて返信してください。</string>
     <string name="next_recent_chats">過去7日間</string>
+    <string name="next_forward_message">転送</string>
+    <string name="next_delete_message">メッセージを削除</string>
+    <string name="next_delete_message_local">この端末のチャットからのみメッセージを削除します。</string>
+    <string name="next_notification_conversations">%1$d 件のチャットに新着メッセージ</string>
 </resources>

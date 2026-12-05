@@ -10,6 +10,11 @@ import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.RingtoneManager
@@ -17,6 +22,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import dev.ghost.nearbyim.AndroidText
+import dev.ghost.nearbyim.AndroidAvatars
 import dev.ghost.nearbyim.MainActivity
 import dev.ghost.nearbyim.R
 import java.util.UUID
@@ -28,14 +34,19 @@ internal object MessageNotifications {
     const val NEARBY_CHANNEL = "nearby-messages-v2"
     const val REPLY = "dev.ghost.nearbyim.REPLY_MESSAGE_NOTIFICATION"
     const val READ = "dev.ghost.nearbyim.READ_MESSAGE_NOTIFICATION"
+    const val DISMISS = "dev.ghost.nearbyim.DISMISS_MESSAGE_NOTIFICATION"
     const val REPLY_TEXT = "reply"
     private const val OPEN = "dev.ghost.nearbyim.OPEN_MESSAGE_NOTIFICATION"
     private const val SCHEME = "wozai-message"
     private const val ID = 2
+    private const val SUMMARY_ID = 3
+    private const val GROUP = "wozai.conversation-messages"
+    private const val SUMMARY = "message-summary"
     private val peerId = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
     private var viewing: Pair<Int, String>? = null
 
-    private data class Line(val id: String, val author: String, val authorId: String, val body: String, val time: Long)
+    private data class Line(val id: String, val author: String, val authorId: String, val body: String, val time: Long,
+                            val avatarRoot: String?)
     internal data class Conversation(
         val destination: String,
         val token: String,
@@ -98,7 +109,8 @@ internal object MessageNotifications {
     }
 
     fun post(context: Context, destination: String, name: String, body: String, id: String,
-             generation: String? = null, meshToken: Long? = null, authorId: String = destination, alert: Boolean = true) {
+             generation: String? = null, meshToken: Long? = null, authorId: String = destination, alert: Boolean = true,
+             avatarRoot: String? = null) {
         if (viewing?.second == destination || destination != NEARBY && !peerId.matches(destination)) return
         if (!allowed(context)) return
         val previous = previews.remove(destination)
@@ -108,7 +120,8 @@ internal object MessageNotifications {
             previews[destination] = item
             return
         }
-        item.lines.addLast(Line(id, name.take(96), authorId, body.take(512), System.currentTimeMillis()))
+        val preview = splitQuote(body)?.second ?: body
+        item.lines.addLast(Line(id, name.take(96), authorId, preview.take(512), System.currentTimeMillis(), avatarRoot))
         if (item.lines.size > 6) item.lines.removeFirst()
         previews[destination] = item
         while (previews.size > 32) previews.remove(previews.keys.first())
@@ -131,7 +144,9 @@ internal object MessageNotifications {
 
     private fun clear(context: Context, target: String) {
         previews.remove(target)
-        context.getSystemService(NotificationManager::class.java).cancel(target, ID)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.cancel(target, ID)
+        updateGroup(context, manager)
     }
 
     private fun allowed(context: Context): Boolean =
@@ -144,6 +159,14 @@ internal object MessageNotifications {
         val channel = channelId(manager, nearby)
         if (manager.getNotificationChannel(channel) == null) registerChannels(context)
         val last = item.lines.last()
+        val icons = mutableMapOf<String, Icon>()
+        fun avatar(line: Line) = icons.getOrPut(line.authorId) {
+            val bitmap = AndroidAvatars.get(context).notificationAvatar(line.avatarRoot) ?: initialsAvatar(line)
+            if (Build.VERSION.SDK_INT >= 26) {
+                // Adaptive icons get a system-shaped mask around the contact image.
+                Icon.createWithAdaptiveBitmap(bitmap)
+            } else Icon.createWithBitmap(bitmap)
+        }
         val appName = context.getString(R.string.next_app_name)
         @Suppress("DEPRECATION")
         val style = if (Build.VERSION.SDK_INT >= 28)
@@ -153,7 +176,7 @@ internal object MessageNotifications {
         if (Build.VERSION.SDK_INT >= 28) style.setGroupConversation(nearby)
         for (line in item.lines) {
             if (Build.VERSION.SDK_INT >= 28) {
-                val author = Person.Builder().setName(line.author).setKey(line.authorId).build()
+                val author = Person.Builder().setName(line.author).setKey(line.authorId).setIcon(avatar(line)).build()
                 style.addMessage(line.body, line.time, author)
             } else {
                 @Suppress("DEPRECATION")
@@ -170,18 +193,19 @@ internal object MessageNotifications {
             }
         }
         val generic = context.getString(if (nearby) R.string.next_nearby_notification_body else R.string.next_private_notification_body)
-        val publicVersion = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_app)
+        val publicVersion = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_notification_message)
             .setContentTitle(context.getString(R.string.next_app_name)).setContentText(generic).build()
-        val builder = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_app).setStyle(style)
+        val builder = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_notification_message).setStyle(style)
             .setContentTitle(last.author).setContentText(last.body).setWhen(last.time).setContentIntent(open(context, target))
+            .setLargeIcon(avatar(last)).setShowWhen(true)
             .setPublicVersion(publicVersion).setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setDeleteIntent(action(context, target, item.token, DISMISS, false))
             .setAutoCancel(true).setOnlyAlertOnce(unsent != null)
         val markRead = action(context, target, item.token, READ, false)
         val mark = Notification.Action.Builder(Icon.createWithResource(context, R.drawable.outline_chat_bubble_24),
             context.getString(R.string.next_notification_mark_read), markRead)
         if (Build.VERSION.SDK_INT >= 28) mark.setSemanticAction(Notification.Action.SEMANTIC_ACTION_MARK_AS_READ)
         if (Build.VERSION.SDK_INT >= 31) mark.setAuthenticationRequired(true)
-        builder.addAction(mark.build())
         if (item.generation != null || item.meshToken != null) {
             val reply = context.getString(R.string.next_notification_reply)
             val directReply = Notification.Action.Builder(Icon.createWithResource(context, R.drawable.outline_send_24), reply,
@@ -191,8 +215,68 @@ internal object MessageNotifications {
             if (Build.VERSION.SDK_INT >= 31) directReply.setAuthenticationRequired(true)
             builder.addAction(directReply.build())
         }
-        try { manager.notify(target, ID, builder.build()) }
+        builder.addAction(mark.build())
+        if (messageAlerts(manager).any { it.tag != target }) builder.setGroup(GROUP)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+        try {
+            manager.notify(target, ID, builder.build())
+            updateGroup(context, manager)
+        }
         catch (_: SecurityException) { /* The user can revoke notification access concurrently. */ }
+    }
+
+    private fun messageAlerts(manager: NotificationManager) = manager.activeNotifications.filter {
+        it.id == ID && (it.tag == NEARBY || it.tag?.let(peerId::matches) == true)
+    }
+
+    private fun updateGroup(context: Context, manager: NotificationManager) {
+        val alerts = messageAlerts(manager)
+        val group = GROUP.takeIf { alerts.size > 1 }
+        try {
+            for (alert in alerts) if (alert.notification.group != group) {
+                val updated = Notification.Builder.recoverBuilder(context, alert.notification)
+                    .setGroup(group).setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN).setOnlyAlertOnce(true).build()
+                manager.notify(alert.tag, ID, updated)
+            }
+            if (group == null) {
+                manager.cancel(SUMMARY, SUMMARY_ID)
+                return
+            }
+            val latest = alerts.maxBy { it.notification.`when` }
+            val channel = latest.notification.channelId
+            val title = context.getString(R.string.next_app_name)
+            val summary = context.getString(R.string.next_notification_conversations, alerts.size)
+            val publicVersion = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_notification_message)
+                .setContentTitle(title).setContentText(summary).build()
+            val style = Notification.InboxStyle().setBigContentTitle(title)
+            for (alert in alerts.sortedByDescending { it.notification.`when` }.take(5)) {
+                val extras = alert.notification.extras
+                style.addLine(listOfNotNull(extras.getCharSequence(Notification.EXTRA_TITLE),
+                    extras.getCharSequence(Notification.EXTRA_TEXT)).joinToString(" · "))
+            }
+            manager.notify(SUMMARY, SUMMARY_ID, Notification.Builder(context, channel)
+                .setSmallIcon(R.drawable.ic_notification_message).setContentTitle(title).setContentText(summary)
+                .setStyle(style).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicVersion)
+                .setContentIntent(latest.notification.contentIntent).setGroup(group).setGroupSummary(true)
+                .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN).setOnlyAlertOnce(true).build())
+        } catch (_: SecurityException) { /* Notification access can change between updates. */ }
+    }
+
+    private fun initialsAvatar(line: Line): Bitmap {
+        val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val colors = intArrayOf(0xff435e95.toInt(), 0xff65528c.toInt(), 0xff216a62.toInt(), 0xff8b4c41.toInt())
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colors[Math.floorMod(line.authorId.hashCode(), colors.size)]
+        }
+        canvas.drawColor(paint.color)
+        val initial = line.author.codePoints().filter(Character::isLetterOrDigit).findFirst().orElse(0x2022)
+        paint.color = Color.WHITE
+        paint.textAlign = Paint.Align.CENTER
+        paint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        paint.textSize = 38f
+        canvas.drawText(String(Character.toChars(initial)), 48f, 48f - (paint.ascent() + paint.descent()) / 2, paint)
+        return bitmap
     }
 
     private fun action(context: Context, destination: String, token: String, action: String, mutable: Boolean): PendingIntent {

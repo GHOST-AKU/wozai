@@ -54,4 +54,8 @@
     <string name="next_notification_reply_failed">Unsent · %1$s</string>
     <string name="next_notification_reply_unavailable">The conversation changed. Open the chat to reply.</string>
     <string name="next_recent_chats">Last 7 days</string>
+    <string name="next_forward_message">Forward</string>
+    <string name="next_delete_message">Delete message</string>
+    <string name="next_delete_message_local">Remove this message from the chat on this device.</string>
+    <string name="next_notification_conversations">New messages in %1$d chats</string>
 </resources>
