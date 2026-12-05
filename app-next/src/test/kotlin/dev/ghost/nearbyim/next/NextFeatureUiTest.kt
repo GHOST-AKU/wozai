@@ -4,8 +4,17 @@ import android.content.ComponentName
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -459,12 +468,26 @@ class NextFeatureUiTest {
         compose.onNodeWithTag("chat-root").assertIsDisplayed()
     }
 
-    @Test fun longPressAllowsCopyingTheExactMessageText() {
+    @Test fun longPressOnBubblePaddingVibratesOnceAndCopiesTheExactText() {
         val host = compose.activity
-        host.setContent { NextTheme { TextMessageBody("Exact text 👋") } }
-        compose.onNodeWithText("Exact text 👋").performTouchInput { longClick() }
+        val feedback = mutableListOf<HapticFeedbackType>()
+        val haptics = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                feedback.add(hapticFeedbackType)
+            }
+        }
+        host.setContent { NextTheme {
+            CompositionLocalProvider(LocalHapticFeedback provides haptics) {
+                TextMessageActions("Exact text 👋", RoundedCornerShape(20.dp), Modifier.testTag("action-bubble")) {
+                    Text("Exact text 👋", Modifier.padding(24.dp))
+                }
+            }
+        } }
+        compose.onNodeWithTag("action-bubble").performTouchInput { longClick(Offset(4f, center.y)) }
+        compose.onNodeWithText(host.getString(R.string.next_select_message_text)).assertIsDisplayed()
         compose.onNodeWithText(host.getString(R.string.next_copy_message)).assertIsDisplayed().performClick()
         compose.runOnIdle {
+            assertEquals(listOf(HapticFeedbackType.LongPress), feedback)
             val clipboard = host.getSystemService(android.content.ClipboardManager::class.java)
             assertEquals("Exact text 👋", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
         }

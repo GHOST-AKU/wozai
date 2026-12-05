@@ -263,14 +263,17 @@ private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: 
                     AttachmentActionsMenu(photoMenu, { photoMenu = false }, record, host, includeOpen = true)
                 }
             } else {
+                val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp,
+                    bottomStart = if (message.outgoing) 20.dp else 5.dp, bottomEnd = if (message.outgoing) 5.dp else 20.dp)
                 Surface(
-                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp,
-                        bottomStart = if (message.outgoing) 20.dp else 5.dp, bottomEnd = if (message.outgoing) 5.dp else 20.dp),
+                    shape = shape,
                     color = if (message.outgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = bubble,
                 ) {
-                    if (record == null) TextMessageBody(message.text, trackBody.padding(horizontal = 16.dp, vertical = 12.dp))
-                    else Column(Modifier.width(bubbleCap).padding(horizontal = 16.dp, vertical = 12.dp),
+                    if (record == null) TextMessageActions(message.text, shape) {
+                        Text(message.text, trackBody.padding(horizontal = 16.dp, vertical = 12.dp),
+                            style = MaterialTheme.typography.bodyLarge)
+                    } else Column(Modifier.width(bubbleCap).padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         AttachmentContent(record, host, peer, canAttach)
                     }
@@ -430,20 +433,20 @@ private fun AttachmentActionsMenu(expanded: Boolean, onDismiss: () -> Unit, reco
     val name = AttachmentInfo.displayName(record.info.name)
     val label = stringResource(R.string.next_copy_filename)
     val route = host.attachmentRoute(record)
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        if (route.isNotEmpty()) Text(route, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+    MessageActionMenu(expanded, onDismiss) {
+        if (route.isNotEmpty()) Text(route, Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        if (includeOpen) DropdownMenuItem(text = { Text(t("attachmentOpen")) }, onClick = {
+        if (includeOpen) MessageActionItem(t("attachmentOpen"), R.drawable.outline_description_24) {
             onDismiss()
             host.openAttachment(record)
-        })
-        DropdownMenuItem(text = { Text(label) }, onClick = {
+        }
+        MessageActionItem(label, R.drawable.outline_content_copy_24) {
             onDismiss()
-        copySensitiveText(context, label, name)
-        })
-        if (complete) DropdownMenuItem(text = { Text(t("attachmentSaveAs")) }, onClick = {
+            copySensitiveText(context, label, name)
+        }
+        if (complete) MessageActionItem(t("attachmentSaveAs"), R.drawable.outline_file_download_24) {
             onDismiss()
             host.saveAttachment(record)
-        })
+        }
     }
 }

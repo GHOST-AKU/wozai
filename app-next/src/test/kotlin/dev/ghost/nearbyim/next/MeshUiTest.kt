@@ -116,21 +116,27 @@ class MeshUiTest {
         Assert.assertTrue(dismissed)
         Assert.assertFalse(confirmed)
     }
-    @Test fun connectedStatusAndHandoffNeverClaimDeliveryOrIdentityTrust(){
+    @Test fun publicChatKeepsProtocolStatesOutOfMessagesAndActions() {
+        val messages = listOf("queued", "expired", "stopped_unconfirmed", "received", "handed").map { state ->
+            MeshMessage(state, if (state == "handed") "hello" else "Message $state", "peer", 0, state != "received", state, 0)
+        }
         compose.activity.setContent { NextTheme {
-            MeshChatContent(MeshSnapshot(running = true, neighbors = listOf("peer"), messages = listOf(
-                MeshMessage("id", "hello", "local", 0, true, "handed", 0)
-            )), "", false, {}, {}, {}, {})
+            MeshChatContent(MeshSnapshot(running = true, neighbors = listOf("peer"), messages = messages),
+                "", false, {}, {}, {}, {})
         } }
         compose.onNodeWithTag("network-status").assert(SemanticsMatcher.expectValue(
             SemanticsProperties.StateDescription, compose.activity.text("idle") + " · " +
                 compose.activity.getString(R.string.mesh_neighbors, 1),
         ))
-        compose.onNodeWithText("未确认").assertIsDisplayed()
-        val handoff = compose.activity.getString(R.string.mesh_handed)
-        val message = compose.onNodeWithText("hello").assert(SemanticsMatcher.expectValue(
-            SemanticsProperties.StateDescription, handoff,
-        ))
+        val statusLabels = listOf(R.string.mesh_unknown, R.string.mesh_queued, R.string.mesh_expired,
+            R.string.mesh_stopped, R.string.mesh_received, R.string.mesh_handed)
+        fun assertNoProtocolStatus() {
+            for (key in statusLabels) {
+                compose.onNodeWithText(compose.activity.getString(key), substring = true).assertDoesNotExist()
+            }
+        }
+        assertNoProtocolStatus()
+        val message = compose.onNodeWithText("hello").assertIsDisplayed()
         compose.onNodeWithText("0 跳").assertDoesNotExist()
         compose.runOnIdle {
             val view = compose.activity.window.decorView
@@ -142,7 +148,8 @@ class MeshUiTest {
             bitmap.recycle()
         }
         message.performSemanticsAction(SemanticsActions.OnLongClick)
-        compose.onNodeWithText(handoff).assertIsDisplayed()
+        compose.onNodeWithText(compose.activity.getString(R.string.next_copy_message)).assertIsDisplayed()
+        assertNoProtocolStatus()
     }
     @Test fun chatOptionsOpenRetentionRules() {
         compose.onNodeWithText("附近").performClick()

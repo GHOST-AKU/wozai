@@ -21,7 +21,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -122,39 +121,27 @@ private fun MeshMessageBubble(message: MeshMessage, day: LocalDate?) {
     val time = remember(context, message.createdMillis, day) {
         if (day == null) null else AndroidText.date(context, message.createdMillis, "jm")
     }
-    val status = stringResource(when (message.state) {
-        "queued" -> R.string.mesh_queued
-        "handed" -> R.string.mesh_handed
-        "expired" -> R.string.mesh_expired
-        "received" -> R.string.mesh_received
-        "stopped_unconfirmed" -> R.string.mesh_stopped
-        else -> R.string.mesh_unknown
-    })
-    val compactStatus = when (message.state) {
-        "received" -> null
-        "handed" -> stringResource(R.string.mesh_unknown)
-        else -> status
-    }
-    val warning = message.state == "expired" || message.state == "stopped_unconfirmed"
     BoxWithConstraints(Modifier.fillMaxWidth(),
         contentAlignment = if (message.own) Alignment.CenterEnd else Alignment.CenterStart) {
+        val shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp,
+            bottomStart = if (message.own) 16.dp else 4.dp, bottomEnd = if (message.own) 4.dp else 16.dp)
         Surface(Modifier.widthIn(max = minOf(520.dp, maxWidth * .9f)),
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp,
-                bottomStart = if (message.own) 16.dp else 4.dp, bottomEnd = if (message.own) 4.dp else 16.dp),
+            shape = shape,
             color = if (message.own) scheme.primaryContainer else scheme.surfaceContainer,
             contentColor = if (message.own) scheme.onPrimaryContainer else scheme.onSurface) {
-            Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                if (!message.own) {
-                    Text(message.nickname ?: message.origin.take(12), style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextMessageBody(message.body, Modifier.semantics { stateDescription = status }, details = status)
-                    val metadata = listOfNotNull(time, compactStatus).joinToString(" · ")
-                    if (metadata.isNotEmpty()) {
-                        Text(metadata, Modifier.align(Alignment.CenterVertically),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (warning) scheme.error else LocalContentColor.current.copy(alpha = .78f))
+            TextMessageActions(message.body, shape) {
+                Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    if (!message.own) {
+                        Text(message.nickname ?: message.origin.take(12), style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(message.body, style = MaterialTheme.typography.bodyLarge)
+                        if (time != null) {
+                            Text(time, Modifier.align(Alignment.CenterVertically),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LocalContentColor.current.copy(alpha = .78f))
+                        }
                     }
                 }
             }
