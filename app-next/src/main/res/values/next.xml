@@ -23,6 +23,14 @@
     <string name="next_accent_teal">青绿</string>
     <string name="next_accent_orange">橙色</string>
     <string name="next_emoji_default">默认</string>
+    <string name="next_emoji_resize">调整表情面板高度</string>
+    <string name="next_emoji_expand">展开表情面板</string>
+    <string name="next_emoji_collapse">收起表情面板</string>
+    <string name="next_emoji_backspace">删除一个字符</string>
+    <string name="next_scan_position">将对方设备的二维码放入取景框。</string>
+    <string name="next_scan_allow_camera">允许使用相机</string>
+    <string name="next_attachment_to">发送给 %1$s</string>
+    <string name="next_attachment_empty">没有选中的文件。</string>
     <string name="next_private_request">私聊请求</string>
     <string name="next_private_request_hint">首次请求由你决定。记住设备后可自动连接，仍可单独核验安全码。</string>
     <string name="next_private_accept_remember">接受并记住</string>

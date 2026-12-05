@@ -74,7 +74,14 @@ struct ChatDetailView: View {
 
     var body: some View {
         timeline
+        #if os(iOS)
+        .modifier(MobileChatInput(draft: Binding(get: { draft }, set: { draft = $0 }), showsEmoji: $emoji) { composer })
+        .onChange(of: composerFocused) { _, focused in
+            if focused { emoji = false }
+        }
+        #else
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        #endif
         .onChange(of: attachments.map { $0.key }) { previous, next in
             guard !Set(next).subtracting(previous).isEmpty, before == nil else { return }
             if followingLatest && !userScrolling { pendingScroll = true; pageRevision &+= 1 }
@@ -126,10 +133,11 @@ struct ChatDetailView: View {
             }
         }
         .sheet(isPresented: $details) { ConversationDetailsView(contact: contact) }
+        #if os(macOS)
         .sheet(isPresented: $emoji) {
-            EmojiPicker { glyph in draft += glyph }
-                .presentationDetents([.medium, .large])
+            EmojiPicker(draft: Binding(get: { draft }, set: { draft = $0 }))
         }
+        #endif
         .confirmationDialog("Forget this device?", isPresented: $forget) {
             Button("Forget device", role: .destructive) { Task { await model.forget(contact) } }
             Button("Cancel", role: .cancel) {}
@@ -334,6 +342,17 @@ struct ChatDetailView: View {
                     .focused($composerFocused)
                     .disabled(!draftLoaded)
                     .accessibilityIdentifier("composer")
+                #if os(iOS)
+                MobileEmojiButton(isOpen: emoji) {
+                    if emoji {
+                        emoji = false
+                        composerFocused = true
+                    } else {
+                        composerFocused = false
+                        emoji = true
+                    }
+                }.disabled(!draftLoaded)
+                #else
                 Button {
                     composerFocused = false
                     emoji = true
@@ -343,6 +362,7 @@ struct ChatDetailView: View {
                 }
                 .buttonStyle(.borderless).disabled(!draftLoaded)
                 .accessibilityIdentifier("emojiPicker")
+                #endif
                 Button { Task { await send() } } label: {
                     Label(sendLabel, systemImage: connected ? "arrow.up.circle.fill" : "clock.arrow.circlepath")
                         .labelStyle(.iconOnly).font(.system(size: 30))

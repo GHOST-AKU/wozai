@@ -19,6 +19,9 @@ struct PublicMeshView: View {
     @Environment(\.wozaiAccent) private var accent
     #if os(macOS)
     @State private var consent = false
+    #else
+    @State private var emoji = false
+    @FocusState private var composerFocused: Bool
     #endif
     @State private var options = false
     @State private var exporting = false
@@ -70,11 +73,15 @@ struct PublicMeshView: View {
                 }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         #if os(iOS)
+        .modifier(MobileChatInput(draft: Binding(get: { model.draft }, set: { model.draft = $0 }), showsEmoji: $emoji) { composer })
+        .onChange(of: composerFocused) { _, focused in
+            if focused { emoji = false }
+        }
         .modifier(PrivateRequestInset())
         .mobileRootTitle("Nearby")
         #else
+        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .navigationTitle("Nearby")
         #endif
         .toolbar {
@@ -175,6 +182,17 @@ struct PublicMeshView: View {
                     .font(.caption).foregroundStyle(.red)
             }
             HStack(spacing: 8) {
+                #if os(iOS)
+                MobileEmojiButton(isOpen: emoji) {
+                    if emoji {
+                        emoji = false
+                        composerFocused = true
+                    } else {
+                        composerFocused = false
+                        emoji = true
+                    }
+                }
+                #endif
                 TextField("Public message", text: $model.draft, axis: .vertical)
                     .lineLimit(1...5).textFieldStyle(.plain)
                     .padding(.horizontal, 14).padding(.vertical, 10)
@@ -182,6 +200,7 @@ struct PublicMeshView: View {
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22))
                     .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary) }
                     #if os(iOS)
+                    .focused($composerFocused)
                     .accessibilityHint(model.running ? Text("Composes a public message") : Text(verbatim: model.status))
                     #else
                     .accessibilityHint(model.running ? Text("Composes a public message") : Text("Start public reception before sending."))

@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -34,12 +35,15 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
             MainPageTitle(t("settings"))
             Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                DeviceAvatar(host.avatarRoot(null), state.nickname, Modifier.clickable(onClick = host::openAvatar), large = true)
+                val avatarLabel = t("avatar")
+                DeviceAvatar(host.avatarRoot(null), state.nickname,
+                    Modifier.clip(CircleShape).clickable(onClickLabel = avatarLabel, role = Role.Button, onClick = host::openAvatar),
+                    large = true)
                 Column(Modifier.weight(1f).clickable { dialog = "nickname" }.padding(vertical = 12.dp)) {
                     Text(state.nickname, style = MaterialTheme.typography.titleLarge)
                     Text(t("nickname"), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 }
-                IconButton(onClick = { dialog = "nickname" }, enabled = state.ready) { AppIcon(R.drawable.outline_more_vert_24, t("nickname")) }
+                TextButton(onClick = host::openAvatar) { Text(avatarLabel) }
             }
             SectionLabel(t("appearanceSection"))
             SettingRow(t("theme"), t(when (AppAppearance.selection(host)) {
@@ -72,7 +76,7 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
         }
         item {
             SectionLabel(t("appSection"))
-            SettingRow("我在next", LanguageRegistry.VERSION, R.drawable.ic_app) { dialog = "about" }
+            SettingRow(t("about"), LanguageRegistry.VERSION, R.drawable.outline_info_24) { dialog = "about" }
             SettingRow(stringResource(R.string.next_licenses), "AGPL-3.0-only", R.drawable.outline_description_24) {
                 dialog = "licenses"
             }

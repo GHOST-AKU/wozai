@@ -14,6 +14,14 @@
     <string name="next_accent_teal">Teal</string>
     <string name="next_accent_orange">Orange</string>
     <string name="next_emoji_default">Default</string>
+    <string name="next_emoji_resize">Emoji panel height</string>
+    <string name="next_emoji_expand">Expand emoji panel</string>
+    <string name="next_emoji_collapse">Collapse emoji panel</string>
+    <string name="next_emoji_backspace">Delete character</string>
+    <string name="next_scan_position">Fit the other device’s QR code inside the guide.</string>
+    <string name="next_scan_allow_camera">Allow camera access</string>
+    <string name="next_attachment_to">Send to %1$s</string>
+    <string name="next_attachment_empty">No files selected.</string>
     <string name="next_private_request">Private chat request</string>
     <string name="next_private_request_hint">You decide on first contact. Remembered devices can connect automatically. You can still verify the safety code separately.</string>
     <string name="next_private_accept_remember">Accept and remember</string>

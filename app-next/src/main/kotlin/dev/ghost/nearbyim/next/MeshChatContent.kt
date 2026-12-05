@@ -49,7 +49,9 @@ internal fun MeshChatContent(
     val calendar = rememberChatCalendar()
     val messages = remember(state.messages) { state.messages.asReversed() }
     val days = remember(messages, calendar.zone) { messages.map { calendar.day(it.createdMillis) } }
-    ChatComposerDock(Modifier.fillMaxSize(), onPick = { edit(insertEmoji(editor, it)) }, onDockOpen = onDockOpen) { dock ->
+    ChatComposerDock(Modifier.fillMaxSize(), onPick = { edit(insertEmoji(editor, it)) },
+        canBackspace = editor.selection.max > 0, onBackspace = { edit(deletePreviousCharacter(editor)) },
+        onDockOpen = onDockOpen) { dock ->
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(end = 16.dp),

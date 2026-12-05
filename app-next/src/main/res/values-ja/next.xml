@@ -14,6 +14,14 @@
     <string name="next_accent_teal">青緑</string>
     <string name="next_accent_orange">オレンジ</string>
     <string name="next_emoji_default">既定</string>
+    <string name="next_emoji_resize">絵文字パネルの高さ</string>
+    <string name="next_emoji_expand">絵文字パネルを広げる</string>
+    <string name="next_emoji_collapse">絵文字パネルを縮める</string>
+    <string name="next_emoji_backspace">1文字削除</string>
+    <string name="next_scan_position">相手のデバイスのQRコードを枠に合わせてください。</string>
+    <string name="next_scan_allow_camera">カメラの使用を許可</string>
+    <string name="next_attachment_to">送信先：%1$s</string>
+    <string name="next_attachment_empty">ファイルが選択されていません。</string>
     <string name="next_private_request">個別チャットのリクエスト</string>
     <string name="next_private_request_hint">初回の接続は自分で承認します。記憶した端末は自動接続できます。安全コードは別途確認できます。</string>
     <string name="next_private_accept_remember">承認して記憶</string>

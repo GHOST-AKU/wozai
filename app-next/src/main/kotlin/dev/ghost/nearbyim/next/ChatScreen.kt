@@ -62,6 +62,11 @@ fun ChatScreen(
     var editor by remember(peer) { mutableStateOf(TextFieldValue(state.draft, TextRange(state.draft.length))) }
     // Controller save/load changes replace text; ordinary selection changes stay local.
     if (editor.text != state.draft) editor = TextFieldValue(state.draft, TextRange(editor.selection.end.coerceAtMost(state.draft.length)))
+    fun editFromPicker(value: TextFieldValue) {
+        if (host.state.selectedId != peer || host.state.draftLoading) return
+        host.editDraft(value.text)
+        if (host.state.draft == value.text) editor = value
+    }
     val bodyBounds = remember(peer) { mutableStateMapOf<String, Rect>() }
     var viewport by remember(peer) { mutableStateOf(Rect.Zero) }
     val scope = rememberCoroutineScope()
@@ -93,13 +98,10 @@ fun ChatScreen(
             }
         }.collect { host.visibleMessages(peer, it) }
     }
-    ChatComposerDock(modifier.fillMaxHeight().testTag("chat-root"), peer, onPick = { text ->
-        if (host.state.selectedId == peer && !host.state.draftLoading) {
-            val inserted = insertEmoji(editor, text)
-            host.editDraft(inserted.text)
-            if (host.state.draft == inserted.text) editor = inserted
-        }
-    }) { dock ->
+    ChatComposerDock(modifier.fillMaxHeight().testTag("chat-root"), peer,
+        onPick = { editFromPicker(insertEmoji(editor, it)) },
+        canBackspace = state.ready && !state.draftLoading && editor.selection.max > 0,
+        onBackspace = { editFromPicker(deletePreviousCharacter(editor)) }) { dock ->
         Column(Modifier.fillMaxSize()) {
             TopAppBar(
                 modifier = Modifier.testTag("chat-header"),

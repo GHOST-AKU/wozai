@@ -224,7 +224,8 @@ class MainActivity : ComponentActivity() {
     private val identityScan = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
             identityResult = result.data?.getStringExtra("code")
-            if (identityResult == null) { clearIdentityRequest(); showNotice(text("verificationReadFailed")) }
+            identityImage = result.data?.data?.takeIf { it.scheme == "content" }
+            if (identityResult == null && identityImage == null) { clearIdentityRequest(); showNotice(text("verificationReadFailed")) }
             else resumeIdentityResult()
         } else clearIdentityRequest()
     }
@@ -786,8 +787,8 @@ class MainActivity : ComponentActivity() {
             else showNotice(text("attachmentRetrySelectAgain"))
         } else {
             attachmentPreview.launch(AttachmentSelection.result(uris)
-                .setClass(this, AttachmentSelectionActivity::class.java)
-                .putParcelableArrayListExtra(AttachmentSelection.URIS, uris))
+                .setClass(this, NextAttachmentReviewActivity::class.java)
+                .putExtra(NextAttachmentReviewActivity.RECIPIENT, c.selectedName))
         }
     }
     fun attachmentAction(record: AttachmentRecord, action: String) {
@@ -929,7 +930,7 @@ class MainActivity : ComponentActivity() {
         return true
     }
     fun scanIdentity(snapshot: IdentityVerification) {
-        if (beginIdentity(snapshot)) try { identityScan.launch(Intent(this, QrScanActivity::class.java)) }
+        if (beginIdentity(snapshot)) try { identityScan.launch(Intent(this, NextQrScanActivity::class.java)) }
         catch (_: ActivityNotFoundException) { clearIdentityRequest(); showNotice(text("verificationReadFailed")) }
     }
     fun pickIdentityImage(snapshot: IdentityVerification) {
