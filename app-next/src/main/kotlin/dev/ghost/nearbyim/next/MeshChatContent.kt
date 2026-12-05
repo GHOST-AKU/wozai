@@ -3,6 +3,7 @@ package dev.ghost.nearbyim.next
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -13,17 +14,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ghost.nearbyim.AndroidText
 import dev.ghost.nearbyim.R
+import dev.ghost.nearbyim.mesh.MeshMessage
 import dev.ghost.nearbyim.mesh.MeshSnapshot
 import dev.ghost.nearbyim.mesh.MeshText
+import java.time.LocalDate
 
 /** Chat presentation contains no radio or service ownership. */
 @Composable
@@ -45,14 +54,13 @@ internal fun MeshChatContent(
             if (value.text != draft) onDraft(value.text)
         }
     }
-    val context = LocalContext.current
     val calendar = rememberChatCalendar()
     val messages = remember(state.messages) { state.messages.asReversed() }
     val days = remember(messages, calendar.zone) { messages.map { calendar.day(it.createdMillis) } }
     ChatComposerDock(Modifier.fillMaxSize(), onPick = { edit(insertEmoji(editor, it)) },
         canBackspace = editor.selection.max > 0, onBackspace = { edit(deletePreviousCharacter(editor)) },
         onDockOpen = onDockOpen) { dock ->
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(end = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -66,87 +74,130 @@ internal fun MeshChatContent(
                     AppIcon(R.drawable.outline_more_vert_24, stringResource(R.string.mesh_options))
                 }
             }
-            Column(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(statusIssue ?: when {
-                            state.starting -> stringResource(R.string.mesh_starting)
-                            state.running && state.neighbors.isNotEmpty() -> stringResource(R.string.mesh_connected, state.neighbors.size)
-                            state.running -> stringResource(R.string.mesh_running)
-                            else -> stringResource(R.string.mesh_waiting_restore)
-                        }, style = MaterialTheme.typography.bodyMedium,
-                            color = if (statusIssue == null) MaterialTheme.colorScheme.onSurface
-                                else MaterialTheme.colorScheme.error)
-                        Text(stringResource(if (state.running && state.relay) R.string.mesh_relay_on else R.string.mesh_public_short),
-                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    statusAction()
-                }
-                if (state.messages.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.mesh_empty))
-                        Text(stringResource(R.string.mesh_empty_hint), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true,
-                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom), contentPadding = PaddingValues(vertical = 8.dp)) {
+            val status = statusIssue ?: when {
+                state.starting -> stringResource(R.string.mesh_starting)
+                !state.running -> stringResource(R.string.mesh_waiting_restore)
+                state.neighbors.isEmpty() -> stringResource(R.string.mesh_running)
+                else -> null
+            }
+            if (status != null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(status, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (statusIssue != null) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant)
+                statusAction()
+            }
+            if (messages.isEmpty()) {
+                Text(stringResource(R.string.mesh_empty),
+                    Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 12.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                // Keep the latest item anchored for scrollable history, with short lists laid out from the top.
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("mesh-timeline"), reverseLayout = true,
+                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Top),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                     itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
+                        val day = days[index]
+                        val startsDay = day != null && day != days.getOrNull(index + 1)
                         Column {
-                            val day = days[index]
-                            if (day != null && day != days.getOrNull(index + 1)) {
+                            if (day != null && startsDay && (day != calendar.today || index < days.lastIndex)) {
                                 ChatDayHeading(message.createdMillis, day, calendar.today)
                             }
-                            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = if (message.own) Alignment.CenterEnd else Alignment.CenterStart) {
-                                Card(Modifier.widthIn(max = minOf(520.dp, maxWidth * 0.9f)),
-                                    colors = CardDefaults.cardColors(containerColor = if (message.own)
-                                        MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)) {
-                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(
-                                            if (message.own) stringResource(R.string.mesh_own) else message.nickname ?: message.origin.take(12),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        TextMessageBody(message.body)
-                                        val status = when (message.state) {
-                                            "queued" -> R.string.mesh_queued
-                                            "handed" -> R.string.mesh_handed
-                                            "expired" -> R.string.mesh_expired
-                                            "received" -> R.string.mesh_received
-                                            "stopped_unconfirmed" -> R.string.mesh_stopped
-                                            else -> R.string.mesh_unknown
-                                        }
-                                        val time = remember(context, message.createdMillis, day) {
-                                            if (day == null) null else AndroidText.date(context, message.createdMillis, "jm")
-                                        }
-                                        val label = stringResource(status)
-                                        Text(if (time == null) label else "$time · $label",
-                                            style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
+                            MeshMessageBubble(message, day)
                         }
                     }
                 }
-                val bytes = remember(draft) { draft.toByteArray(Charsets.UTF_8).size }
-                OutlinedTextField(value = editor, onValueChange = ::edit,
-                    label = { Text(stringResource(R.string.mesh_input)) },
-                    modifier = Modifier.fillMaxWidth().focusRequester(dock.focusRequester)
-                        .onFocusChanged { if (it.isFocused) dock.composerFocused() }, maxLines = 4,
-                    isError = bytes > bodyLimit,
-                    leadingIcon = { ComposerEmojiButton(dock) },
-                    supportingText = if (bytes > bodyLimit - 248) {
-                        { Text(if (bytes > bodyLimit) stringResource(R.string.mesh_too_long, bodyLimit) else "$bytes / $bodyLimit") }
-                    } else null,
-                    trailingIcon = {
-                        IconButton(enabled = state.running && !sending && draft.isNotBlank() && bytes <= bodyLimit, onClick = onSend) {
-                            AppIcon(R.drawable.outline_send_24, stringResource(R.string.mesh_send))
-                        }
-                    })
-                Spacer(Modifier.height(4.dp))
+            }
+            MeshComposer(editor, draft, ::edit, dock, bodyLimit, state.running && !sending, onSend)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MeshMessageBubble(message: MeshMessage, day: LocalDate?) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val time = remember(context, message.createdMillis, day) {
+        if (day == null) null else AndroidText.date(context, message.createdMillis, "jm")
+    }
+    val status = stringResource(when (message.state) {
+        "queued" -> R.string.mesh_queued
+        "handed" -> R.string.mesh_handed
+        "expired" -> R.string.mesh_expired
+        "received" -> R.string.mesh_received
+        "stopped_unconfirmed" -> R.string.mesh_stopped
+        else -> R.string.mesh_unknown
+    })
+    val compactStatus = when (message.state) {
+        "received" -> null
+        "handed" -> stringResource(R.string.mesh_unknown)
+        else -> status
+    }
+    val warning = message.state == "expired" || message.state == "stopped_unconfirmed"
+    BoxWithConstraints(Modifier.fillMaxWidth(),
+        contentAlignment = if (message.own) Alignment.CenterEnd else Alignment.CenterStart) {
+        Surface(Modifier.widthIn(max = minOf(520.dp, maxWidth * .9f)),
+            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp,
+                bottomStart = if (message.own) 16.dp else 4.dp, bottomEnd = if (message.own) 4.dp else 16.dp),
+            color = if (message.own) scheme.primaryContainer else scheme.surfaceContainer,
+            contentColor = if (message.own) scheme.onPrimaryContainer else scheme.onSurface) {
+            Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                if (!message.own) {
+                    Text(message.nickname ?: message.origin.take(12), style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextMessageBody(message.body, Modifier.semantics { stateDescription = status }, details = status)
+                    val metadata = listOfNotNull(time, compactStatus).joinToString(" · ")
+                    if (metadata.isNotEmpty()) {
+                        Text(metadata, Modifier.align(Alignment.CenterVertically),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (warning) scheme.error else LocalContentColor.current.copy(alpha = .78f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MeshComposer(
+    editor: TextFieldValue,
+    draft: String,
+    onDraft: (TextFieldValue) -> Unit,
+    dock: ComposerDockControls,
+    bodyLimit: Int,
+    ready: Boolean,
+    onSend: () -> Unit,
+) {
+    val bytes = remember(draft) { draft.toByteArray(Charsets.UTF_8).size }
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        if (bytes > bodyLimit - 248) Text(
+            if (bytes > bodyLimit) stringResource(R.string.mesh_too_long, bodyLimit) else "$bytes / $bodyLimit",
+            Modifier.padding(start = 12.dp, bottom = 4.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (bytes > bodyLimit) scheme.error else scheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+            TextField(value = editor, onValueChange = onDraft,
+                placeholder = { Text(stringResource(R.string.mesh_input)) },
+                modifier = Modifier.weight(1f).focusRequester(dock.focusRequester)
+                    .onFocusChanged { if (it.isFocused) dock.composerFocused() },
+                shape = RoundedCornerShape(28.dp), maxLines = 4, isError = bytes > bodyLimit,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = scheme.surfaceContainerHigh,
+                    unfocusedContainerColor = scheme.surfaceContainer,
+                    errorContainerColor = scheme.surfaceContainer,
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                    errorIndicatorColor = Color.Transparent,
+                ),
+                leadingIcon = { ComposerEmojiButton(dock) })
+            FilledIconButton(onClick = onSend, modifier = Modifier.padding(bottom = 4.dp),
+                enabled = ready && draft.isNotBlank() && bytes <= bodyLimit) {
+                AppIcon(R.drawable.outline_send_24, stringResource(R.string.mesh_send))
             }
         }
     }

@@ -213,6 +213,8 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
             }) { Text(stringResource(R.string.mesh_visible)) }
             HorizontalDivider()
             Text(stringResource(R.string.mesh_neighbors, state.neighbors.size), style = MaterialTheme.typography.bodySmall)
+            if (state.running && state.relay) Text(stringResource(R.string.mesh_relay_on),
+                style = MaterialTheme.typography.bodySmall)
             Text(stringResource(R.string.mesh_public_notice), style = MaterialTheme.typography.bodySmall)
             Text(stringResource(R.string.mesh_receive_rule), style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { options = false; historyRules = true }) {

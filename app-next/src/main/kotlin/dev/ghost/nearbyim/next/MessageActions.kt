@@ -36,7 +36,7 @@ internal fun copySensitiveText(context: Context, label: String, text: String) {
 }
 
 @Composable
-internal fun TextMessageBody(body: String, modifier: Modifier = Modifier) {
+internal fun TextMessageBody(body: String, modifier: Modifier = Modifier, details: String? = null) {
     val context = LocalContext.current
     val label = stringResource(R.string.next_message_actions)
     var menu by remember { mutableStateOf(false) }
@@ -45,6 +45,11 @@ internal fun TextMessageBody(body: String, modifier: Modifier = Modifier) {
     Box {
         Text(body, modifier.messageLongPress(label, openMenu), style = MaterialTheme.typography.bodyLarge)
         DropdownMenu(menu, onDismissRequest = { menu = false }) {
+            if (details != null) {
+                Text(details, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalDivider()
+            }
             DropdownMenuItem(text = { Text(stringResource(R.string.next_copy_message)) },
                 leadingIcon = { AppIcon(R.drawable.outline_content_copy_24) }, onClick = {
                     menu = false
