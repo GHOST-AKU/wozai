@@ -3,10 +3,13 @@ package dev.ghost.nearbyim.next
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.pm.ShortcutManager
 import android.media.RingtoneManager
+import android.os.Build
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,6 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
@@ -25,6 +29,7 @@ class MessageNotificationsTest {
         val manager = app.getSystemService(NotificationManager::class.java)
         val peer = UUID.randomUUID().toString()
         MessageNotifications.post(app, peer, "Sender", "First message", "first", generation = "live-session")
+        val firstShortcutId = manager.activeNotifications.single { it.tag == peer }.notification.shortcutId
         MessageNotifications.post(app, peer, "Sender", "Latest message", "latest", generation = "live-session")
         MessageNotifications.post(app, MessageNotifications.NEARBY, "Neighbor", "Nearby message", "nearby-id", meshToken = 7)
         val private = manager.activeNotifications.single { it.tag == peer }.notification
@@ -42,6 +47,25 @@ class MessageNotificationsTest {
         assertEquals(private.group, summary.notification.group)
         assertEquals(Notification.VISIBILITY_PRIVATE, summary.notification.visibility)
         assertTrue(summary.notification.publicVersion.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES).isNullOrEmpty())
+        assertNull(summary.notification.shortcutId)
+        assertNull(private.publicVersion.shortcutId)
+        if (Build.VERSION.SDK_INT >= 30) {
+            assertNotNull(firstShortcutId)
+            assertEquals(firstShortcutId, private.shortcutId)
+            assertNotNull(nearby.shortcutId)
+            assertNotEquals(private.shortcutId, nearby.shortcutId)
+            val shortcuts = app.getSystemService(ShortcutManager::class.java).dynamicShortcuts.associateBy { it.id }
+            val privateShortcut = shortcuts.getValue(requireNotNull(private.shortcutId))
+            val nearbyShortcut = shortcuts.getValue(requireNotNull(nearby.shortcutId))
+            assertTrue(ReflectionHelpers.callInstanceMethod<Boolean>(privateShortcut, "isLongLived"))
+            assertTrue(ReflectionHelpers.callInstanceMethod<Boolean>(nearbyShortcut, "isLongLived"))
+            assertEquals(peer, MessageNotifications.destination(requireNotNull(privateShortcut.intent)))
+            assertEquals(MessageNotifications.NEARBY, MessageNotifications.destination(requireNotNull(nearbyShortcut.intent)))
+            assertEquals(app.getString(R.string.next_private_notifications), privateShortcut.shortLabel.toString())
+        } else {
+            assertNull(private.shortcutId)
+            assertNull(nearby.shortcutId)
+        }
         val action = shadowOf(private.actions.single { !it.remoteInputs.isNullOrEmpty() }.actionIntent).savedIntent
         assertEquals("live-session", MessageNotifications.conversation(action)?.generation)
         assertEquals(listOf("first", "latest"), MessageNotifications.conversation(action)?.incomingIds)

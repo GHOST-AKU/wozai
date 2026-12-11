@@ -10,6 +10,8 @@ import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -21,6 +23,7 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.annotation.RequiresApi
 import dev.ghost.nearbyim.AndroidText
 import dev.ghost.nearbyim.AndroidAvatars
 import dev.ghost.nearbyim.MainActivity
@@ -70,9 +73,36 @@ internal object MessageNotifications {
     }?.schemeSpecificPart?.takeIf { it == NEARBY || peerId.matches(it) }
 
     fun open(context: Context, target: String): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).setAction(OPEN).setData(Uri.fromParts(SCHEME, target, null))
+        return PendingIntent.getActivity(context, 0, openIntent(context, target), PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun openIntent(context: Context, target: String): Intent =
+        Intent(context, MainActivity::class.java).setAction(OPEN).setData(Uri.fromParts(SCHEME, target, null))
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun attachConversationShortcut(context: Context, target: String, builder: Notification.Builder) {
+        val shortcuts = context.getSystemService(ShortcutManager::class.java) ?: return
+        // Launcher surfaces can display published shortcuts even when notifications hide their previews.
+        val label = if (target == NEARBY) AndroidText.get(context, "nearby")
+            else context.getString(R.string.next_private_notifications)
+        try {
+            val shortcut = ShortcutInfo.Builder(context, "wozai-conversation-$target")
+                .setShortLabel(label)
+                .setIntent(openIntent(context, target))
+                .setPerson(Person.Builder().setName(label).setKey(target).build())
+                .setCategories(setOf(ShortcutInfo.SHORTCUT_CATEGORY_CONVERSATION))
+                .setLongLived(true)
+                .build()
+            shortcuts.pushDynamicShortcut(shortcut)
+            builder.setShortcutId(shortcut.id)
+        } catch (_: IllegalStateException) {
+            // Shortcuts are temporarily unavailable before the user first unlocks the device.
+        } catch (_: IllegalArgumentException) {
+            // Some launcher configurations cannot publish a shortcut for this activity.
+        } catch (_: SecurityException) {
+            // A platform restriction must not prevent posting a plain message notification.
+        }
     }
 
     fun settings(context: Context, channel: String): Intent {
@@ -201,6 +231,7 @@ internal object MessageNotifications {
             .setPublicVersion(publicVersion).setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setDeleteIntent(action(context, target, item.token, DISMISS, false))
             .setAutoCancel(true).setOnlyAlertOnce(unsent != null)
+        if (Build.VERSION.SDK_INT >= 30) attachConversationShortcut(context, target, builder)
         val markRead = action(context, target, item.token, READ, false)
         val mark = Notification.Action.Builder(Icon.createWithResource(context, R.drawable.outline_chat_bubble_24),
             context.getString(R.string.next_notification_mark_read), markRead)
