@@ -34,7 +34,11 @@ final class StoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("chat.sqlite")
         let store = try ChatStore(url: url)
-        let peerID = UUID().uuidString.lowercased()
+        let remote = DeviceIdentity()
+        let local = DeviceIdentity()
+        let peerID = remote.id
+        let peer = VerifiedPeer(id: peerID, nickname: "Remote", root: remote.root, capabilities: 3)
+        try await store.recordPeer(peer, remember: false, localRoot: local.root)
         let id = UUID().uuidString.lowercased()
         let frame = NIMFrame(type: .text, id: id, body: "message")
         try await store.saveIncoming(peerID: peerID, frame: frame)
@@ -50,6 +54,10 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(remaining.map(\.outgoing), [true])
         let pending = try await reopened.pendingReads(peerID: peerID)
         XCTAssertTrue(pending.isEmpty)
+        try await reopened.deleteText(XCTUnwrap(remaining.first))
+        let conversations = try await reopened.conversations(localRoot: local.root)
+        XCTAssertEqual(conversations.count, 1)
+        XCTAssertNil(conversations.first?.preview)
     }
 
     func testPhotoReadRequiresACompletedPhotoAndMatchingRoot() async throws {

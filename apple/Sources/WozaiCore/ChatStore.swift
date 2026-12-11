@@ -295,6 +295,7 @@ private final class SQLiteDatabase: @unchecked Sendable {
             for index in 0..<sqlite3_column_count(statement) {
                 let name = String(cString: sqlite3_column_name(statement, index))
                 switch sqlite3_column_type(statement, index) {
+                case SQLITE_NULL: continue
                 case SQLITE_INTEGER: row[name] = .integer(sqlite3_column_int64(statement, index))
                 case SQLITE_BLOB:
                     let length = Int(sqlite3_column_bytes(statement, index))
