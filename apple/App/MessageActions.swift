@@ -78,31 +78,35 @@ struct TextMessageMenu: ViewModifier {
 
     func body(content: Content) -> some View {
         let quote = QuotedText.preview(text)
-        content.contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 16))
-            .contextMenu {
-                if canReact, !quote.isEmpty {
-                    Menu("Emoji reply", systemImage: "face.smiling") {
-                        ForEach(["❤️", "👍", "😂", "😮", "😢", "🙏"], id: \.self) { emoji in
-                            Button { react(quote, emoji) } label: { Text(verbatim: emoji) }
-                        }
+        #if os(iOS)
+        let bubble = content.contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 16))
+        #else
+        let bubble = content
+        #endif
+        bubble.contextMenu {
+            if canReact, !quote.isEmpty {
+                Menu("Emoji reply", systemImage: "face.smiling") {
+                    ForEach(["❤️", "👍", "😂", "😮", "😢", "🙏"], id: \.self) { emoji in
+                        Button { react(quote, emoji) } label: { Text(verbatim: emoji) }
                     }
                 }
-                if canReply, !quote.isEmpty {
-                    Button("Reply", systemImage: "arrowshape.turn.up.left") { reply(quote) }
-                }
-                Button("Forward", systemImage: "arrowshape.turn.up.right", action: forward)
-                Button("Copy message", systemImage: "doc.on.doc") {
-                    #if os(macOS)
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                    #else
-                    UIPasteboard.general.setItems([[UTType.plainText.identifier: text]], options: [.localOnly: true])
-                    #endif
-                }
-                Button("Select text", systemImage: "text.cursor", action: select)
-                ShareLink(item: text) { Label("Share message", systemImage: "square.and.arrow.up") }
-                Button("Delete message", systemImage: "trash", role: .destructive, action: delete)
             }
+            if canReply, !quote.isEmpty {
+                Button("Reply", systemImage: "arrowshape.turn.up.left") { reply(quote) }
+            }
+            Button("Forward", systemImage: "arrowshape.turn.up.right", action: forward)
+            Button("Copy message", systemImage: "doc.on.doc") {
+                #if os(macOS)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                #else
+                UIPasteboard.general.setItems([[UTType.plainText.identifier: text]], options: [.localOnly: true])
+                #endif
+            }
+            Button("Select text", systemImage: "text.cursor", action: select)
+            ShareLink(item: text) { Label("Share message", systemImage: "square.and.arrow.up") }
+            Button("Delete message", systemImage: "trash", role: .destructive, action: delete)
+        }
     }
 }
 
