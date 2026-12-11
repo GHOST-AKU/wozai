@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.pm.ShortcutManager
 import android.media.RingtoneManager
 import android.os.Build
+import dev.ghost.nearbyim.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
