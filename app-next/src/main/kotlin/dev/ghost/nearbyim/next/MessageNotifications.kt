@@ -81,14 +81,17 @@ internal object MessageNotifications {
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     @RequiresApi(Build.VERSION_CODES.R)
-    private fun attachConversationShortcut(context: Context, target: String, builder: Notification.Builder) {
+    private fun attachConversationShortcut(context: Context, target: String, sender: String,
+                                           builder: Notification.Builder) {
         val shortcuts = context.getSystemService(ShortcutManager::class.java) ?: return
-        // Launcher surfaces can display published shortcuts even when notifications hide their previews.
-        val label = if (target == NEARBY) AndroidText.get(context, "nearby")
-            else context.getString(R.string.next_private_notifications)
+        val nearby = target == NEARBY
+        val label = if (nearby) AndroidText.get(context, "nearby") else context.getString(R.string.next_private_notifications)
+        // System UI uses the long label as the conversation title, while launchers can use the short label.
+        val title = if (nearby) label else sender.ifBlank { label }
         try {
             val shortcut = ShortcutInfo.Builder(context, "wozai-conversation-$target")
                 .setShortLabel(label)
+                .setLongLabel(title)
                 .setIntent(openIntent(context, target))
                 .setPerson(Person.Builder().setName(label).setKey(target).build())
                 .setCategories(setOf(ShortcutInfo.SHORTCUT_CATEGORY_CONVERSATION))
@@ -231,7 +234,7 @@ internal object MessageNotifications {
             .setPublicVersion(publicVersion).setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setDeleteIntent(action(context, target, item.token, DISMISS, false))
             .setAutoCancel(true).setOnlyAlertOnce(unsent != null)
-        if (Build.VERSION.SDK_INT >= 30) attachConversationShortcut(context, target, builder)
+        if (Build.VERSION.SDK_INT >= 30) attachConversationShortcut(context, target, last.author, builder)
         val markRead = action(context, target, item.token, READ, false)
         val mark = Notification.Action.Builder(Icon.createWithResource(context, R.drawable.outline_chat_bubble_24),
             context.getString(R.string.next_notification_mark_read), markRead)

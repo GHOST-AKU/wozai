@@ -62,6 +62,8 @@ class MessageNotificationsTest {
             assertEquals(peer, MessageNotifications.destination(requireNotNull(privateShortcut.intent)))
             assertEquals(MessageNotifications.NEARBY, MessageNotifications.destination(requireNotNull(nearbyShortcut.intent)))
             assertEquals(app.getString(R.string.next_private_notifications), privateShortcut.shortLabel.toString())
+            assertEquals("Sender", privateShortcut.longLabel.toString())
+            assertEquals(nearbyShortcut.shortLabel, nearbyShortcut.longLabel)
         } else {
             assertNull(private.shortcutId)
             assertNull(nearby.shortcutId)
