@@ -232,7 +232,7 @@ final class NativeChatTests: XCTestCase {
     }
 
     #if os(iOS)
-    func testNativeChatNavigationWithJavaPeer() throws {
+    func testNativeChatNavigationWithJavaPeer() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
@@ -278,7 +278,6 @@ final class NativeChatTests: XCTestCase {
         evidence.name = "native-chat-navigation"
         evidence.lifetime = .keepAlways
         add(evidence)
-        try drivePeer("finish")
     }
 
     func testSettingsBottomActionOpensNativeDetails() {
