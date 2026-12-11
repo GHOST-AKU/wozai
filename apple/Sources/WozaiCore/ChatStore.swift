@@ -55,10 +55,14 @@ public actor ChatStore {
         try database.run("PRAGMA cache_size=-1024")
         try database.run("CREATE TABLE IF NOT EXISTS contacts (id TEXT PRIMARY KEY, nickname TEXT NOT NULL, root BLOB NOT NULL, local_root BLOB NOT NULL, trusted INTEGER NOT NULL, verified INTEGER NOT NULL DEFAULT 0, activity INTEGER NOT NULL DEFAULT 0)")
         try database.run("CREATE TABLE IF NOT EXISTS messages (peer TEXT NOT NULL, id TEXT NOT NULL, outgoing INTEGER NOT NULL, body TEXT NOT NULL, time INTEGER NOT NULL, status TEXT NOT NULL, PRIMARY KEY(peer,id,outgoing))")
+        if try !database.rows("PRAGMA table_info(messages)").contains(where: { $0["name"]?.text == "deleted" }) {
+            try database.run("ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+        }
         // SQLite indexes include rowid, so peer + local insertion order needs no timestamp index.
         try database.run("CREATE INDEX IF NOT EXISTS message_receipt_order ON messages(peer)")
         try database.run("DROP INDEX IF EXISTS message_order")
         try database.run("CREATE TABLE IF NOT EXISTS local_reads (peer TEXT NOT NULL,id TEXT NOT NULL,state TEXT NOT NULL,PRIMARY KEY(peer,id))")
+        try database.run("CREATE TABLE IF NOT EXISTS photo_receipts (peer TEXT NOT NULL,root BLOB NOT NULL,id TEXT NOT NULL,outgoing INTEGER NOT NULL,read INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(peer,root,id,outgoing))")
         try database.run("CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
         try database.run("CREATE TABLE IF NOT EXISTS drafts (peer TEXT PRIMARY KEY, body TEXT NOT NULL)")
         try database.run("UPDATE messages SET status='unconfirmed' WHERE outgoing=1 AND status IN ('pending','sent')")
@@ -67,6 +71,8 @@ public actor ChatStore {
     public func recordPeer(_ peer: VerifiedPeer, remember: Bool, localRoot: Data) throws {
         _ = try canonicalRoot(peer.root)
         if let pinned = try trustedRoot(peerID: peer.id), pinned != peer.root { throw WozaiError.identityChanged }
+        try database.run("DELETE FROM local_reads WHERE peer=? AND EXISTS (SELECT 1 FROM contacts WHERE id=? AND root!=?)",
+                         [.text(peer.id), .text(peer.id), .blob(peer.root)])
         try database.run("""
             INSERT INTO contacts(id,nickname,root,local_root,trusted,activity) VALUES(?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET nickname=excluded.nickname,
@@ -92,7 +98,7 @@ public actor ChatStore {
     public func conversations(localRoot: Data) throws -> [Conversation] {
         try database.rows("""
             SELECT contacts.*, (SELECT substr(body, 1, 160) FROM messages
-                WHERE peer = contacts.id ORDER BY rowid DESC LIMIT 1) AS preview
+                WHERE peer = contacts.id AND deleted=0 ORDER BY rowid DESC LIMIT 1) AS preview
             FROM contacts ORDER BY activity DESC LIMIT 500
             """).map { row in
             Conversation(id: row["id"]!.text, nickname: row["nickname"]!.text, root: row["root"]!.blob,
@@ -107,8 +113,9 @@ public actor ChatStore {
     public func saveIncoming(peerID: String, frame: NIMFrame) throws -> Bool {
         guard frame.type == .text else { throw WozaiError.protocolViolation }
         _ = try frame.encoded(textLimit: TextLimits.extended)
-        let prior = try database.rows("SELECT body,time FROM messages WHERE peer=? AND id=? AND outgoing=0", [.text(peerID), .text(frame.id)])
+        let prior = try database.rows("SELECT body,time,deleted FROM messages WHERE peer=? AND id=? AND outgoing=0", [.text(peerID), .text(frame.id)])
         if let row = prior.first {
+            if row["deleted"]?.integer == 1 { return false }
             guard row["body"]!.text == frame.body, row["time"]!.integer == Int64(frame.timestamp) else { throw WozaiError.protocolViolation }
             return false
         }
@@ -125,6 +132,20 @@ public actor ChatStore {
         try database.run("INSERT INTO messages(peer,id,outgoing,body,time,status) VALUES(?,?,?,?,?,?)",
                          [.text(peerID), .text(frame.id), .integer(outgoing ? 1 : 0), .text(frame.body), .integer(Int64(frame.timestamp)), .text(status.rawValue)])
         try database.run("UPDATE contacts SET activity=? WHERE id=?", [.integer(Int64(Date().timeIntervalSince1970 * 1000)), .text(peerID)])
+    }
+
+    public func deleteText(_ message: ChatMessage) throws {
+        let key: [SQLValue] = [.text(message.peerID), .text(message.id)]
+        // Keep the row identity for pagination and suppress replay without keeping its text.
+        try database.run("BEGIN IMMEDIATE")
+        do {
+            try database.run("UPDATE messages SET body='',deleted=1 WHERE peer=? AND id=? AND outgoing=? AND rowid=?",
+                             key + [.integer(message.outgoing ? 1 : 0), .integer(message.cursor.sequence)])
+            if !message.outgoing {
+                try database.run("DELETE FROM local_reads WHERE peer=? AND id=lower(?)", key)
+            }
+            try database.run("COMMIT")
+        } catch { try? database.run("ROLLBACK"); throw error }
     }
 
     public func setOutgoingStatus(peerID: String, id: String, status: MessageStatus) throws {
@@ -147,15 +168,41 @@ public actor ChatStore {
     public func observed(peerID: String, ids: [String]) throws {
         guard try readReceiptsEnabled(), ids.count <= 32, ids.allSatisfy({ $0.utf8.count == 36 && UUID(uuidString: $0) != nil }) else { return }
         for id in ids {
-            try database.run("INSERT OR IGNORE INTO local_reads(peer,id,state) SELECT peer,lower(id),'pending' FROM messages WHERE peer=? AND id=? COLLATE NOCASE AND outgoing=0", [.text(peerID), .text(id)])
+            let key: [SQLValue] = [.text(peerID), .text(id)]
+            try database.run("INSERT OR IGNORE INTO local_reads(peer,id,state) SELECT peer,lower(id),'pending' FROM messages WHERE peer=? AND id=? COLLATE NOCASE AND outgoing=0 AND deleted=0", key)
+            try database.run("""
+                INSERT OR IGNORE INTO local_reads(peer,id,state)
+                SELECT photo.peer,photo.id,'pending' FROM photo_receipts AS photo
+                JOIN contacts ON contacts.id=photo.peer AND contacts.root=photo.root
+                WHERE photo.peer=? AND photo.id=lower(?) AND photo.outgoing=0
+                """, key)
         }
     }
     public func pendingReads(peerID: String) throws -> [String] {
         try database.rows("SELECT id FROM local_reads WHERE peer=? AND state='pending' ORDER BY rowid LIMIT 32", [.text(peerID)]).map { $0["id"]!.text }
     }
     public func read(peerID: String, ids: [String]) throws {
-        for id in ids { try setOutgoingStatus(peerID: peerID, id: id, status: .read) }
+        for id in ids {
+            try setOutgoingStatus(peerID: peerID, id: id, status: .read)
+            try database.run("""
+                UPDATE photo_receipts SET read=1 WHERE peer=? AND id=lower(?) AND outgoing=1
+                AND root=(SELECT root FROM contacts WHERE contacts.id=photo_receipts.peer)
+                """, [.text(peerID), .text(id)])
+        }
     }
+
+    public func registerPhotoReceipt(_ record: AttachmentRecord) throws {
+        guard record.info.isPreviewableImage,
+              record.state == (record.outgoing ? "saved" : "received") else { return }
+        try database.run("INSERT OR IGNORE INTO photo_receipts(peer,root,id,outgoing) VALUES(?,?,lower(?),?)",
+                         [.text(record.peerID), .blob(record.root), .text(record.id), .integer(record.outgoing ? 1 : 0)])
+    }
+
+    public func isPhotoRead(_ record: AttachmentRecord) throws -> Bool {
+        try database.rows("SELECT read FROM photo_receipts WHERE peer=? AND root=? AND id=lower(?) AND outgoing=1",
+                          [.text(record.peerID), .blob(record.root), .text(record.id)]).first?["read"]?.integer == 1
+    }
+
     public func readAcknowledged(peerID: String, ids: [String]) throws {
         for id in ids { try database.run("UPDATE local_reads SET state='notified' WHERE peer=? AND id=? AND state='pending'", [.text(peerID), .text(id)]) }
     }
@@ -172,7 +219,7 @@ public actor ChatStore {
             bindings.append(.integer(before.sequence))
         } else { condition = "" }
         // One lookahead row distinguishes a full oldest page from a page with older history.
-        let rows = try database.rows("SELECT rowid AS sequence,* FROM messages WHERE peer=?" + condition + " ORDER BY rowid DESC LIMIT 201", bindings)
+        let rows = try database.rows("SELECT rowid AS sequence,* FROM messages WHERE peer=? AND deleted=0" + condition + " ORDER BY rowid DESC LIMIT 201", bindings)
         let messages = try rows.prefix(200).reversed().map { row in
             guard let status = MessageStatus(rawValue: row["status"]!.text) else { throw WozaiError.storage }
             let timestamp = UInt64(row["time"]!.integer)

@@ -94,7 +94,7 @@ private actor Harness {
                     longSent = true
                     try await session?.sendText(String(repeating: "中", count: 10922) + "ab")
                 }
-            case .changed, .transfer: break
+            case .changed, .transfer, .incomingText: break
             case .closed(let reason): closedNormally = reason == nil; failure = reason
             }
         } catch { failure = error.localizedDescription; await session?.stop(reason: failure) }

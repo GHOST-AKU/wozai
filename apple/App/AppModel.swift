@@ -19,6 +19,7 @@ final class AppModel {
         let peerID: String
         let root: Data
         let body: String
+        let draft: String
         let deadline: ContinuousClock.Instant
     }
 
@@ -27,6 +28,7 @@ final class AppModel {
     var identity: DeviceIdentity?
     var nickname = UserDefaults.standard.string(forKey: "nickname") ?? "NearbyIM"
     #if os(iOS)
+    @ObservationIgnored var onIncoming: ((VerifiedPeer, NIMFrame) -> Void)?
     var profileAvatar: Data?
     var savingProfileAvatar = false
     #endif
@@ -257,6 +259,10 @@ final class AppModel {
         case .textLimit(let peer, let limit):
             if activePeer?.id == peer { textLimit = limit }
         case .changed(let peer): changed(peer)
+        case .incomingText(let peer, let frame):
+            #if os(iOS)
+            if !isViewing(peerID: peer.id) { onIncoming?(peer, frame) }
+            #endif
         case .attachmentOffer(let info): fileConsent.replace(info)
         case .transfer(let record):
             if connectionPath.kind != .unavailable { transferPaths[record.key] = connectionPath }
@@ -381,8 +387,15 @@ final class AppModel {
             let records = try await Task.detached {
                 try AttachmentEngine(peer: peer, connection: String(repeating: "0", count: 64), journal: journal, directory: journal).records()
             }.value
-            for record in records where transfers[record.key] == nil { transfers[record.key] = record }
+            for record in records where transfers[record.key] == nil {
+                try await store.registerPhotoReceipt(record)
+                if transfers[record.key] == nil { transfers[record.key] = record }
+            }
         } catch { show(error) }
+    }
+
+    func isPhotoRead(_ record: AttachmentRecord) async -> Bool {
+        (try? await store?.isPhotoRead(record)) == true
     }
 
     func dismissConsent() { if connectionState == .awaitingConsent { disconnect() } }
@@ -406,6 +419,9 @@ final class AppModel {
         guard viewedConversation?.id != contact.id || viewedConversation?.root != contact.root ||
               viewedConversation?.remembered != contact.remembered else { return }
         viewedConversation = contact
+        #if os(iOS)
+        MobileMessageNotifications.clear(contact.id)
+        #endif
         automaticAttempts = 0
         automaticPaused = false
         privateStatus = nil
@@ -483,10 +499,10 @@ final class AppModel {
 
     func hasDeferredSend(to peerID: String) -> Bool { deferredText?.peerID == peerID }
 
-    func queueText(_ body: String, to contact: Conversation) {
+    func queueText(_ body: String, draft: String, to contact: Conversation) {
         guard foreground, viewedConversation?.id == contact.id, hasAutomaticRoute(contact), deferredText == nil,
               TextLimits.canSend(body, limit: TextLimits.legacy) else { return }
-        let request = DeferredText(peerID: contact.id, root: contact.root, body: body,
+        let request = DeferredText(peerID: contact.id, root: contact.root, body: body, draft: draft,
                                    deadline: ContinuousClock.now.advanced(by: .seconds(60)))
         deferredText = request
         deferredExpiry = Task { [weak self] in
@@ -505,9 +521,9 @@ final class AppModel {
     private func sendDeferred(_ request: DeferredText, peer: VerifiedPeer, generation: UUID) async {
         guard deferredText == request, token == generation, foreground, viewedConversation?.id == peer.id,
               peer.id == request.peerID, peer.root == request.root, request.deadline > .now,
-              draftState(peerID: peer.id).text == request.body else { return }
+              draftState(peerID: peer.id).text == request.draft else { return }
         cancelDeferred()
-        if await send(request.body, peerID: peer.id), draftState(peerID: peer.id).text == request.body {
+        if await send(request.body, peerID: peer.id), draftState(peerID: peer.id).text == request.draft {
             saveDraft(peerID: peer.id, text: "")
         }
     }
@@ -594,7 +610,7 @@ final class AppModel {
 
     func saveDraft(peerID: String, text: String) {
         guard text.utf8.count <= TextLimits.draft else { notice = Notice(message: String(localized: "That edit exceeds the draft budget. The previous draft is unchanged; send large text as a file.")); return }
-        if deferredText?.peerID == peerID, deferredText?.body != text { cancelDeferred() }
+        if deferredText?.peerID == peerID, deferredText?.draft != text { cancelDeferred() }
         let state = draftState(peerID: peerID)
         state.text = text
         state.loaded = true
@@ -653,6 +669,56 @@ final class AppModel {
     func send(_ text: String, peerID: String) async -> Bool {
         guard connectionState == .connected, activePeer?.id == peerID, let session else { return false }
         do { try await session.sendText(text); return true } catch { show(error); return false }
+    }
+
+    #if os(iOS)
+    func isViewing(peerID: String) -> Bool { foreground && viewedConversation?.id == peerID }
+
+    func hasConversation(_ peerID: String) async -> Bool {
+        if !conversations.contains(where: { $0.id == peerID }) { await refreshConversations() }
+        return conversations.contains(where: { $0.id == peerID })
+    }
+
+    func markNotificationRead(peerID: String, id: String) async {
+        guard readReceiptsEnabled, let store else { return }
+        do {
+            try await store.observed(peerID: peerID, ids: [id])
+            if activePeer?.id == peerID { _ = try await session?.observedMessages(peerID: peerID, ids: [id]) }
+        } catch { show(error) }
+    }
+    #endif
+
+    func deleteText(_ message: ChatMessage) async -> Bool {
+        guard let store else { return false }
+        do {
+            try await store.deleteText(message)
+            changed(message.peerID)
+            return true
+        } catch { show(error); return false }
+    }
+
+    func openConversation(_ peerID: String) {
+        openedConversation = ConversationOpening(peerID: peerID, generation: UUID())
+    }
+
+    func forwardText(_ text: String, to contact: Conversation) async -> Bool {
+        await loadDraft(peerID: contact.id)
+        guard conversations.contains(where: { $0.id == contact.id && $0.root == contact.root }) else { return false }
+        guard await appendToDraft(text, peerID: contact.id) else { return false }
+        openConversation(contact.id)
+        return true
+    }
+
+    func appendToDraft(_ text: String, peerID: String) async -> Bool {
+        await loadDraft(peerID: peerID)
+        let previous = draftState(peerID: peerID).text
+        let combined = previous.isEmpty ? text : previous + "\n\n" + text
+        guard combined.utf8.count <= TextLimits.draft else {
+            notice = Notice(message: String(localized: "That edit exceeds the draft budget. The previous draft is unchanged; send large text as a file."))
+            return false
+        }
+        saveDraft(peerID: peerID, text: combined)
+        return true
     }
 
     func updateNickname(_ name: String) {

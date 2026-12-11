@@ -53,6 +53,7 @@ struct RootView: View {
             } else { ProgressView("Opening NearbyIM…") }
         }
         .task { await model.bootstrap() }
+        .onChange(of: model.nickname, initial: true) { _, name in mesh.nickname = name }
         #if os(macOS)
         .sheet(item: $model.consent, onDismiss: { consentPresented = false; model.dismissConsent() }) { peer in
             ConsentView(peer: peer)
@@ -105,6 +106,7 @@ private enum AppTab: String, Hashable { case chats, nearby, settings }
 @MainActor
 private struct MobileNavigation: View {
     @Environment(AppModel.self) private var model
+    @Environment(PublicMeshModel.self) private var mesh
     @SceneStorage("selectedTab") private var tab = AppTab.chats
     @State private var privateDevices = false
 
@@ -125,7 +127,14 @@ private struct MobileNavigation: View {
                 }
             }
         }
-        .onChange(of: model.openedConversation) { _, opened in
+        .onChange(of: mesh.openFromNotification, initial: true) { _, request in
+            if request != nil {
+                privateDevices = false
+                tab = .nearby
+                mesh.openFromNotification = nil
+            }
+        }
+        .onChange(of: model.openedConversation, initial: true) { _, opened in
             if opened != nil { privateDevices = false; tab = .chats }
         }
         .onChange(of: tab) { _, newTab in if newTab != .chats { model.clearViewedConversation() } }
@@ -133,10 +142,7 @@ private struct MobileNavigation: View {
     }
 
     private var chats: some View {
-        ChatsView(showNearby: {
-            privateDevices = false
-            tab = .nearby
-        }, findNearby: findDevices)
+        ChatsView(findNearby: findDevices)
     }
 
     private var nearby: some View {
@@ -152,6 +158,26 @@ private struct MobileNavigation: View {
     }
 }
 
+private enum ChatActivityGroup: CaseIterable {
+    case today, yesterday, earlier
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .today: "Today"
+        case .yesterday: "Yesterday"
+        case .earlier: "Earlier"
+        }
+    }
+
+    func contains(_ milliseconds: UInt64) -> Bool {
+        let date = Date(timeIntervalSince1970: Double(milliseconds) / 1000)
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return self == .today }
+        if calendar.isDateInYesterday(date) { return self == .yesterday }
+        return self == .earlier
+    }
+}
+
 @MainActor
 private struct ChatsView: View {
     @Environment(AppModel.self) private var model
@@ -162,7 +188,6 @@ private struct ChatsView: View {
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @State private var pendingOpening: AppModel.ConversationOpening?
     @State private var search = ""
-    let showNearby: () -> Void
     let findNearby: () -> Void
 
     private var filteredConversations: [Conversation] {
@@ -178,21 +203,28 @@ private struct ChatsView: View {
             NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $compactColumn) {
                 let conversations = filteredConversations
                 List {
-                    ForEach(conversations) { contact in
-                        let selected = sizeClass == .regular && selection == contact.id
-                        let connected = model.connectionState == .connected && model.activePeer?.id == contact.id
-                        Button { openConversation(contact.id) } label: {
-                            ConversationLabel(contact: contact,
-                                              connected: connected,
-                                              selected: selected)
+                    ForEach(ChatActivityGroup.allCases, id: \.self) { group in
+                        let contacts = conversations.filter { group.contains($0.lastActivity) }
+                        if !contacts.isEmpty {
+                            Section(group.title) {
+                                ForEach(contacts) { contact in
+                                    let selected = sizeClass == .regular && selection == contact.id
+                                    let connected = model.connectionState == .connected && model.activePeer?.id == contact.id
+                                    Button { openConversation(contact.id) } label: {
+                                        ConversationLabel(contact: contact,
+                                                          connected: connected,
+                                                          selected: selected)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
+                                    .accessibilityAddTraits(selected ? .isSelected : [])
+                                    .accessibilityValue(connected ? Text("Connected") : Text(verbatim: ""))
+                                    .accessibilityIdentifier("conversation-" + contact.id)
+                                }
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .accessibilityValue(connected ? Text("Connected") : Text(verbatim: ""))
-                        .accessibilityIdentifier("conversation-" + contact.id)
                     }
                 }
                 .overlay {
@@ -214,7 +246,7 @@ private struct ChatsView: View {
                 .searchable(text: $search, prompt: "Search conversations")
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        ChatConnectionIndicator(action: showNearby)
+                        ChatConnectionIndicator(action: findNearby)
                         Button("New chat", systemImage: "square.and.pencil", action: findNearby)
                             .labelStyle(.iconOnly)
                             .accessibilityIdentifier("newChat")
@@ -265,7 +297,7 @@ private struct ChatsView: View {
 }
 
 @MainActor
-private struct ChatConnectionIndicator: View {
+struct ChatConnectionIndicator: View {
     @Environment(AppModel.self) private var model
     @Environment(PublicMeshModel.self) private var mesh
     @Environment(\.wozaiAccent) private var accent
@@ -372,6 +404,9 @@ private struct MacNavigation: View {
         }
         .onChange(of: model.connectionState) { _, value in
             if value == .connected, let id = model.activePeer?.id { selection = "chat:" + id }
+        }
+        .onChange(of: model.openedConversation) { _, opening in
+            if let opening { selection = "chat:" + opening.peerID }
         }
         .environment(\.findNearby, { selection = "nearby" })
         // Discovery commands follow the key scene instead of broadcasting through the shared model.

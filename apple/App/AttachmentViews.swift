@@ -96,14 +96,18 @@ struct AttachmentBubble: View {
     @Environment(AppModel.self) private var model
     let record: AttachmentRecord
     var previewWillAppear: () -> Void = {}
+    var visibilityChanged: (Bool) -> Void = { _ in }
+    @State private var photoVisible = false
+    @State private var photoRead = false
+    @Environment(\.wozaiAccent) private var accent
     @State private var preview: URL?
     @State private var image: CGImage?
     @State private var details = false
     private var complete: Bool { ["received", "saved"].contains(record.state) }
     private var file: URL { record.outgoing ? record.path : record.destination }
-    private var isImage: Bool {
-        record.info.mime.hasPrefix("image/") || UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true
-    }
+    private var isImage: Bool { record.info.isPreviewableImage }
+    private var visibleToRead: Bool { photoVisible && !record.outgoing && image != nil && preview == nil && !details }
+    private var time: Date { Date(timeIntervalSince1970: Double(record.info.time) / 1000) }
     private var size: String { ByteCountFormatter.string(fromByteCount: Int64(record.info.size), countStyle: .file) }
     private var status: String {
         switch record.state {
@@ -128,46 +132,48 @@ struct AttachmentBubble: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let image {
-                Button { model.accessFile(file); preview = file } label: {
-                    Image(decorative: image, scale: 1).resizable().scaledToFit().frame(maxWidth: 320, maxHeight: 240)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }.buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: record.info.name))
-                    .accessibilityHint("Open original image")
-                    .accessibilityIdentifier("imageAttachmentPreview")
+                photoBubble(image)
             } else {
                 Label { Text(verbatim: record.info.name).lineLimit(2) } icon: { Image(systemName: isImage ? "photo" : "doc") }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack { Text(status); Text(size) }
-                VStack(alignment: .leading) { Text(status); Text(size) }
-            }.font(.caption).foregroundStyle(.secondary)
-            if !complete && !["canceled", "failed"].contains(record.state) {
-                ProgressView(value: Double(record.offset), total: Double(max(1, record.info.size)))
-                Text("\(ByteCountFormatter.string(fromByteCount: Int64(record.offset), countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: Int64(record.info.size), countStyle: .file))").font(.caption.monospacedDigit())
-            }
-            HStack {
-                if complete {
-                    if image == nil { Button("Open") { model.accessFile(file); preview = file } }
-                    #if os(macOS)
-                    Button("Show in Finder") { model.accessFile(file); NSWorkspace.shared.activateFileViewerSelecting([file]) }
-                    #endif
-                } else if model.connectionState == .connected, model.activePeer?.id == record.peerID,
-                          model.activePeer?.root == record.root {
-                    if record.state == "paused" { Button("Resume") { model.fileControl(record.id, resume: true) } }
-                    else if !["canceled", "failed"].contains(record.state) {
-                        Button("Pause") { model.fileControl(record.id) }.disabled(record.state == "offered")
-                    }
-                    if !["canceled", "failed"].contains(record.state) { Button("Cancel", role: .destructive) { model.fileControl(record.id, cancel: true) } }
+                ViewThatFits(in: .horizontal) {
+                    HStack { Text(status); Text(size) }
+                    VStack(alignment: .leading) { Text(status); Text(size) }
+                }.font(.caption).foregroundStyle(.secondary)
+                if !complete && !["canceled", "failed"].contains(record.state) {
+                    ProgressView(value: Double(record.offset), total: Double(max(1, record.info.size)))
+                    Text("\(ByteCountFormatter.string(fromByteCount: Int64(record.offset), countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: Int64(record.info.size), countStyle: .file))").font(.caption.monospacedDigit())
                 }
-                Menu {
-                    Button("Transfer details", systemImage: "info.circle") { details = true }
-                    if complete { ShareLink(item: file) { Label("Share", systemImage: "square.and.arrow.up") } }
-                } label: { Label("File options", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
-            }.buttonStyle(.borderless)
+                HStack {
+                    if complete {
+                        Button("Open") { model.accessFile(file); preview = file }
+                        #if os(macOS)
+                        Button("Show in Finder") { model.accessFile(file); NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                        #endif
+                    } else if model.connectionState == .connected, model.activePeer?.id == record.peerID,
+                              model.activePeer?.root == record.root {
+                        if record.state == "paused" { Button("Resume") { model.fileControl(record.id, resume: true) } }
+                        else if !["canceled", "failed"].contains(record.state) {
+                            Button("Pause") { model.fileControl(record.id) }.disabled(record.state == "offered")
+                        }
+                        if !["canceled", "failed"].contains(record.state) { Button("Cancel", role: .destructive) { model.fileControl(record.id, cancel: true) } }
+                    }
+                    Menu {
+                        Button("Transfer details", systemImage: "info.circle") { details = true }
+                        if complete { ShareLink(item: file) { Label("Share", systemImage: "square.and.arrow.up") } }
+                    } label: { Label("File options", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
+                }.buttonStyle(.borderless)
+            }
         }
-        .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-        .frame(maxWidth: 420, alignment: .leading)
+        .padding(image == nil ? 12 : 0)
+        .background {
+            if image == nil { RoundedRectangle(cornerRadius: 12).fill(.quaternary) }
+        }
+        .frame(maxWidth: 420, alignment: record.outgoing ? .trailing : .leading)
+        .onChange(of: visibleToRead, initial: true) { _, visible in visibilityChanged(visible) }
+        .onDisappear { visibilityChanged(false) }
+        .task(id: complete && isImage ? model.revision[record.peerID, default: 0] : nil) {
+            if record.outgoing, complete, isImage { photoRead = await model.isPhotoRead(record) }
+        }
         .quickLookPreview($preview)
         .sheet(isPresented: $details) {
             NavigationStack {
@@ -193,6 +199,40 @@ struct AttachmentBubble: View {
                 previewWillAppear()
                 image = thumbnail
             }
+        }
+    }
+    private func photoBubble(_ image: CGImage) -> some View {
+        Button { model.accessFile(file); preview = file } label: {
+            Image(decorative: image, scale: 1).resizable().scaledToFit()
+                .frame(maxWidth: 360, maxHeight: 330)
+                .overlay(alignment: .bottomTrailing) {
+                    HStack(spacing: 5) {
+                        Text(time, format: .dateTime.hour().minute())
+                        if record.outgoing {
+                            Image(systemName: photoRead ? "checkmark.circle.fill" : "checkmark.circle")
+                                .foregroundStyle(photoRead ? accent : Color.white)
+                                .accessibilityLabel(photoRead ? Text("Read") : Text("Saved on other device"))
+                        }
+                    }
+                    .font(.caption2.monospacedDigit()).foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(.black.opacity(0.72), in: Capsule()).padding(6)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: record.info.name))
+        .accessibilityHint("Open original image")
+        .accessibilityIdentifier("imageAttachmentPreview")
+        .onGeometryChange(for: Bool.self) { geometry in
+            let frame = geometry.frame(in: .scrollView)
+            let height = geometry.bounds(of: .scrollView)?.height ?? 0
+            return !record.outgoing && ReadVisibility.visible(top: Double(frame.minY), height: Double(frame.height), viewportHeight: Double(height))
+        } action: { photoVisible = $0 }
+        .contextMenu {
+            Button("Open", systemImage: "photo") { model.accessFile(file); preview = file }
+            ShareLink(item: file) { Label("Share", systemImage: "square.and.arrow.up") }
+            Button("Transfer details", systemImage: "info.circle") { details = true }
         }
     }
 }

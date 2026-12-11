@@ -72,3 +72,41 @@ func meshTimeout<T: Sendable>(_ seconds: Double, _ action: @escaping @Sendable (
         return try await group.next()!
     }
 }
+
+/// Matches Android Next's nickname envelope inside the signed public text body.
+public enum MeshText {
+    public static let maximumBytes = 2048
+    private static let prefix = "[WoZai Mesh] "
+
+    private static func validNickname(_ value: String) -> Bool {
+        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        value.unicodeScalars.count <= 32 && value.utf8.count <= 128 &&
+        !value.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0...31, 127...159, 0x061c, 0x200e...0x200f, 0x2028...0x202e, 0x2066...0x2069: return true
+            default: return false
+            }
+        }
+    }
+
+    private static func header(_ nickname: String) -> String {
+        validNickname(nickname) ? prefix + nickname + "\n" : ""
+    }
+
+    public static func bodyLimit(nickname: String) -> Int {
+        maximumBytes - header(nickname).utf8.count
+    }
+
+    public static func encode(_ body: String, nickname: String) -> String {
+        header(nickname) + body
+    }
+
+    public static func decode(_ value: String) -> (nickname: String?, body: String) {
+        guard value.hasPrefix(prefix),
+              let lineEnd = value.utf8.firstIndex(of: 10) else { return (nil, value) }
+        let bodyStart = value.utf8.index(after: lineEnd)
+        let name = String(decoding: value.utf8.dropFirst(prefix.utf8.count).prefix(upTo: lineEnd), as: UTF8.self)
+        guard bodyStart < value.utf8.endIndex, validNickname(name) else { return (nil, value) }
+        return (name, String(decoding: value.utf8[bodyStart...], as: UTF8.self))
+    }
+}

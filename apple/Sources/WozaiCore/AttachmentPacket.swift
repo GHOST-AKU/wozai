@@ -6,6 +6,10 @@ public struct AttachmentInfo: Codable, Equatable, Sendable, Identifiable {
     public let mime: String
     public let size: UInt64
     public let time: UInt64
+    public var isPreviewableImage: Bool {
+        mime.hasPrefix("image/") || (mime == "application/octet-stream" &&
+            ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "avif"].contains((name as NSString).pathExtension.lowercased()))
+    }
     public static let maximumSize: UInt64 = 10_737_418_240
     public static let blockBytes: UInt64 = 1024 * 1024
     public static let chunkBytes = 32768

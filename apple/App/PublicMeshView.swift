@@ -24,6 +24,14 @@ struct PublicMeshView: View {
     @FocusState private var composerFocused: Bool
     #endif
     @State private var options = false
+    @State private var reply: String?
+    @State private var deletion: PublicMeshModel.Message?
+    @State private var messageAction: MessageAction?
+    @State private var nearBottom = true
+    @State private var userScrolling = false
+    @State private var hasUnreadTail = false
+
+    private var composed: String { QuotedText.compose(model.draft, replyingTo: reply) }
     @State private var exporting = false
     @State private var report = MeshReport(text: "")
     @State private var exportFailed = false
@@ -31,46 +39,33 @@ struct PublicMeshView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Group {
-                #if os(iOS)
+            #if os(iOS)
+            if model.failed || model.sendFailed || !model.coreAvailable ||
+               model.radioCode == "ble_permission_denied" || model.radioCode == "ble_unavailable" {
                 HStack {
-                    networkStatus
+                    Text(verbatim: model.status)
                     Spacer(minLength: 8)
-                    if model.failed {
-                        Button("Try again") { model.resume() }
-                    }
+                    if model.failed { Button("Try again") { model.resume() } }
                 }
-                #else
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { networkStatus; Spacer(minLength: 8); receptionButton }
-                    VStack(alignment: .leading, spacing: 8) { networkStatus; receptionButton }
-                }
-                #endif
+                .font(.subheadline)
+                .frame(maxWidth: 760)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+            }
+            #else
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { networkStatus; Spacer(minLength: 8); receptionButton }
+                VStack(alignment: .leading, spacing: 8) { networkStatus; receptionButton }
             }
             .frame(maxWidth: 760)
             .padding(.horizontal, 16).padding(.vertical, 8)
             Divider()
+            #endif
             if model.messages.isEmpty {
                 ContentUnavailableView("No public messages yet", systemImage: "bubble.left.and.bubble.right",
                                        description: Text("Nearby devices can read messages sent here."))
                     .frame(maxHeight: .infinity)
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 8) {
-                            ForEach(model.messages) { message in
-                                publicMessage(message).id(message.id)
-                            }
-                        }
-                        .frame(maxWidth: 760)
-                        .padding(16)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: model.messages.last?.id, initial: true) { _, id in
-                        if let id { proxy.scrollTo(id, anchor: .bottom) }
-                    }
-                }
+                timeline
             }
         }
         #if os(iOS)
@@ -80,6 +75,11 @@ struct PublicMeshView: View {
         }
         .modifier(PrivateRequestInset())
         .mobileRootTitle("Nearby")
+        .onAppear {
+            model.timelineVisible = true
+            MobileMessageNotifications.clear("nearby")
+        }
+        .onDisappear { model.timelineVisible = false }
         #else
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .navigationTitle("Nearby")
@@ -87,8 +87,13 @@ struct PublicMeshView: View {
         .toolbar {
             if let onPrivate {
                 ToolbarItem(placement: .primaryAction) {
+                    #if os(iOS)
+                    ChatConnectionIndicator(action: onPrivate)
+                        .accessibilityIdentifier("privateDevices")
+                    #else
                     Button("Private devices", systemImage: "person.2", action: onPrivate)
                         .accessibilityIdentifier("privateDevices")
+                    #endif
                 }
             }
             ToolbarItem(placement: .secondaryAction) {
@@ -103,6 +108,13 @@ struct PublicMeshView: View {
             Text("Nearby devices and relays can read these messages. Public messages are not end-to-end encrypted. Reception resumes when you reopen the app. The latest 200 messages stay only until the app quits.")
         }
         #endif
+        .onChange(of: model.draft.isEmpty) { _, empty in if empty { reply = nil } }
+        .sheet(item: $messageAction) { MessageActionPage(action: $0) }
+        .alert("Delete message?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+               presenting: deletion) { message in
+            Button("Delete message", role: .destructive) { model.delete(message.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("This removes the message from this device only.") }
         .sheet(isPresented: $options) {
             NavigationStack {
                 Form {
@@ -177,7 +189,8 @@ struct PublicMeshView: View {
     private var composer: some View {
         @Bindable var model = model
         return VStack(alignment: .leading, spacing: 4) {
-            if model.draft.utf8.count > 2048 {
+            if let reply { MessageReplyPreview(quote: reply) { self.reply = nil } }
+            if composed.utf8.count > model.bodyLimit {
                 Text("Message is too long. Shorten it before sending.")
                     .font(.caption).foregroundStyle(.red)
             }
@@ -205,10 +218,10 @@ struct PublicMeshView: View {
                     #else
                     .accessibilityHint(model.running ? Text("Composes a public message") : Text("Start public reception before sending."))
                     #endif
-                Button { model.send() } label: {
+                Button { model.send(composed, clearingDraft: model.draft) } label: {
                     Label("Send", systemImage: "arrow.up.circle.fill").labelStyle(.iconOnly).font(.system(size: 30))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.borderless).disabled(!model.canSend)
+                }.buttonStyle(.borderless).disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.canSend(composed))
             }
         }
         .frame(maxWidth: 760)
@@ -217,25 +230,77 @@ struct PublicMeshView: View {
         .background(.bar)
     }
 
+    private var timeline: some View {
+        let messages = model.messages
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                        if index == 0 || !Calendar.current.isDate(messages[index - 1].time, inSameDayAs: message.time) {
+                            MessageDayLabel(date: message.time)
+                        }
+                        publicMessage(message)
+                    }
+                    Color.clear.frame(height: 1).id("nearby-tail")
+                        .onGeometryChange(for: Bool.self) { geometry in
+                            guard let viewport = geometry.bounds(of: .scrollView) else { return true }
+                            return geometry.frame(in: .scrollView).maxY <= viewport.height + 32
+                        } action: { visible in
+                            if userScrolling || visible { nearBottom = visible }
+                            if visible { hasUnreadTail = false }
+                        }
+                }
+                .frame(maxWidth: 760)
+                .padding(16)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .modifier(UserScrollObserver(began: { userScrolling = true }, ended: { userScrolling = false }))
+            .onChange(of: messages.last?.id, initial: true) { _, id in
+                guard id != nil else { return }
+                if nearBottom && !userScrolling { proxy.scrollTo("nearby-tail") }
+                else { hasUnreadTail = true }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if hasUnreadTail || !nearBottom {
+                    Button("Latest messages", systemImage: "arrow.down") {
+                        proxy.scrollTo("nearby-tail", anchor: .bottom)
+                        nearBottom = true
+                        hasUnreadTail = false
+                    }
+                    .labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle).padding()
+                }
+            }
+        }
+    }
+
     private func publicMessage(_ message: PublicMeshModel.Message) -> some View {
         HStack {
             if message.own { Spacer(minLength: 40) }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: message.body).textSelection(.enabled)
-                if message.own {
-                    Group {
-                        switch message.state {
-                        case "handed": Text("Passed to a nearby device · Delivery unconfirmed")
-                        case "queued": Text("Waiting for a nearby device")
-                        case "stopped": Text("Reception stopped · Delivery unconfirmed")
-                        default: Text("Expired · Delivery unconfirmed")
-                        }
-                    }.font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                if !message.own {
+                    Text(verbatim: message.author).font(.caption.weight(.semibold)).foregroundStyle(accent)
+                        .lineLimit(1)
                 }
+                QuotedMessageBody(bodyText: message.body)
+                Text(message.time, format: .dateTime.hour().minute())
+                    .font(.caption2).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(message.own ? accent.opacity(0.14) : Color.secondary.opacity(0.1),
+            .background(message.own ? accent.opacity(0.14) : Color.secondary.opacity(0.10),
                         in: RoundedRectangle(cornerRadius: 16))
+            .modifier(TextMessageMenu(text: message.body, canReply: true, canReact: model.running,
+                reply: { quote in
+                    reply = quote
+                    #if os(iOS)
+                    emoji = false; composerFocused = true
+                    #endif
+                },
+                react: { quote, emoji in model.send(QuotedText.compose(emoji, replyingTo: quote)) },
+                forward: { messageAction = .forward(message.body) },
+                delete: { deletion = message },
+                select: { messageAction = .select(message.body) }))
+            .frame(maxWidth: 520, alignment: message.own ? .trailing : .leading)
             if !message.own { Spacer(minLength: 40) }
         }
     }

@@ -95,6 +95,13 @@ struct SettingsView: View {
                 }
                 #endif
             }
+            #if os(iOS)
+            Section {
+                Button { Task { await MobileMessageNotifications.enable() } } label: {
+                    SettingsLabel("Message notifications", systemImage: "bell")
+                }
+            }
+            #endif
             ReceiveFolderSettings()
             Section {
                 Toggle(isOn: Binding(get: { model.readReceiptsEnabled }, set: { value in

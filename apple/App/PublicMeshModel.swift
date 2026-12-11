@@ -8,7 +8,8 @@ final class PublicMeshModel {
         let id: String
         let body: String
         let own: Bool
-        let hops: Int
+        let author: String
+        let time: Date
         var state: String
     }
     var starting=false
@@ -17,6 +18,13 @@ final class PublicMeshModel {
     var neighbors=Set<String>()
     var messages:[Message]=[]
     var draft=""
+    var nickname = ""
+    var bodyLimit: Int { MeshText.bodyLimit(nickname: nickname) }
+    #if os(iOS)
+    @ObservationIgnored var onIncoming: ((Message) -> Void)?
+    @ObservationIgnored var timelineVisible = false
+    var openFromNotification: UUID?
+    #endif
     var failed=false
     var sendFailed=false
     var radioCode=""
@@ -25,14 +33,18 @@ final class PublicMeshModel {
     @ObservationIgnored private var reader:Task<Void,Never>?
     @ObservationIgnored private var cleanup:Task<Void,Never>?
     @ObservationIgnored private var generation=UUID()
-    private var pending:[String:String]=[:]
+    private struct PendingText { let body: String; let draft: String? }
+    private var pending: [String: PendingText] = [:]
     @ObservationIgnored private var pendingOrder:[String]=[]
     @ObservationIgnored private var events:[String]=[]
     #if os(macOS)
     var receptionEnabled = UserDefaults.standard.bool(forKey: "public-mesh-reception-v1")
     #endif
     var coreAvailable: Bool { EmbeddedMeshCore.available }
-    var canSend:Bool { running && !draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && draft.utf8.count<=2048 && pending.isEmpty }
+    func canSend(_ body: String) -> Bool {
+        running && pending.isEmpty && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        body.utf8.count <= bodyLimit
+    }
     var status:String {
         if !EmbeddedMeshCore.available { return String(localized:"Mesh Core is not bundled in this build.") }
         if failed { return String(localized:"Mesh stopped after an error. Diagnostics are available.") }
@@ -102,14 +114,20 @@ final class PublicMeshModel {
         case "neighbor_down": if let peer=event.peer { neighbors.remove(peer) }
         case "relay": relay=event.enabled ?? false
         case "queued":
-            if let request=event.request,let text=pending.removeValue(forKey:request),let id=event.id {
+            if let request=event.request, let sent=pending.removeValue(forKey:request), let id=event.id {
                 pendingOrder.removeAll { $0==request }
-                messages.append(Message(id:id,body:text,own:true,hops:0,state:"queued"))
-                if draft==text { draft="" }
+                messages.append(Message(id: id, body: sent.body, own: true, author: "", time: .now, state: "queued"))
+                if draft == sent.draft { draft = "" }
             }
         case "message":
             if let id=event.id,let text=event.body,!messages.contains(where:{$0.id==id}) {
-                messages.append(Message(id:id,body:text,own:false,hops:max(0,(event.path?.count ?? 1)-1),state:"received"))
+                let decoded = MeshText.decode(text)
+                let author = decoded.nickname ?? event.path?.first.map { String($0.prefix(12)) } ?? String(localized: "Nearby device")
+                let message = Message(id: id, body: decoded.body, own: false, author: author, time: .now, state: "received")
+                messages.append(message)
+                #if os(iOS)
+                if !timelineVisible { onIncoming?(message) }
+                #endif
             }
         case "handed","expired":
             if let index=messages.firstIndex(where:{$0.id==event.id}) { messages[index].state=event.event }
@@ -144,12 +162,25 @@ final class PublicMeshModel {
         if receptionEnabled { start() }
         #endif
     }
-    func send() {
-        guard canSend,let core else { return }
-        let id=UUID().uuidString;pending[id]=draft;pendingOrder.append(id);sendFailed=false
-        do { try core.command(["cmd":"send","text":draft,"ttl":600,"hops":4,"request":id]) }
-        catch { pending.removeValue(forKey:id);pendingOrder.removeAll { $0==id };sendFailed=true }
+    @discardableResult
+    func send(_ body: String, clearingDraft draftSnapshot: String? = nil) -> Bool {
+        guard canSend(body), let core else { return false }
+        let id = UUID().uuidString
+        pending[id] = PendingText(body: body, draft: draftSnapshot)
+        pendingOrder.append(id)
+        sendFailed = false
+        do {
+            try core.command(["cmd": "send", "text": MeshText.encode(body, nickname: nickname), "ttl": 600, "hops": 4, "request": id])
+            return true
+        } catch {
+            pending.removeValue(forKey: id)
+            pendingOrder.removeAll { $0 == id }
+            sendFailed = true
+            return false
+        }
     }
+
+    func delete(_ id: String) { messages.removeAll { $0.id == id } }
     #if os(macOS)
     func setRelay(_ enabled:Bool) {
         do { try core?.command(["cmd":"relay","enabled":enabled]) } catch { failed=true }
