@@ -1,5 +1,8 @@
 import SwiftUI
 import WozaiCore
+#if os(iOS)
+import UIKit
+#endif
 
 private struct FindNearbyEnvironmentKey: EnvironmentKey {
     static let defaultValue: @MainActor () -> Void = {}
@@ -118,7 +121,7 @@ private struct MobileNavigation: View {
                     Tab("Nearby", systemImage: "antenna.radiowaves.left.and.right", value: .nearby) { nearby }
                     Tab("Settings", systemImage: "gearshape", value: .settings) { NavigationStack { SettingsView() } }
                 }
-                .tabViewStyle(.sidebarAdaptable)
+                .tabViewStyle(.tabBarOnly)
             } else {
                 TabView(selection: $tab) {
                     chats.tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }.tag(AppTab.chats)
@@ -185,10 +188,14 @@ private struct ChatsView: View {
     @SceneStorage("selectedConversation") private var selection = ""
     @SceneStorage("lastConversationOpening") private var lastOpening = ""
     @State private var visibility = NavigationSplitViewVisibility.all
-    @State private var compactColumn = NavigationSplitViewColumn.sidebar
+    @State private var path: [String] = []
     @State private var pendingOpening: AppModel.ConversationOpening?
     @State private var search = ""
     let findNearby: () -> Void
+
+    private var usesTabletLayout: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && sizeClass == .regular
+    }
 
     private var filteredConversations: [Conversation] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -199,78 +206,29 @@ private struct ChatsView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $compactColumn) {
-                let conversations = filteredConversations
-                List {
-                    ForEach(ChatActivityGroup.allCases, id: \.self) { group in
-                        let contacts = conversations.filter { group.contains($0.lastActivity) }
-                        if !contacts.isEmpty {
-                            Section(group.title) {
-                                ForEach(contacts) { contact in
-                                    let selected = sizeClass == .regular && selection == contact.id
-                                    let connected = model.connectionState == .connected && model.activePeer?.id == contact.id
-                                    Button { openConversation(contact.id) } label: {
-                                        ConversationLabel(contact: contact,
-                                                          connected: connected,
-                                                          selected: selected)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
-                                    .listRowBackground(Color.clear)
-                                    .listRowSeparator(.hidden)
-                                    .accessibilityAddTraits(selected ? .isSelected : [])
-                                    .accessibilityValue(connected ? Text("Connected") : Text(verbatim: ""))
-                                    .accessibilityIdentifier("conversation-" + contact.id)
-                                }
+        Group {
+            if usesTabletLayout {
+                tabletChats
+            } else {
+                NavigationStack(path: $path) {
+                    conversationList
+                        .toolbar(.visible, for: .tabBar)
+                        .navigationDestination(for: String.self) { id in
+                            if let contact = model.conversations.first(where: { $0.id == id }) {
+                                ChatDetailView(contact: contact).id(id)
+                                    .toolbar(.hidden, for: .tabBar)
                             }
                         }
-                    }
-                }
-                .overlay {
-                    if model.conversations.isEmpty {
-                        ContentUnavailableView {
-                            Label("No chats yet", systemImage: "bubble.left.and.bubble.right")
-                        } description: {
-                            Text("Find a nearby device to start a conversation.")
-                        } actions: {
-                            Button("Find nearby devices", systemImage: "antenna.radiowaves.left.and.right", action: findNearby)
-                                .buttonStyle(.borderedProminent)
-                        }
-                    } else if conversations.isEmpty {
-                        ContentUnavailableView.search(text: search)
-                    }
-                }
-                .modifier(PrivateRequestInset(enabled: sizeClass == .compact))
-                .mobileRootTitle("NearbyIM")
-                .searchable(text: $search, prompt: "Search conversations")
-                .toolbar {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        ChatConnectionIndicator(action: findNearby)
-                        Button("New chat", systemImage: "square.and.pencil", action: findNearby)
-                            .labelStyle(.iconOnly)
-                            .accessibilityIdentifier("newChat")
-                    }
-                }
-                // The primary column can have compact traits even inside a regular-width iPad window.
-                .modifier(AdjustableSidebar(key: "chatColumnFraction", total: geometry.size.width, initial: 300,
-                                            minimum: 220, allowsResize: sizeClass == .regular))
-            } detail: {
-                if let contact = model.conversations.first(where: { $0.id == selection }) {
-                    ChatDetailView(contact: contact).id(contact.id)
-                        .toolbar(sizeClass == .compact ? .hidden : .automatic, for: .tabBar)
-                } else {
-                    ContentUnavailableView("Choose a conversation", systemImage: "bubble.left.and.bubble.right")
-                        .modifier(PrivateRequestInset(enabled: sizeClass != .compact))
                 }
             }
-            .navigationSplitViewStyle(.balanced)
-            .onChange(of: geometry.size.width) { _, _ in
-                if sizeClass == .regular { visibility = .all }
-            }
-            .onChange(of: sizeClass) { _, value in if value == .regular { visibility = .all } }
-            .onChange(of: compactColumn) { _, column in
-                if sizeClass == .compact && column == .sidebar { model.clearViewedConversation() }
+        }
+        .onChange(of: usesTabletLayout) { _, tablet in
+            if tablet {
+                selection = path.last ?? ""
+                visibility = .all
+                path = []
+            } else {
+                path = selection.isEmpty ? [] : [selection]
             }
         }
         .onChange(of: model.openedConversation, initial: true) { _, opened in
@@ -280,16 +238,91 @@ private struct ChatsView: View {
         .onChange(of: model.conversations.map(\.id)) { _, _ in revealConnectedConversation() }
     }
 
+    private var tabletChats: some View {
+        GeometryReader { geometry in
+            NavigationSplitView(columnVisibility: $visibility) {
+                conversationList
+                    .modifier(AdjustableSidebar(key: "chatColumnFraction", total: geometry.size.width, initial: 328,
+                                                minimum: 244, allowsResize: true))
+            } detail: {
+                if let contact = model.conversations.first(where: { $0.id == selection }) {
+                    ChatDetailView(contact: contact, showsTabletHeader: true).id(contact.id)
+                } else {
+                    ContentUnavailableView("Choose a conversation", systemImage: "bubble.left.and.bubble.right")
+                        .modifier(PrivateRequestInset())
+                }
+            }
+            .navigationSplitViewStyle(.balanced)
+        }
+        .toolbar(.visible, for: .tabBar)
+    }
+
+    private var conversationList: some View {
+        let conversations = filteredConversations
+        return List {
+            ForEach(ChatActivityGroup.allCases, id: \.self) { group in
+                let contacts = conversations.filter { group.contains($0.lastActivity) }
+                if !contacts.isEmpty {
+                    Section(group.title) {
+                        ForEach(contacts) { contact in
+                            let selected = usesTabletLayout && selection == contact.id
+                            let connected = model.connectionState == .connected && model.activePeer?.id == contact.id
+                            Button { openConversation(contact.id) } label: {
+                                ConversationLabel(contact: contact, connected: connected, selected: selected)
+                            }
+                            .buttonStyle(.plain)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityValue(connected ? Text("Connected") : Text(verbatim: ""))
+                            .accessibilityIdentifier("conversation-" + contact.id)
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .overlay {
+            if model.conversations.isEmpty {
+                ContentUnavailableView {
+                    Label("No chats yet", systemImage: "bubble.left.and.bubble.right")
+                } description: {
+                    Text("Find a nearby device to start a conversation.")
+                } actions: {
+                    Button("Find nearby devices", systemImage: "antenna.radiowaves.left.and.right", action: findNearby)
+                        .buttonStyle(.borderedProminent)
+                }
+            } else if conversations.isEmpty {
+                ContentUnavailableView.search(text: search)
+            }
+        }
+        .modifier(PrivateRequestInset(enabled: !usesTabletLayout))
+        .mobileRootTitle("NearbyIM")
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: usesTabletLayout ? .always : .automatic),
+                    prompt: "Search conversations")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                ChatConnectionIndicator(action: findNearby)
+                Button("New chat", systemImage: "square.and.pencil", action: findNearby)
+                    .labelStyle(.iconOnly)
+                    .accessibilityIdentifier("newChat")
+            }
+        }
+    }
+
     private func openConversation(_ id: String) {
-        selection = id
-        compactColumn = .detail
+        if usesTabletLayout {
+            selection = id
+        } else {
+            path = [id]
+        }
     }
 
     private func revealConnectedConversation() {
         guard let opening = pendingOpening, opening.generation.uuidString != lastOpening,
               model.conversations.contains(where: { $0.id == opening.peerID }) else { return }
-        // READY can arrive before the asynchronous conversation reload. Select only a real row,
-        // then explicitly reveal detail when the split view is collapsed on iPhone.
+        // READY can arrive before the asynchronous conversation reload.
         openConversation(opening.peerID)
         lastOpening = opening.generation.uuidString
         pendingOpening = nil

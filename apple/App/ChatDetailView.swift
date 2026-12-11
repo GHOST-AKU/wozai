@@ -32,6 +32,7 @@ struct ChatDetailView: View {
     }
 
     let contact: Conversation
+    var showsTabletHeader = false
     @State private var messages: [ChatMessage] = []
     @State private var hasEarlier = false
     private var draft: String {
@@ -102,6 +103,11 @@ struct ChatDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
+            #if os(iOS)
+            if showsTabletHeader {
+                ToolbarItem(placement: .principal) { tabletHeader }
+            }
+            #endif
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("Conversation details", systemImage: "info.circle") { readVisibility = ReadVisibility(); details = true }
@@ -166,6 +172,25 @@ struct ChatDetailView: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text("The connection will end. Chat history stays on this device.") }
     }
+
+    #if os(iOS)
+    private var tabletHeader: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "person.crop.circle.fill")
+                .font(.title2).symbolRenderingMode(.hierarchical).foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: contact.nickname).font(.headline).lineLimit(1)
+                Group {
+                    if connected { Label("End-to-end encrypted", systemImage: "lock.fill") }
+                    else { Text("Not connected") }
+                }
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+    #endif
 
     @ViewBuilder private var safetyPage: some View {
         if let peer = model.activePeer, peer.id == contact.id {

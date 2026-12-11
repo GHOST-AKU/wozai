@@ -232,6 +232,55 @@ final class NativeChatTests: XCTestCase {
     }
 
     #if os(iOS)
+    func testNativeChatNavigationWithJavaPeer() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+
+        openManualConnection(app)
+        let host = app.textFields["manualHost"]
+        host.tap(); host.typeText("127.0.0.1")
+        let port = app.textFields["manualPort"]
+        port.tap(); port.typeText("47831")
+        app.buttons["manualConnect"].tap()
+        let consent = app.buttons["consentOnce"]
+        XCTAssertTrue(consent.waitForExistence(timeout: 15), app.debugDescription)
+        consent.tap()
+
+        let timeline = app.scrollViews["messageTimeline"]
+        let row = javaConversation(in: app)
+        XCTAssertTrue(timeline.staticTexts["Hello from Java"].waitForExistence(timeout: 15), app.debugDescription)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertTrue(row.isHittable, app.debugDescription)
+            XCTAssertLessThan(row.frame.midX, timeline.frame.midX, "The iPad must keep the list alongside the conversation")
+        } else {
+            let back = app.navigationBars.buttons["BackButton"].firstMatch
+            let settingsTab = app.tabBars.buttons["Settings"]
+            for cycle in 0..<2 {
+                XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
+                back.tap()
+                XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
+                let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    settingsTab.isHittable && !timeline.isHittable
+                }, object: app)
+                XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 8), .completed,
+                               "Back must restore the iPhone tab bar on return \(cycle + 1). " + app.debugDescription)
+                if cycle == 0 {
+                    row.tap()
+                    XCTAssertTrue(timeline.waitForExistence(timeout: 8), app.debugDescription)
+                }
+            }
+            settingsTab.tap()
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8), app.debugDescription)
+        }
+        let evidence = XCTAttachment(screenshot: app.screenshot())
+        evidence.name = "native-chat-navigation"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+        try drivePeer("finish")
+    }
+
     func testSettingsBottomActionOpensNativeDetails() {
         continueAfterFailure = false
         let app = XCUIApplication()

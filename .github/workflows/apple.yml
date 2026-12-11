@@ -19,9 +19,9 @@ on:
         options: [both, iphone, ipad]
         default: both
       screen:
-        description: Exercise the standalone Settings regression instead of the Java chat fixture
+        description: Choose the full chat, focused chat navigation, or standalone Settings scenario
         type: choice
-        options: [chat, settings]
+        options: [chat, navigation, settings]
         default: chat
       runner:
         description: Hosted toolchain image
@@ -39,6 +39,7 @@ jobs:
     timeout-minutes: 60
     env:
       WOZAI_APPLE_STANDALONE_UI: ${{ inputs.screen == 'settings' }}
+      WOZAI_APPLE_UI_TEST: ${{ inputs.screen == 'navigation' && 'NearbyIMUITests/NativeChatTests/testNativeChatNavigationWithJavaPeer' || '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Check shared preview version
@@ -151,7 +152,7 @@ jobs:
           name: apple-ipad-ui-log
           path: build/apple-ui/ipad-*.log
       - name: Verify native iPad read visibility and safety-sheet exclusion
-        if: ${{ !cancelled() && steps.ipad_prepare.outcome == 'success' && inputs.screen != 'settings' }}
+        if: ${{ !cancelled() && steps.ipad_prepare.outcome == 'success' && inputs.screen != 'settings' && inputs.screen != 'navigation' }}
         timeout-minutes: 8
         env:
           WOZAI_APPLE_READ_UI: 'true'
