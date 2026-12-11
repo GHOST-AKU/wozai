@@ -108,7 +108,7 @@ struct PublicMeshView: View {
             Text("Nearby devices and relays can read these messages. Public messages are not end-to-end encrypted. Reception resumes when you reopen the app. The latest 200 messages stay only until the app quits.")
         }
         #endif
-        .onChange(of: model.draft.isEmpty) { _, empty in if empty { reply = nil } }
+        .onChange(of: model.lastAcceptedDraft) { _, _ in reply = nil }
         .sheet(item: $messageAction) { MessageActionPage(action: $0) }
         .alert("Delete message?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
                presenting: deletion) { message in
@@ -189,7 +189,7 @@ struct PublicMeshView: View {
     private var composer: some View {
         @Bindable var model = model
         return VStack(alignment: .leading, spacing: 4) {
-            if let reply { MessageReplyPreview(quote: reply) { self.reply = nil } }
+            if let reply { MessageReplyPreview(quote: reply) { self.reply = nil }.disabled(model.isSending) }
             if composed.utf8.count > model.bodyLimit {
                 Text("Message is too long. Shorten it before sending.")
                     .font(.caption).foregroundStyle(.red)
@@ -289,7 +289,7 @@ struct PublicMeshView: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(message.own ? accent.opacity(0.14) : Color.secondary.opacity(0.10),
                         in: RoundedRectangle(cornerRadius: 16))
-            .modifier(TextMessageMenu(text: message.body, canReply: true, canReact: model.running,
+            .modifier(TextMessageMenu(text: message.body, canReply: !model.isSending, canReact: model.running && !model.isSending,
                 reply: { quote in
                     reply = quote
                     #if os(iOS)

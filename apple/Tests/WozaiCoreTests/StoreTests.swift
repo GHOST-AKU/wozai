@@ -29,6 +29,64 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(after, before)
     }
 
+    func testLocalMessageDeletionSurvivesReplayAndDoesNotDeleteOtherDirection() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("chat.sqlite")
+        let store = try ChatStore(url: url)
+        let peerID = UUID().uuidString.lowercased()
+        let id = UUID().uuidString.lowercased()
+        let frame = NIMFrame(type: .text, id: id, body: "message")
+        try await store.saveIncoming(peerID: peerID, frame: frame)
+        try await store.saveOutgoing(peerID: peerID, frame: frame)
+        try await store.observed(peerID: peerID, ids: [id])
+        let rows = try await store.messages(peerID: peerID)
+        try await store.deleteText(XCTUnwrap(rows.first { !$0.outgoing }))
+
+        let reopened = try ChatStore(url: url)
+        let replayed = try await reopened.saveIncoming(peerID: peerID, frame: frame)
+        XCTAssertFalse(replayed)
+        let remaining = try await reopened.messages(peerID: peerID)
+        XCTAssertEqual(remaining.map(\.outgoing), [true])
+        let pending = try await reopened.pendingReads(peerID: peerID)
+        XCTAssertTrue(pending.isEmpty)
+    }
+
+    func testPhotoReadRequiresACompletedPhotoAndMatchingRoot() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try ChatStore(url: directory.appendingPathComponent("chat.sqlite"))
+        let local = DeviceIdentity()
+        let remote = DeviceIdentity()
+        let peer = VerifiedPeer(id: remote.id, nickname: "Remote", root: remote.root, capabilities: 3)
+        try await store.recordPeer(peer, remember: false, localRoot: local.root)
+        let id = UUID().uuidString.lowercased()
+        let info = try AttachmentInfo(id: id, name: "image.png", mime: "image/png", size: 20, time: 1)
+        let file = directory.appendingPathComponent("image.png")
+        let incoming = AttachmentRecord(peerID: peer.id, root: peer.root, outgoing: false, info: info, source: id,
+            path: file, destination: file, offset: 20, digest: Data(), state: "received", manualPause: false, modified: nil)
+        var outgoing = AttachmentRecord(peerID: peer.id, root: peer.root, outgoing: true, info: info, source: id,
+            path: file, destination: file, offset: 20, digest: Data(), state: "awaiting_saved", manualPause: false, modified: nil)
+        try await store.registerPhotoReceipt(incoming)
+        try await store.registerPhotoReceipt(outgoing)
+        try await store.observed(peerID: peer.id, ids: [id])
+        let pending = try await store.pendingReads(peerID: peer.id)
+        XCTAssertEqual(pending, [id])
+        try await store.read(peerID: peer.id, ids: [id])
+        let incompleteRead = try await store.isPhotoRead(outgoing)
+        XCTAssertFalse(incompleteRead)
+        outgoing.state = "saved"
+        try await store.registerPhotoReceipt(outgoing)
+        try await store.read(peerID: peer.id, ids: [id])
+        let completedRead = try await store.isPhotoRead(outgoing)
+        XCTAssertTrue(completedRead)
+        let replacement = VerifiedPeer(id: remote.id, nickname: "Replacement", root: DeviceIdentity().root, capabilities: 3)
+        try await store.recordPeer(replacement, remember: false, localRoot: local.root)
+        try await store.observed(peerID: peer.id, ids: [id])
+        let pendingForReplacement = try await store.pendingReads(peerID: peer.id)
+        XCTAssertTrue(pendingForReplacement.isEmpty)
+    }
+
     func testUnrememberedPeerIsNotTrustedAndRootChangeCannotOverwritePin() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

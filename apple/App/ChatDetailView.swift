@@ -88,7 +88,9 @@ struct ChatDetailView: View {
         #else
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         #endif
-        .onChange(of: draft.isEmpty) { _, empty in if empty && queued == false { reply = nil } }
+        .onChange(of: model.lastDeferredSend) { _, send in
+            if send?.peerID == contact.id { reply = nil }
+        }
         .onChange(of: attachments.map { $0.key }) { previous, next in
             guard !Set(next).subtracting(previous).isEmpty, before == nil else { return }
             if followingLatest && !userScrolling { pendingScroll = true; pageRevision &+= 1 }
@@ -196,7 +198,7 @@ struct ChatDetailView: View {
                         case .text(let message):
                             MessageBubble(message: message, visibilityChanged: { visible in
                                 if visible { readVisible.insert(message.id) } else { readVisible.remove(message.id) }
-                            }, menu: TextMessageMenu(text: message.body, canReply: canReply, canReact: connected && !sending,
+                            }, menu: TextMessageMenu(text: message.body, canReply: canReply, canReact: connected && !sending && !queued,
                                 reply: { quote in emoji = false; reply = quote; composerFocused = true },
                                 react: { quote, emoji in Task { await send(QuotedText.compose(emoji, replyingTo: quote)) } },
                                 forward: { messageAction = .forward(message.body) },
@@ -590,8 +592,15 @@ private struct SafetyView: View {
     var body: some View {
         Form {
             Section {
-                Text(verbatim: peer.nickname).font(.headline)
-                Text("Compare the entire code on both devices. An encrypted connection alone does not verify who owns the device.")
+                VStack(alignment: .leading, spacing: 10) {
+                    Label { Text(verbatim: peer.nickname) } icon: {
+                        Image(systemName: "lock.shield").foregroundStyle(.tint)
+                    }
+                    .font(.title2.weight(.semibold))
+                    Text("Compare the entire code on both devices. An encrypted connection alone does not verify who owns the device.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 8)
             }
             if let identity = model.identity, let code = try? SafetyCode.make(identity.root, peer.root) {
                 VerificationQRControls(peer: peer, generation: generation)

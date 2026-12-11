@@ -17,6 +17,7 @@ final class MobileMessageNotifications: NSObject, UIApplicationDelegate, UNUserN
     private struct Response: Sendable {
         let target: String
         let id: String?
+        let generation: String?
         let action: String
         let text: String?
     }
@@ -41,8 +42,10 @@ final class MobileMessageNotifications: NSObject, UIApplicationDelegate, UNUserN
     func bind(model: AppModel, mesh: PublicMeshModel) {
         self.model = model
         self.mesh = mesh
-        model.onIncoming = { peer, frame in
-            Self.post(target: peer.id, id: frame.id, title: peer.nickname, body: frame.body)
+        model.onIncoming = { [weak model] peer, frame in
+            guard let model else { return }
+            Self.post(target: peer.id, id: frame.id, title: peer.nickname, body: frame.body,
+                      generation: model.verificationGeneration.uuidString)
         }
         mesh.onIncoming = { message in
             Self.post(target: "nearby", id: message.id, title: String(localized: "Nearby"),
@@ -57,14 +60,16 @@ final class MobileMessageNotifications: NSObject, UIApplicationDelegate, UNUserN
         else if let url = URL(string: UIApplication.openNotificationSettingsURLString) { await UIApplication.shared.open(url) }
     }
 
-    private static func post(target: String, id: String, title: String, body: String) {
+    private static func post(target: String, id: String, title: String, body: String, generation: String? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = String((QuotedText.split(body)?.body ?? body).prefix(512))
         content.sound = .default
         content.threadIdentifier = target
         content.categoryIdentifier = target == "nearby" ? nearbyCategory : privateCategory
-        content.userInfo = ["target": target, "message": id]
+        var route = ["target": target, "message": id]
+        route["generation"] = generation
+        content.userInfo = route
         let request = UNNotificationRequest(identifier: "\(target)/\(id)", content: content, trigger: nil)
         Task { try? await UNUserNotificationCenter.current().add(request) }
     }
@@ -93,7 +98,8 @@ final class MobileMessageNotifications: NSObject, UIApplicationDelegate, UNUserN
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let content = response.notification.request.content
         guard let target = content.userInfo["target"] as? String else { return }
-        let action = Response(target: target, id: content.userInfo["message"] as? String, action: response.actionIdentifier,
+        let action = Response(target: target, id: content.userInfo["message"] as? String, generation: content.userInfo["generation"] as? String,
+                              action: response.actionIdentifier,
                               text: (response as? UNTextInputNotificationResponse)?.userText)
         await receive(action)
     }
@@ -118,10 +124,10 @@ final class MobileMessageNotifications: NSObject, UIApplicationDelegate, UNUserN
         if response.action == Self.read, let id = response.id {
             await model.markNotificationRead(peerID: response.target, id: id)
         } else if let text = response.text {
-            if !(await model.send(text, peerID: response.target)) {
-                _ = await model.appendToDraft(text, peerID: response.target)
-                model.openConversation(response.target)
-            }
+            if response.generation == model.verificationGeneration.uuidString,
+               await model.send(text, peerID: response.target) { return }
+            _ = await model.appendToDraft(text, peerID: response.target)
+            model.openConversation(response.target)
         } else if response.action == UNNotificationDefaultActionIdentifier {
             model.openConversation(response.target)
         }

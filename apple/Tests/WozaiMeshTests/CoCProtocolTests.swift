@@ -3,6 +3,20 @@ import XCTest
 @testable import WozaiMesh
 
 final class CoCProtocolTests: XCTestCase {
+    func testAndroidPublicTextNicknameEnvelopeAndByteBudget() {
+        let encoded = "[WoZai Mesh] 你好🙂\n> quoted\n\n👍"
+        XCTAssertEqual(MeshText.encode("> quoted\n\n👍", nickname: "你好🙂"), encoded)
+        let decoded = MeshText.decode(encoded)
+        XCTAssertEqual(decoded.nickname, "你好🙂")
+        XCTAssertEqual(decoded.body, "> quoted\n\n👍")
+        let bodyLimit = MeshText.bodyLimit(nickname: "你好🙂")
+        XCTAssertEqual(MeshText.encode(String(repeating: "x", count: bodyLimit), nickname: "你好🙂").utf8.count, 2048)
+        for original in ["plain", "[WoZai Mesh] abc\n", "[WoZai Mesh] ab\u{202E}c\ntext"] {
+            XCTAssertNil(MeshText.decode(original).nickname)
+            XCTAssertEqual(MeshText.decode(original).body, original)
+        }
+    }
+
     func testAndroidAdvertisementVectorAndBounds() throws {
         // Independently specified by existing Java CocProtocol v1: label abc, PSM 0x0081.
         let bytes = Data([1,3,97,98,99,0,129])

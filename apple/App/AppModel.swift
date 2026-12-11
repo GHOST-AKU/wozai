@@ -55,6 +55,7 @@ final class AppModel {
     private(set) var connectingPeerID: String?
     private(set) var privateStatus: String?
     private var deferredText: DeferredText?
+    private(set) var lastDeferredSend: ConversationOpening?
     var notice: Notice?
     private var fileConsent = AttachmentConsent()
     var fileOffer: AttachmentInfo? { fileConsent.pending }
@@ -525,6 +526,7 @@ final class AppModel {
         cancelDeferred()
         if await send(request.body, peerID: peer.id), draftState(peerID: peer.id).text == request.draft {
             saveDraft(peerID: peer.id, text: "")
+            lastDeferredSend = ConversationOpening(peerID: peer.id, generation: UUID())
         }
     }
 

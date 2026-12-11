@@ -19,6 +19,8 @@ final class PublicMeshModel {
     var messages:[Message]=[]
     var draft=""
     var nickname = ""
+    private(set) var lastAcceptedDraft: UUID?
+    var isSending: Bool { !pending.isEmpty }
     var bodyLimit: Int { MeshText.bodyLimit(nickname: nickname) }
     #if os(iOS)
     @ObservationIgnored var onIncoming: ((Message) -> Void)?
@@ -117,7 +119,10 @@ final class PublicMeshModel {
             if let request=event.request, let sent=pending.removeValue(forKey:request), let id=event.id {
                 pendingOrder.removeAll { $0==request }
                 messages.append(Message(id: id, body: sent.body, own: true, author: "", time: .now, state: "queued"))
-                if draft == sent.draft { draft = "" }
+                if let snapshot = sent.draft, draft == snapshot {
+                    draft = ""
+                    lastAcceptedDraft = UUID()
+                }
             }
         case "message":
             if let id=event.id,let text=event.body,!messages.contains(where:{$0.id==id}) {
