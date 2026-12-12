@@ -7,7 +7,7 @@ import dev.ghost.nearbyim.mesh.MeshSnapshot
 import java.io.Serializable
 import kotlinx.coroutines.flow.collect
 
-internal data class MeshSubmission(val request: String, val body: String) : Serializable
+internal data class MeshSubmission(val request: String, val body: String, val quote: String? = null) : Serializable
 
 /** Returns null while waiting. Core acceptance clears only the draft that was submitted. */
 internal fun resolvedMeshDraft(draft: String, submitted: MeshSubmission, snapshot: MeshSnapshot): String? = when {
@@ -21,9 +21,12 @@ internal fun resolvedMeshDraft(draft: String, submitted: MeshSubmission, snapsho
 internal class MeshComposer(
     text: MutableState<String>,
     pending: MutableState<MeshSubmission?>,
+    reply: MutableState<String?>,
 ) {
     var text by text
     var pending by pending
+    var reply by reply
+    val deleted = mutableStateListOf<String>()
 }
 
 @Composable
@@ -32,11 +35,16 @@ internal fun rememberMeshComposer(): MeshComposer {
     val pending = key("mesh-send-request") {
         rememberSaveable { mutableStateOf<MeshSubmission?>(null) }
     }
-    val composer = remember(text, pending) { MeshComposer(text, pending) }
+    val reply = rememberSaveable { mutableStateOf<String?>(null) }
+    val composer = remember(text, pending, reply) { MeshComposer(text, pending, reply) }
     LaunchedEffect(composer) {
         MeshClient.state.collect { snapshot ->
+            val retained = snapshot.messages.mapTo(HashSet()) { it.id }
+            composer.deleted.retainAll(retained)
             val submission = composer.pending ?: return@collect
             val resolved = resolvedMeshDraft(composer.text, submission, snapshot) ?: return@collect
+            if (resolved.isEmpty() && composer.reply == submission.quote &&
+                snapshot.messages.any { it.sendRequest == submission.request }) composer.reply = null
             composer.text = resolved
             composer.pending = null
         }

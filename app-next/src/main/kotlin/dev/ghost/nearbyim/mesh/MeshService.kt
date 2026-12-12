@@ -104,6 +104,7 @@ class MeshService : Service() {
         return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_app)
             .setContentTitle(getString(R.string.mesh_notification_title))
             .setContentText(if (count < 0) getString(R.string.mesh_starting) else getString(R.string.mesh_connected, count))
+            .setGroup("wozai.background").setCategory(Notification.CATEGORY_SERVICE).setShowWhen(false)
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
     }
 

@@ -993,8 +993,18 @@ public final class ChatController implements TransportListener {
         try{return exportAttachment(peer,new AttachmentRecord(info,false,"received",info.size),uri);}catch(IOException error){return failedAttachmentFuture(error);}
     }
     public boolean send(String body) {
+        return send(body, body);
+    }
+    public boolean send(String body, String draftBody) {
         if (!canSend()) { fail(UiText.of("notConnected")); return false; }
-        return sendOnCurrentSession(body, true);
+        return sendOnCurrentSession(body, draftBody);
+    }
+    public boolean sendTextAction(String peer, String body) {
+        if (!Objects.equals(peer, selectedId) || !canSend()) return false;
+        return sendOnCurrentSession(body, null);
+    }
+    public void deleteText(String peer, String id, boolean outgoing) {
+        if (Objects.equals(selectedId, peer)) db(() -> store.deleteText(peer, id, outgoing), this::refresh);
     }
     private boolean matchesNotificationSession(String peer, String generation) {
         return generation != null && connected && Objects.equals(peer, connectedPeerId) && active != null &&
@@ -1002,16 +1012,16 @@ public final class ChatController implements TransportListener {
     }
     public boolean replyFromNotification(String peer, String generation, String body) {
         return !savingMessage && matchesNotificationSession(peer, generation) &&
-                TextLimits.canSend(body, textLimit()) && sendOnCurrentSession(body, false);
+                TextLimits.canSend(body, textLimit()) && sendOnCurrentSession(body, null);
     }
-    private boolean sendOnCurrentSession(String body, boolean fromDraft) {
+    private boolean sendOnCurrentSession(String body, String draftBody) {
         Frame frame = new Frame(Frame.TEXT, UUID.randomUUID().toString(), body, System.currentTimeMillis());
         try { ProtocolV4.encode(frame,textLimit()); } catch (IOException e) { fail(UiText.of("invalidMessage")); return false; }
         FramedSession session = active; String peerId = remoteHello.id, name = remoteHello.body;
         savingMessage = true; changed();
         db(() -> store.save(peerId, name, frame, true), () -> {
             savingMessage = false;
-            if (fromDraft) { savedMessageId = frame.id; savedMessagePeer = peerId; savedMessageBody = frame.body; }
+            if (draftBody != null) { savedMessageId = frame.id; savedMessagePeer = peerId; savedMessageBody = draftBody; }
             if (!session.send(frame)) db(() -> store.uncertain(peerId), this::refresh);
             changed(); refresh();
         }, () -> savingMessage = false); return true;

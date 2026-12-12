@@ -3,6 +3,7 @@ package dev.ghost.nearbyim.next
 import android.content.ComponentName
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextRange
 import dev.ghost.nearbyim.R
@@ -68,6 +69,24 @@ class MeshUiTest {
         compose.onNodeWithText("abcdef012345").assertDoesNotExist()
     }
 
+    @Test fun sparsePublicTimelineStartsAtTheTopAndGrowsDownward() {
+        val now = System.currentTimeMillis()
+        val first = MeshMessage("first", "第一条消息", "peer", 0, false, "received", now, nickname = "林")
+        val mesh = mutableStateOf(MeshSnapshot(running = true, neighbors = listOf("peer"), messages = listOf(first)))
+        compose.activity.setContent { NextTheme {
+            MeshChatContent(mesh.value, "", false, {}, {}, {}, {})
+        } }
+        fun top(text: String) = compose.onNodeWithText(text).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        val timeline = compose.onNodeWithTag("mesh-timeline").fetchSemanticsNode().boundsInRoot
+        val initialTop = top(first.body)
+        Assert.assertTrue(initialTop < timeline.top + timeline.height / 4)
+
+        val second = first.copy(id = "second", body = "第二条消息", own = true, state = "handed")
+        compose.runOnIdle { mesh.value = mesh.value.copy(messages = listOf(first, second)) }
+        Assert.assertEquals(initialTop, top(first.body), 1f)
+        Assert.assertTrue(top(second.body) > top(first.body))
+    }
+
     @Test fun dismissingTheNoticeDoesNotLaunchAndroidPermissions() {
         compose.onNodeWithText("附近").performClick()
         compose.onNodeWithText("设备权限").performClick()
@@ -97,14 +116,27 @@ class MeshUiTest {
         Assert.assertTrue(dismissed)
         Assert.assertFalse(confirmed)
     }
-    @Test fun connectedStatusAndHandoffNeverClaimDeliveryOrIdentityTrust(){
+    @Test fun publicChatKeepsProtocolStatesOutOfMessagesAndActions() {
+        val messages = listOf("queued", "expired", "stopped_unconfirmed", "received", "handed").map { state ->
+            MeshMessage(state, if (state == "handed") "hello" else "Message $state", "peer", 0, state != "received", state, 0)
+        }
         compose.activity.setContent { NextTheme {
-            MeshChatContent(MeshSnapshot(running = true, neighbors = listOf("peer"), messages = listOf(
-                MeshMessage("id", "hello", "local", 0, true, "handed", 0)
-            )), "", false, {}, {}, {}, {})
+            MeshChatContent(MeshSnapshot(running = true, neighbors = listOf("peer"), messages = messages),
+                "", false, {}, {}, {}, {})
         } }
-        compose.onNodeWithText("已连接 1 台附近设备").assertIsDisplayed()
-        compose.onNodeWithText("已交给邻居 · 未确认送达").assertIsDisplayed()
+        compose.onNodeWithTag("network-status").assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.StateDescription, compose.activity.text("idle") + " · " +
+                compose.activity.getString(R.string.mesh_neighbors, 1),
+        ))
+        val statusLabels = listOf(R.string.mesh_unknown, R.string.mesh_queued, R.string.mesh_expired,
+            R.string.mesh_stopped, R.string.mesh_received, R.string.mesh_handed)
+        fun assertNoProtocolStatus() {
+            for (key in statusLabels) {
+                compose.onNodeWithText(compose.activity.getString(key), substring = true).assertDoesNotExist()
+            }
+        }
+        assertNoProtocolStatus()
+        val message = compose.onNodeWithText("hello").assertIsDisplayed()
         compose.onNodeWithText("0 跳").assertDoesNotExist()
         compose.runOnIdle {
             val view = compose.activity.window.decorView
@@ -115,6 +147,9 @@ class MeshUiTest {
             file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
         }
+        message.performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithText(compose.activity.getString(R.string.next_copy_message)).assertIsDisplayed()
+        assertNoProtocolStatus()
     }
     @Test fun chatOptionsOpenRetentionRules() {
         compose.onNodeWithText("附近").performClick()

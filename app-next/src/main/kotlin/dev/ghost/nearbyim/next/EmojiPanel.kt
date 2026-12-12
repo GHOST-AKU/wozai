@@ -1,6 +1,7 @@
 package dev.ghost.nearbyim.next
 
 import android.content.Context
+import android.icu.text.BreakIterator
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -12,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,6 +29,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -50,10 +54,20 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Replace the selected range without moving the cursor to the end of the draft. */
-fun insertEmoji(value: TextFieldValue, text: String): TextFieldValue {
+internal fun insertEmoji(value: TextFieldValue, text: String): TextFieldValue {
     val start = value.selection.min.coerceIn(0, value.text.length)
     val end = value.selection.max.coerceIn(start, value.text.length)
     return TextFieldValue(value.text.replaceRange(start, end, text), TextRange(start + text.length))
+}
+
+internal fun deletePreviousCharacter(value: TextFieldValue): TextFieldValue {
+    val cursor = value.selection.start
+    if (!value.selection.collapsed) return insertEmoji(value, "")
+    if (cursor == 0) return value
+
+    val boundaries = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(value.text) }
+    val end = if (boundaries.isBoundary(cursor)) cursor else boundaries.following(cursor)
+    return insertEmoji(value.copy(selection = TextRange(boundaries.preceding(end), end)), "")
 }
 
 private val categoryIcons = listOf(
@@ -95,6 +109,8 @@ internal fun EmojiPanel(
     height: Dp,
     searchState: MutableState<Boolean> = remember { mutableStateOf(false) },
     active: Boolean = true,
+    dragHandle: @Composable () -> Unit = {},
+    onBackspace: (() -> Unit)? = null,
     onPick: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -109,6 +125,8 @@ internal fun EmojiPanel(
     val origin = remember { EmojiAnchor() }
     BackHandler(active && bubble != null) { bubble = null }
     val searchFocus = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val locale = AppLanguage.locale(context)
     LaunchedEffect(active) {
         if (!active) {
@@ -126,22 +144,36 @@ internal fun EmojiPanel(
         preferences.edit().putString("emojiRecent", recent).apply()
         onPick(entry.text)
     }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(height).testTag("emoji-dock")
             .onGloballyPositioned { origin.coordinates = it }) {
             Column(Modifier.fillMaxSize()) {
-                HorizontalDivider()
+                dragHandle()
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(enabled = active, onClick = {
+                        if (searching) {
+                            focus.clearFocus()
+                            keyboard?.hide()
+                        }
+                        searching = !searching
+                        query = ""
+                        bubble = null
+                    }) {
+                        AppIcon(if (searching) R.drawable.outline_close_24 else R.drawable.outline_search_24,
+                            t(if (searching) "close" else "emojiSearch"))
+                    }
                     if (searching) {
                         OutlinedTextField(query, { query = it }, singleLine = true,
                             placeholder = { Text(t("emojiSearch")) },
                             modifier = Modifier.weight(1f).focusRequester(searchFocus).testTag("emoji-search"))
-                        LaunchedEffect(Unit) { searchFocus.requestFocus() }
-                    } else Text(t("emoji"), Modifier.weight(1f).padding(start = 12.dp),
+                        LaunchedEffect(Unit) {
+                            searchFocus.requestFocus()
+                            keyboard?.show()
+                        }
+                    } else Text(t("emoji"), Modifier.weight(1f), textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.titleSmall)
-                    IconButton(onClick = { searching = !searching; query = "" }) {
-                        AppIcon(if (searching) R.drawable.outline_close_24 else R.drawable.outline_search_24,
-                            t(if (searching) "clearSearch" else "emojiSearch"))
+                    IconButton(onClick = { onBackspace?.invoke() }, enabled = onBackspace != null) {
+                        AppIcon(R.drawable.outline_backspace_24, stringResource(R.string.next_emoji_backspace))
                     }
                 }
                 val data = catalog

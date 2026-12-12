@@ -68,6 +68,7 @@ internal data class ConnectAndSend(
     val generation: String?,
     val body: String,
     val expiresAt: Long,
+    val wireBody: String = body,
 ) {
     fun stillPending(currentPeer: String?, draft: String, rememberedRoot: String?, readyGeneration: String?, now: Long): Boolean =
         currentPeer == peer && draft == body && now < expiresAt &&

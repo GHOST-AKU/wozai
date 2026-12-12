@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ghost.nearbyim.R
+import dev.ghost.nearbyim.ChatStore
 import dev.ghost.nearbyim.mesh.MeshDiagnostics
 import dev.ghost.nearbyim.mesh.MeshClient
 import dev.ghost.nearbyim.mesh.MeshCapabilities
@@ -42,13 +43,14 @@ private fun radioPermissions(mode: String): List<String> = when {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, onPrivate: () -> Unit,
-                              onDockOpen: (Boolean) -> Unit) {
+                              onDockOpen: (Boolean) -> Unit, onForward: (ChatStore.Conversation, String) -> Unit) {
     val context = LocalContext.current
     val state by MeshClient.state.collectAsStateWithLifecycle()
     val nickname = privateState.nickname
     val capabilities = remember(context) { MeshCapabilities.read(context) }
     val mode = MeshReception.mode(context, capabilities) ?: "ble"
     var options by rememberSaveable { mutableStateOf(false) }
+    var forwarding by remember { mutableStateOf<String?>(null) }
     var historyRules by rememberSaveable { mutableStateOf(false) }
     var receptionNotice by rememberSaveable { mutableStateOf(false) }
     var requestedAfterNotice by rememberSaveable { mutableStateOf<String?>(null) }
@@ -138,12 +140,16 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
         else -> null
     }
     val bodyLimit = MeshText.bodyLimit(nickname)
-    MeshChatContent(state, composer.text, composer.pending != null,
+    val visible = state.copy(messages = state.messages.filterNot { it.id in composer.deleted })
+    MeshChatContent(visible, composer.text, composer.pending != null,
         onDraft = { composer.text = it },
         onSend = {
             if (composer.pending == null) {
                 val body = composer.text
-                MeshClient.send(context, body, nickname)?.let { composer.pending = MeshSubmission(it, body) }
+                val quote = composer.reply
+                MeshClient.send(context, quotedText(quote, body), nickname)?.let {
+                    composer.pending = MeshSubmission(it, body, quote)
+                }
             }
         },
         onOptions = { options = true }, onPrivate = onPrivate,
@@ -167,7 +173,26 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
                     TextButton(onClick = { chooseMode(mode) }) { Text(stringResource(R.string.mesh_radio_access)) }
             }
         },
-        bodyLimit = bodyLimit, privateState = privateState, onDockOpen = onDockOpen)
+        bodyLimit = bodyLimit, privateState = privateState, onDockOpen = onDockOpen, reply = composer.reply,
+        onCancelReply = { composer.reply = null },
+        messageOptions = { message ->
+            val quote = quotePreview(message.body)
+            TextMessageOptions(
+                reply = if (quote.isNotBlank()) ({ composer.reply = quote }) else null,
+                forward = { forwarding = message.body },
+                delete = { composer.deleted.add(message.id) },
+                emojiReply = if (quote.isNotBlank() && state.running && composer.pending == null) ({ emoji ->
+                    if (MeshClient.send(context, quotedText(quote, emoji), nickname) == null)
+                        Toast.makeText(context, R.string.mesh_send_busy, Toast.LENGTH_SHORT).show()
+                }) else null,
+            )
+        })
+    forwarding?.let { text ->
+        ForwardTextDialog(privateState.conversations, onDismiss = { forwarding = null }) {
+            forwarding = null
+            onForward(it, text)
+        }
+    }
     if (historyRules) AlertDialog(onDismissRequest = { historyRules = false },
         title = { Text(stringResource(R.string.mesh_history_short)) },
         text = { Text(stringResource(R.string.mesh_history_rule), Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) },
@@ -213,6 +238,8 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
             }) { Text(stringResource(R.string.mesh_visible)) }
             HorizontalDivider()
             Text(stringResource(R.string.mesh_neighbors, state.neighbors.size), style = MaterialTheme.typography.bodySmall)
+            if (state.running && state.relay) Text(stringResource(R.string.mesh_relay_on),
+                style = MaterialTheme.typography.bodySmall)
             Text(stringResource(R.string.mesh_public_notice), style = MaterialTheme.typography.bodySmall)
             Text(stringResource(R.string.mesh_receive_rule), style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { options = false; historyRules = true }) {

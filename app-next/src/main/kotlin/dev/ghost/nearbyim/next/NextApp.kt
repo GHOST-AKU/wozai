@@ -38,6 +38,13 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
     val meshDeviceCount by remember { MeshClient.state.map { it.directDeviceCount }.distinctUntilChanged() }
         .collectAsStateWithLifecycle(initialValue = null)
     val openPrivateDevices = { showPrivateDevices = true }
+    val forwardMessage = { conversation: dev.ghost.nearbyim.ChatStore.Conversation, body: String ->
+        host.forwardText(conversation, body)
+        showPrivateDevices = false
+        verificationPeer = null
+        page = 0
+        detail = true
+    }
     val preferences = remember(host) { host.getSharedPreferences("ui", 0) }
     var split by remember { mutableFloatStateOf(preferences.getFloat("nextPaneSplit", Float.NaN)) }
     val density = LocalDensity.current
@@ -156,14 +163,15 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
                                                 meshDeviceCount = meshDeviceCount, onOpenPrivateDevices = openPrivateDevices)
                                         }
                                         1 -> MeshNearbyScreen(state, publicComposer, onPrivate = openPrivateDevices,
-                                            onDockOpen = { publicDockOpen = it })
+                                            onDockOpen = { publicDockOpen = it }, onForward = forwardMessage)
                                         else -> SettingsScreen(state, host)
                                     }
                                 }
                             }
                             if (showChat) ChatScreen(state, host, Modifier.weight(1f), showBack = !wide, onBack = { detail = false },
                                 meshDeviceCount = meshDeviceCount, onOpenPrivateDevices = openPrivateDevices,
-                                onVerifyIdentity = { verificationPeer = state.selectedId }, listState = chatScroll)
+                                onVerifyIdentity = { verificationPeer = state.selectedId }, listState = chatScroll,
+                                onForward = forwardMessage)
                             else if (wide && page == 0) Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                                 EmptyState(R.drawable.outline_chat_bubble_24, t("chats"), t("emptyChat"))
                             }

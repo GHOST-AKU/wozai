@@ -32,6 +32,21 @@ public final class AndroidAvatars {
     public static synchronized AndroidAvatars get(Context context) { if (instance == null) instance = new AndroidAvatars(context); return instance; }
     public void listen(Listener listener) { listeners.addIfAbsent(listener); }
     public void unlisten(Listener listener) { listeners.remove(listener); }
+    /** Draw a small independent bitmap from the UI-thread cache for system notifications. */
+    public Bitmap notificationAvatar(String root) {
+        if (root == null) return null;
+        Entry entry = cache.get(root);
+        if (entry == null) {
+            if (!loading.contains(root)) request(root);
+            return null;
+        }
+        AvatarView view = new AvatarView(context);
+        view.display(entry.model, entry.image);
+        Bitmap output = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);
+        view.layout(0, 0, 96, 96);
+        view.draw(new android.graphics.Canvas(output));
+        return output;
+    }
     /** root is supplied only by the controller's authenticated/trusted identity lookup. */
     public void bind(AvatarView view, String root) {
         view.avatarRoot = root; view.avatarGeneration++; views.put(view, root);
