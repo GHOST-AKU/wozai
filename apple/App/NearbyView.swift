@@ -24,7 +24,6 @@ struct NearbyView: View {
                 }.pickerStyle(.segmented)
             }
             if transport == .lan {
-                lanReception
                 lanResults
                 Section {
                     Button("Connect by address", systemImage: "network") { showingAddress = true }
@@ -34,7 +33,6 @@ struct NearbyView: View {
                     }
                 }
             } else {
-                bluetoothReception
                 bluetoothResults
             }
             #else
@@ -79,6 +77,7 @@ struct NearbyView: View {
         #endif
     }
 
+    #if os(macOS)
     private var lanReception: some View {
         Section {
             Toggle("Automatic reception", isOn: Binding(get: { model.discoveryEnabled }, set: { model.setDiscovery($0) }))
@@ -86,6 +85,7 @@ struct NearbyView: View {
             Text("Find devices on the local network. Reception resumes when you reopen the app.")
         }
     }
+    #endif
 
     @ViewBuilder private var lanResults: some View {
         if model.discoveryEnabled {
@@ -107,6 +107,7 @@ struct NearbyView: View {
         }
     }
 
+    #if os(macOS)
     private var bluetoothReception: some View {
         Section {
             Toggle("Discover and receive over Bluetooth", isOn: Binding(get: { model.bluetoothEnabled }, set: { model.setBluetooth($0) }))
@@ -114,6 +115,7 @@ struct NearbyView: View {
             Text("Keep both apps open. Choose an Apple device below. To use Windows, select this device in WoZai’s Bluetooth LE list on Windows.")
         }
     }
+    #endif
 
     @ViewBuilder private var bluetoothResults: some View {
         if model.bluetoothEnabled {

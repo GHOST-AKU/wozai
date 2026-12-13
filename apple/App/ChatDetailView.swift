@@ -21,7 +21,7 @@ struct ChatDetailView: View {
     @State private var readVisible = Set<String>()
     @State private var readVisibility = ReadVisibility()
     private var readUnobscured: Bool {
-        !safety && !details && !forget && !emoji && model.consent == nil && model.fileOfferPresentation == nil && model.notice == nil
+        !safety && !details && !forget && !emoji && messageAction == nil && deletion == nil && model.consent == nil && model.fileOfferPresentation == nil && model.notice == nil
     }
     private var readForeground: Bool {
         #if os(macOS)
@@ -32,6 +32,7 @@ struct ChatDetailView: View {
     }
 
     let contact: Conversation
+    var showsTabletHeader = false
     @State private var messages: [ChatMessage] = []
     @State private var hasEarlier = false
     private var draft: String {
@@ -42,6 +43,10 @@ struct ChatDetailView: View {
     @State private var before: MessageCursor?
     @State private var sending = false
     @State private var safety = false
+    @State private var reply: String?
+    @State private var deletion: ChatMessage?
+    @State private var deletedRows = Set<String>()
+    @State private var messageAction: MessageAction?
     @State private var details = false
     @State private var emoji = false
     @State private var forget = false
@@ -63,7 +68,9 @@ struct ChatDetailView: View {
     private var canReconnect: Bool { model.hasAutomaticRoute(contact) }
     private var sendLabel: LocalizedStringKey { connected ? "Send" : "Send when connected" }
     private var limit: Int { connected ? model.textLimit : TextLimits.legacy }
-    private var tooLong: Bool { draft.utf8.count > (connected ? model.textLimit : TextLimits.legacy) }
+    private var composed: String { QuotedText.compose(draft, replyingTo: reply) }
+    private var tooLong: Bool { composed.utf8.count > limit }
+    private var canReply: Bool { draftLoaded && (connected || canReconnect) && !queued && !sending }
     private var latestLabel: LocalizedStringKey { hasNewMessages ? "New messages" : "Latest messages" }
     private var refreshKey: String { contact.id + ":" + String(model.revision[contact.id, default: 0]) + ":" + String(before?.sequence ?? 0) + ":" + String(refreshRequest) }
     private var attachments: [(key: String, value: AttachmentRecord)] {
@@ -74,7 +81,17 @@ struct ChatDetailView: View {
 
     var body: some View {
         timeline
+        #if os(iOS)
+        .modifier(MobileChatInput(draft: Binding(get: { draft }, set: { draft = $0 }), showsEmoji: $emoji) { composer })
+        .onChange(of: composerFocused) { _, focused in
+            if focused { emoji = false }
+        }
+        #else
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        #endif
+        .onChange(of: model.lastDeferredSend) { _, send in
+            if send?.peerID == contact.id { reply = nil }
+        }
         .onChange(of: attachments.map { $0.key }) { previous, next in
             guard !Set(next).subtracting(previous).isEmpty, before == nil else { return }
             if followingLatest && !userScrolling { pendingScroll = true; pageRevision &+= 1 }
@@ -86,6 +103,11 @@ struct ChatDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
+            #if os(iOS)
+            if showsTabletHeader {
+                ToolbarItem(placement: .principal) { tabletHeader }
+            }
+            #endif
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("Conversation details", systemImage: "info.circle") { readVisibility = ReadVisibility(); details = true }
@@ -120,20 +142,62 @@ struct ChatDetailView: View {
             await model.loadDraft(peerID: contact.id)
             await model.loadTransfers(contact)
         }
-        .sheet(isPresented: $safety) {
-            if let peer = model.activePeer, peer.id == contact.id {
-                SafetyView(peer: peer, generation: model.verificationGeneration)
+        #if os(iOS)
+        .navigationDestination(isPresented: $safety) { safetyPage }
+        #else
+        .sheet(isPresented: $safety) { NavigationStack { safetyPage } }
+        #endif
+        .sheet(item: $messageAction) { MessageActionPage(action: $0) }
+        .alert("Delete message?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+               presenting: deletion) { message in
+            Button("Delete message", role: .destructive) {
+                Task {
+                    if await model.deleteText(message) {
+                        deletedRows.insert(message.rowID)
+                        messages.removeAll { $0.rowID == message.rowID }
+                        if !message.outgoing { readVisible.remove(message.id) }
+                    }
+                }
             }
-        }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("This removes the message from this device only.") }
         .sheet(isPresented: $details) { ConversationDetailsView(contact: contact) }
+        #if os(macOS)
         .sheet(isPresented: $emoji) {
-            EmojiPicker { glyph in draft += glyph }
-                .presentationDetents([.medium, .large])
+            EmojiPicker(draft: Binding(get: { draft }, set: { draft = $0 }))
         }
+        #endif
         .confirmationDialog("Forget this device?", isPresented: $forget) {
             Button("Forget device", role: .destructive) { Task { await model.forget(contact) } }
             Button("Cancel", role: .cancel) {}
         } message: { Text("The connection will end. Chat history stays on this device.") }
+    }
+
+    #if os(iOS)
+    private var tabletHeader: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "person.crop.circle.fill")
+                .font(.title2).symbolRenderingMode(.hierarchical).foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: contact.nickname).font(.headline).lineLimit(1)
+                Group {
+                    if connected { Label("End-to-end encrypted", systemImage: "lock.fill") }
+                    else { Text("Not connected") }
+                }
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+    #endif
+
+    @ViewBuilder private var safetyPage: some View {
+        if let peer = model.activePeer, peer.id == contact.id {
+            SafetyView(peer: peer, generation: model.verificationGeneration)
+        } else {
+            ContentUnavailableView("Not connected", systemImage: "wifi.slash")
+        }
     }
 
     private var timeline: some View {
@@ -150,19 +214,31 @@ struct ChatDetailView: View {
                     else if messages.isEmpty && attachments.isEmpty {
                         ContentUnavailableView("No messages yet", systemImage: "bubble.left", description: Text("Send a greeting when the devices are connected."))
                     }
-                    ForEach(timelineEntries) { entry in
+                    let entries = timelineEntries
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                        if index == 0 || !Calendar.current.isDate(entries[index - 1].time, inSameDayAs: entry.time) {
+                            MessageDayLabel(date: entry.time)
+                        }
                         switch entry {
                         case .text(let message):
                             MessageBubble(message: message, visibilityChanged: { visible in
                                 if visible { readVisible.insert(message.id) } else { readVisible.remove(message.id) }
-                            }).id(message.rowID)
+                            }, menu: TextMessageMenu(text: message.body, canReply: canReply, canReact: connected && !sending && !queued,
+                                reply: { quote in emoji = false; reply = quote; composerFocused = true },
+                                react: { quote, emoji in Task { await send(QuotedText.compose(emoji, replyingTo: quote)) } },
+                                forward: { messageAction = .forward(message.body) },
+                                delete: { deletion = message },
+                                select: { messageAction = .select(message.body) }))
+                            .id(message.rowID)
                         case .file(_, let record):
-                            AttachmentBubble(record: record) {
+                            AttachmentBubble(record: record, previewWillAppear: {
                                 if followingLatest && !userScrolling {
                                     pendingScroll = true
                                     pageRevision &+= 1
                                 }
-                            }
+                            }, visibilityChanged: { visible in
+                                if visible { readVisible.insert(record.id) } else if !record.outgoing { readVisible.remove(record.id) }
+                            })
                         }
                     }
                     Color.clear.frame(height: 1).id("latest")
@@ -253,7 +329,7 @@ struct ChatDetailView: View {
     }
 
     private func applyPage(_ result: MessagePage) {
-        let page = result.messages
+        let page = result.messages.filter { !deletedRows.contains($0.rowID) }
         let pageChanged = displayedPage != before
         if loaded, before == nil, (!followingLatest || userScrolling), !forceLatest {
             // Keep the existing rows at the same offsets and append newer rows below them.
@@ -275,7 +351,9 @@ struct ChatDetailView: View {
                 pendingScroll = true; pageRevision &+= 1
             }
         }
-        readVisible.formIntersection(Set(messages.filter { !$0.outgoing }.map(\.id)))
+        let displayedIncoming = messages.filter { !$0.outgoing }.map(\.id) +
+            attachments.compactMap { $0.value.outgoing ? nil : $0.value.id }
+        readVisible.formIntersection(Set(displayedIncoming))
         displayedPage = before
         loaded = true
     }
@@ -288,6 +366,10 @@ struct ChatDetailView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let reply {
+                MessageReplyPreview(quote: reply) { self.reply = nil }
+                    .disabled(queued || sending)
+            }
             if queued {
                 HStack(alignment: .firstTextBaseline) {
                     Label("Waiting to send · Still on this device", systemImage: "clock")
@@ -334,6 +416,17 @@ struct ChatDetailView: View {
                     .focused($composerFocused)
                     .disabled(!draftLoaded)
                     .accessibilityIdentifier("composer")
+                #if os(iOS)
+                MobileEmojiButton(isOpen: emoji) {
+                    if emoji {
+                        emoji = false
+                        composerFocused = true
+                    } else {
+                        composerFocused = false
+                        emoji = true
+                    }
+                }.disabled(!draftLoaded)
+                #else
                 Button {
                     composerFocused = false
                     emoji = true
@@ -343,6 +436,7 @@ struct ChatDetailView: View {
                 }
                 .buttonStyle(.borderless).disabled(!draftLoaded)
                 .accessibilityIdentifier("emojiPicker")
+                #endif
                 Button { Task { await send() } } label: {
                     Label(sendLabel, systemImage: connected ? "arrow.up.circle.fill" : "clock.arrow.circlepath")
                         .labelStyle(.iconOnly).font(.system(size: 30))
@@ -352,7 +446,7 @@ struct ChatDetailView: View {
                 .keyboardShortcut(.return, modifiers: .command)
                 .help(sendLabel)
                 .accessibilityHint(connected ? Text("Send to this device.") : Text("Tries for up to one minute. Otherwise the text stays in your draft."))
-                .disabled((!connected && !canReconnect) || !draftLoaded || queued || sending || !TextLimits.canSend(draft, limit: limit))
+                .disabled((!connected && !canReconnect) || !draftLoaded || queued || sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !TextLimits.canSend(composed, limit: limit))
                 .accessibilityIdentifier("sendMessage")
             }
         }
@@ -362,23 +456,34 @@ struct ChatDetailView: View {
         .background(.bar)
     }
 
-    private func send() async {
-        guard !sending else { return }
+    private func send(_ immediateReply: String? = nil) async {
+        guard !sending, !queued else { return }
         let snapshot = draft
-        if !connected { model.queueText(snapshot, to: contact); return }
+        let body = immediateReply ?? composed
+        guard TextLimits.canSend(body, limit: limit) else { return }
+        if !connected {
+            if immediateReply == nil { model.queueText(body, draft: snapshot, to: contact) }
+            return
+        }
         let interaction = scrollInteraction
         sending = true
-        let saved = await model.send(snapshot, peerID: contact.id)
-        if saved {
-            if draft == snapshot { draft = "" }
+        defer { sending = false }
+        if await model.send(body, peerID: contact.id) {
+            if immediateReply == nil, draft == snapshot { reply = nil; draft = "" }
             if interaction == scrollInteraction && !userScrolling { showLatest() }
         }
-        sending = false
     }
 }
 
 private enum PrivateTimelineEntry: Identifiable {
     case text(ChatMessage), file(String, AttachmentRecord)
+
+    var time: Date {
+        switch self {
+        case .text(let message): Date(timeIntervalSince1970: Double(message.timestamp) / 1000)
+        case .file(_, let record): Date(timeIntervalSince1970: Double(record.info.time) / 1000)
+        }
+    }
 
     var id: String {
         switch self {
@@ -395,7 +500,7 @@ private struct TailObservation: Equatable, Sendable {
 }
 
 @MainActor
-private struct UserScrollObserver: ViewModifier {
+struct UserScrollObserver: ViewModifier {
     let began: @MainActor () -> Void
     let ended: @MainActor () -> Void
     @GestureState private var dragging = false
@@ -420,7 +525,8 @@ private struct UserScrollObserver: ViewModifier {
 private struct MessageBubble: View {
     @Environment(\.wozaiAccent) private var accent
     let message: ChatMessage
-    var visibilityChanged: (Bool) -> Void = { _ in }
+    let visibilityChanged: (Bool) -> Void
+    let menu: TextMessageMenu
     private var time: Date { Date(timeIntervalSince1970: Double(message.timestamp) / 1000) }
     private var status: LocalizedStringKey {
         switch message.status {
@@ -443,7 +549,7 @@ private struct MessageBubble: View {
         HStack {
             if message.outgoing { Spacer(minLength: 48) }
             VStack(alignment: .leading, spacing: 6) {
-                Text(verbatim: message.body).textSelection(.enabled)
+                QuotedMessageBody(bodyText: message.body)
                     .onGeometryChange(for: Bool.self) { geometry in
                         let frame = geometry.frame(in: .scrollView)
                         let height = geometry.bounds(of: .scrollView)?.height ?? 0
@@ -462,17 +568,7 @@ private struct MessageBubble: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(message.outgoing ? accent.opacity(0.14) : Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
-            .contextMenu {
-                Button("Copy message", systemImage: "doc.on.doc") {
-                    #if os(macOS)
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(message.body, forType: .string)
-                    #else
-                    UIPasteboard.general.string = message.body
-                    #endif
-                }
-                ShareLink(item: message.body) { Label("Share message", systemImage: "square.and.arrow.up") }
-            }
+            .modifier(menu)
             .frame(maxWidth: 520, alignment: message.outgoing ? .trailing : .leading)
             if !message.outgoing { Spacer(minLength: 48) }
         }
@@ -519,28 +615,33 @@ private struct SafetyView: View {
     let generation: UUID
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Text(verbatim: peer.nickname).font(.headline)
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label { Text(verbatim: peer.nickname) } icon: {
+                        Image(systemName: "lock.shield").foregroundStyle(.tint)
+                    }
+                    .font(.title2.weight(.semibold))
                     Text("Compare the entire code on both devices. An encrypted connection alone does not verify who owns the device.")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
-                if let identity = model.identity, let code = try? SafetyCode.make(identity.root, peer.root) {
-                    VerificationQRControls(peer: peer, generation: generation)
-                    Section("Safety code") {
-                        Text(verbatim: grouped(code)).font(.body.monospaced()).textSelection(.enabled)
-                        ShareLink(item: "WOZAI-ID1:" + code) { Label("Share code", systemImage: "square.and.arrow.up") }
-                    }
-                    Section {
-                        Button("Codes match") { Task { await model.verify(peer, generation: generation); dismiss() } }
-                            .disabled(model.activePeer != peer || model.verificationGeneration != generation || model.connectionState != .connected)
-                    }
+                .padding(.vertical, 8)
+            }
+            if let identity = model.identity, let code = try? SafetyCode.make(identity.root, peer.root) {
+                VerificationQRControls(peer: peer, generation: generation)
+                Section("Safety code") {
+                    Text(verbatim: grouped(code)).font(.body.monospaced()).textSelection(.enabled)
+                    ShareLink(item: "WOZAI-ID1:" + code) { Label("Share code", systemImage: "square.and.arrow.up") }
+                }
+                Section {
+                    Button("Codes match") { Task { await model.verify(peer, generation: generation); dismiss() } }
+                        .disabled(model.activePeer != peer || model.verificationGeneration != generation || model.connectionState != .connected)
                 }
             }
-            .formStyle(.grouped)
-            .navigationTitle("Verify identity")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         }
+        .formStyle(.grouped)
+        .navigationTitle("Verify identity")
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 420)
         #endif

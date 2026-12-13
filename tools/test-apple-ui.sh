@@ -73,4 +73,5 @@ xcodebuild -project apple/NearbyIM.xcodeproj -scheme NearbyIM -destination "$des
   -parallel-testing-enabled NO -test-timeouts-enabled YES \
   -default-test-execution-time-allowance 360 -maximum-test-execution-time-allowance 360 \
   CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test-without-building | tee "build/apple-ui/$label-xcodebuild.log"
-if [[ -n "$peer_pid" ]]; then wait "$peer_pid"; fi
+# Navigation only needs the initial peer message. Cleanup stops the chat fixture.
+if [[ -n "$peer_pid" && "$test_name" != */testNativeChatNavigationWithJavaPeer ]]; then wait "$peer_pid"; fi

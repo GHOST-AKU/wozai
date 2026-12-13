@@ -18,6 +18,8 @@ struct AttachmentControls: View {
     @State private var choosingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var selectionGeneration: UUID?
+    @State private var review: AttachmentReview?
+    @State private var importing = false
 
     var body: some View {
         Menu {
@@ -33,12 +35,16 @@ struct AttachmentControls: View {
             Label("Attach", systemImage: "plus.circle").labelStyle(.iconOnly).font(.title3)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
-        .disabled(model.connectionState != .connected || model.activePeer?.id != peerID)
+        .disabled(importing || model.connectionState != .connected || model.activePeer?.id != peerID)
+        .sheet(item: $review) { selection in
+            AttachmentReviewPage(selection: selection, peerID: peerID)
+        }
         .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard let generation = selectionGeneration else { return }
             selectionGeneration = nil
             switch result {
-            case .success(let urls): model.sendFiles(urls, peerID: peerID, generation: generation)
+            case .success(let urls):
+                if !urls.isEmpty { review = AttachmentReview(urls: urls, generation: generation, importedPhotos: false) }
             case .failure(let error) where (error as NSError).code != NSUserCancelledError: model.fileError(error)
             default: break
             }
@@ -49,16 +55,78 @@ struct AttachmentControls: View {
             guard !selected.isEmpty, let generation = selectionGeneration else { return }
             photos = []
             selectionGeneration = nil
+            importing = true
             Task {
+                defer { importing = false }
+                var urls: [URL] = []
                 do {
-                    var urls: [URL] = []
                     for photo in selected {
-                        if let imported = try await photo.loadTransferable(type: ImportedMedia.self) { urls.append(imported.url) }
+                        guard let imported = try await photo.loadTransferable(type: ImportedMedia.self) else {
+                            throw CocoaError(.fileReadUnknown)
+                        }
+                        urls.append(imported.url)
                     }
-                    model.sendFiles(urls, peerID: peerID, generation: generation)
-                } catch { model.fileError(error) }
+                    review = AttachmentReview(urls: urls, generation: generation, importedPhotos: true)
+                } catch {
+                    ImportedMedia.discard(urls)
+                    model.fileError(error)
+                }
             }
         }
+    }
+}
+
+private struct AttachmentReview: Identifiable {
+    let id = UUID()
+    let urls: [URL]
+    let generation: UUID
+    let importedPhotos: Bool
+}
+
+@MainActor
+private struct AttachmentReviewPage: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let selection: AttachmentReview
+    let peerID: String
+    @State private var submitted = false
+    private var canSend: Bool {
+        model.verificationGeneration == selection.generation &&
+        model.connectionState == .connected && model.activePeer?.id == peerID
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !canSend { Label("Not connected", systemImage: "wifi.slash").foregroundStyle(.secondary) }
+                ForEach(Array(selection.urls.enumerated()), id: \.offset) { _, url in
+                    Label {
+                        Text(verbatim: url.lastPathComponent)
+                    } icon: {
+                        let type = UTType(filenameExtension: url.pathExtension)
+                        Image(systemName: type?.conforms(to: .image) == true ? "photo" : "doc")
+                    }
+                }
+            }
+            .navigationTitle("Review attachments")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send") {
+                        guard canSend else { return }
+                        submitted = true
+                        model.sendFiles(selection.urls, peerID: peerID, generation: selection.generation)
+                        dismiss()
+                    }.disabled(!canSend || submitted)
+                }
+            }
+        }
+        .onDisappear {
+            if selection.importedPhotos && !submitted { ImportedMedia.discard(selection.urls) }
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 360)
+        #endif
     }
 }
 
@@ -68,11 +136,23 @@ private struct ImportedMedia: Transferable {
         FileRepresentation(importedContentType: .item) { incoming in
             let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Selected media", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let destination = folder.appendingPathComponent(UUID().uuidString + "-" + incoming.file.lastPathComponent)
-            // Preserve original bytes through a filesystem copy, without loading a movie into memory.
-            try FileManager.default.copyItem(at: incoming.file, to: destination)
-            return ImportedMedia(url: destination)
+            let destination = folder.appendingPathComponent(incoming.file.lastPathComponent)
+            do {
+                // Keep the original name and bytes in a per-selection directory.
+                try FileManager.default.copyItem(at: incoming.file, to: destination)
+                return ImportedMedia(url: destination)
+            } catch {
+                try? FileManager.default.removeItem(at: folder)
+                throw error
+            }
+        }
+    }
+
+    static func discard(_ urls: [URL]) {
+        Task.detached(priority: .utility) {
+            for url in urls { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         }
     }
 }
@@ -96,14 +176,18 @@ struct AttachmentBubble: View {
     @Environment(AppModel.self) private var model
     let record: AttachmentRecord
     var previewWillAppear: () -> Void = {}
+    var visibilityChanged: (Bool) -> Void = { _ in }
+    @State private var photoVisible = false
+    @State private var photoRead = false
+    @Environment(\.wozaiAccent) private var accent
     @State private var preview: URL?
     @State private var image: CGImage?
     @State private var details = false
     private var complete: Bool { ["received", "saved"].contains(record.state) }
     private var file: URL { record.outgoing ? record.path : record.destination }
-    private var isImage: Bool {
-        record.info.mime.hasPrefix("image/") || UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true
-    }
+    private var isImage: Bool { record.info.isPreviewableImage }
+    private var visibleToRead: Bool { photoVisible && !record.outgoing && image != nil && preview == nil && !details }
+    private var time: Date { Date(timeIntervalSince1970: Double(record.info.time) / 1000) }
     private var size: String { ByteCountFormatter.string(fromByteCount: Int64(record.info.size), countStyle: .file) }
     private var status: String {
         switch record.state {
@@ -128,46 +212,48 @@ struct AttachmentBubble: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let image {
-                Button { model.accessFile(file); preview = file } label: {
-                    Image(decorative: image, scale: 1).resizable().scaledToFit().frame(maxWidth: 320, maxHeight: 240)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }.buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: record.info.name))
-                    .accessibilityHint("Open original image")
-                    .accessibilityIdentifier("imageAttachmentPreview")
+                photoBubble(image)
             } else {
                 Label { Text(verbatim: record.info.name).lineLimit(2) } icon: { Image(systemName: isImage ? "photo" : "doc") }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack { Text(status); Text(size) }
-                VStack(alignment: .leading) { Text(status); Text(size) }
-            }.font(.caption).foregroundStyle(.secondary)
-            if !complete && !["canceled", "failed"].contains(record.state) {
-                ProgressView(value: Double(record.offset), total: Double(max(1, record.info.size)))
-                Text("\(ByteCountFormatter.string(fromByteCount: Int64(record.offset), countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: Int64(record.info.size), countStyle: .file))").font(.caption.monospacedDigit())
-            }
-            HStack {
-                if complete {
-                    if image == nil { Button("Open") { model.accessFile(file); preview = file } }
-                    #if os(macOS)
-                    Button("Show in Finder") { model.accessFile(file); NSWorkspace.shared.activateFileViewerSelecting([file]) }
-                    #endif
-                } else if model.connectionState == .connected, model.activePeer?.id == record.peerID,
-                          model.activePeer?.root == record.root {
-                    if record.state == "paused" { Button("Resume") { model.fileControl(record.id, resume: true) } }
-                    else if !["canceled", "failed"].contains(record.state) {
-                        Button("Pause") { model.fileControl(record.id) }.disabled(record.state == "offered")
-                    }
-                    if !["canceled", "failed"].contains(record.state) { Button("Cancel", role: .destructive) { model.fileControl(record.id, cancel: true) } }
+                ViewThatFits(in: .horizontal) {
+                    HStack { Text(status); Text(size) }
+                    VStack(alignment: .leading) { Text(status); Text(size) }
+                }.font(.caption).foregroundStyle(.secondary)
+                if !complete && !["canceled", "failed"].contains(record.state) {
+                    ProgressView(value: Double(record.offset), total: Double(max(1, record.info.size)))
+                    Text("\(ByteCountFormatter.string(fromByteCount: Int64(record.offset), countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: Int64(record.info.size), countStyle: .file))").font(.caption.monospacedDigit())
                 }
-                Menu {
-                    Button("Transfer details", systemImage: "info.circle") { details = true }
-                    if complete { ShareLink(item: file) { Label("Share", systemImage: "square.and.arrow.up") } }
-                } label: { Label("File options", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
-            }.buttonStyle(.borderless)
+                HStack {
+                    if complete {
+                        Button("Open") { model.accessFile(file); preview = file }
+                        #if os(macOS)
+                        Button("Show in Finder") { model.accessFile(file); NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                        #endif
+                    } else if model.connectionState == .connected, model.activePeer?.id == record.peerID,
+                              model.activePeer?.root == record.root {
+                        if record.state == "paused" { Button("Resume") { model.fileControl(record.id, resume: true) } }
+                        else if !["canceled", "failed"].contains(record.state) {
+                            Button("Pause") { model.fileControl(record.id) }.disabled(record.state == "offered")
+                        }
+                        if !["canceled", "failed"].contains(record.state) { Button("Cancel", role: .destructive) { model.fileControl(record.id, cancel: true) } }
+                    }
+                    Menu {
+                        Button("Transfer details", systemImage: "info.circle") { details = true }
+                        if complete { ShareLink(item: file) { Label("Share", systemImage: "square.and.arrow.up") } }
+                    } label: { Label("File options", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
+                }.buttonStyle(.borderless)
+            }
         }
-        .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-        .frame(maxWidth: 420, alignment: .leading)
+        .padding(image == nil ? 12 : 0)
+        .background {
+            if image == nil { RoundedRectangle(cornerRadius: 12).fill(.quaternary) }
+        }
+        .frame(maxWidth: 420, alignment: record.outgoing ? .trailing : .leading)
+        .onChange(of: visibleToRead, initial: true) { _, visible in visibilityChanged(visible) }
+        .onDisappear { visibilityChanged(false) }
+        .task(id: complete && isImage ? model.revision[record.peerID, default: 0] : nil) {
+            if record.outgoing, complete, isImage { photoRead = await model.isPhotoRead(record) }
+        }
         .quickLookPreview($preview)
         .sheet(isPresented: $details) {
             NavigationStack {
@@ -193,6 +279,40 @@ struct AttachmentBubble: View {
                 previewWillAppear()
                 image = thumbnail
             }
+        }
+    }
+    private func photoBubble(_ image: CGImage) -> some View {
+        Button { model.accessFile(file); preview = file } label: {
+            Image(decorative: image, scale: 1).resizable().scaledToFit()
+                .frame(maxWidth: 360, maxHeight: 330)
+                .overlay(alignment: .bottomTrailing) {
+                    HStack(spacing: 5) {
+                        Text(time, format: .dateTime.hour().minute())
+                        if record.outgoing {
+                            Image(systemName: photoRead ? "checkmark.circle.fill" : "checkmark.circle")
+                                .foregroundStyle(photoRead ? accent : Color.white)
+                                .accessibilityLabel(photoRead ? Text("Read") : Text("Saved on other device"))
+                        }
+                    }
+                    .font(.caption2.monospacedDigit()).foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(.black.opacity(0.72), in: Capsule()).padding(6)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: record.info.name))
+        .accessibilityHint("Open original image")
+        .accessibilityIdentifier("imageAttachmentPreview")
+        .onGeometryChange(for: Bool.self) { geometry in
+            let frame = geometry.frame(in: .scrollView)
+            let height = geometry.bounds(of: .scrollView)?.height ?? 0
+            return !record.outgoing && ReadVisibility.visible(top: Double(frame.minY), height: Double(frame.height), viewportHeight: Double(height))
+        } action: { photoVisible = $0 }
+        .contextMenu {
+            Button("Open", systemImage: "photo") { model.accessFile(file); preview = file }
+            ShareLink(item: file) { Label("Share", systemImage: "square.and.arrow.up") }
+            Button("Transfer details", systemImage: "info.circle") { details = true }
         }
     }
 }

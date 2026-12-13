@@ -7,6 +7,8 @@ struct NearbyIMApp: App {
     @State private var mesh = PublicMeshModel()
     #if os(macOS)
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
+    #else
+    @UIApplicationDelegateAdaptor(MobileMessageNotifications.self) private var notifications
     #endif
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("accent") private var accent = AppAccent.purple
@@ -34,6 +36,9 @@ struct NearbyIMApp: App {
             RootView()
                 #if os(macOS)
                 .onAppear { appDelegate.model = model }
+                #else
+                .onAppear { notifications.bind(model: model, mesh: mesh) }
+                .task(id: model.initialized) { if model.initialized { await notifications.handlePending() } }
                 #endif
                 .environment(model)
                 .environment(mesh)

@@ -5,6 +5,7 @@ public enum SessionEvent: Sendable {
     case ready(VerifiedPeer)
     case textLimit(String, Int)
     case changed(String)
+    case incomingText(VerifiedPeer, NIMFrame)
     case attachmentOffer(AttachmentInfo?)
     case transfer(AttachmentRecord)
     case closed(String?)
@@ -97,7 +98,9 @@ public actor ChatSession {
                     guard isReady else { throw WozaiError.protocolViolation }
                     receivingText += 1
                     defer { receivingText -= 1 }
-                    _ = try await store.saveIncoming(peerID: authenticated.id, frame: frame)
+                    if try await store.saveIncoming(peerID: authenticated.id, frame: frame) {
+                        await event(.incomingText(authenticated, frame))
+                    }
                     try await channel.send(NIMFrame(type: .ack, id: frame.id))
                     await event(.changed(authenticated.id))
                 case .ack:
@@ -232,7 +235,9 @@ public actor ChatSession {
         for record in latest.values {
             let now = ContinuousClock.now, previous = lastTransferPublish[record.id]
             if force || previous == nil || previous?.1 != record.state || previous!.0.duration(to: now) >= .milliseconds(100) {
-                lastTransferPublish[record.id] = (now, record.state); await event(.transfer(record))
+                lastTransferPublish[record.id] = (now, record.state)
+                try? await store.registerPhotoReceipt(record)
+                await event(.transfer(record))
             }
         }
     }
