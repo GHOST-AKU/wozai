@@ -19,16 +19,14 @@ Wozai (NearbyIM) is an open-source chat application for nearby communication. St
 
 **The 0.3.2 baseline**, with matching protocol and UI updates for Android, Windows and Linux, including Linux AppImage / deb / tar.gz packages. It adds Noise end-to-end encryption, bounded streaming files up to 10 GiB with durable resume, automatic file routing, an Android receiving folder and adaptive tablet/foldable layouts. See the [0.3.2 release notes](../releases/0.3.2.md) for changes and acceptance scope. P2P reliability, device throughput/distance recovery, long-term memory and formal performance remain tracked in [#23](https://github.com/GHOST-AKU/wozai/issues/23) and [#9](https://github.com/GHOST-AKU/wozai/issues/9).
 
-## Changes in 0.3.3
+## 0.4 development updates
 
-- **New native Apple clients**: built with Swift / SwiftUI for Mac, iPhone and iPad, with encrypted LAN chat, photos/files, history, drafts and identity verification using platform-native navigation and panes.
-- **New TUI / CLI Terminal client**: an independent Rust app for Windows/Linux, without Java or a desktop GUI; use keyboard-driven chat or commands, JSON and scripts for text/file exchange.
-- Native text read receipts are enabled by default and can be disabled at any time. Both peers must have read receipts enabled, and text must actually be visible in the foreground. Read indicators use `#66CCFF`, with a subtle glow in dark mode and flat styling in light mode. Terminal does not implement read receipts.
-- Improved emoji selection, draft persistence, immediate desktop language switching and five-language support (Simplified/Traditional Chinese, English, Japanese and Korean); removed the persistent composer byte counter.
-- Negotiated text supports 32768 UTF-8 bytes; legacy or unnegotiated sessions retain 8192. Existing tablet split defaults and center snapping are preserved.
-- Fixed Linux AppImage compatibility with Ubuntu 22.04, improved transfer-stage diagnostics and privacy, and refined Apple foreground visibility and input focus handling.
+- **Nearby public chat.** Supported devices can discover neighbours and relay short public messages over multiple hops. The count shows direct neighbours. Participants and relays can read public messages.
+- **Android Next.** Chat dates, long-press reply and forwarding to a draft, a resizable emoji picker, inline photos, attachment review, QR verification and Android conversation notifications.
+- **iPhone and iPad.** Native SwiftUI navigation, quoted replies, local notifications, attachment review and photo read receipts. The iPhone tab bar returns on leaving a chat. Wide iPad windows show the list and chat side by side.
+- **Private chat and files.** Returning to a remembered conversation can trigger reconnection on Android Next and iPhone/iPad. Drafts are kept locally. Delivery tracks a save receipt, and read receipts depend on the settings and capabilities of both peers.
 
-The packages are published in Release v0.3.3 using the original preview.4/build15 binaries, without recompilation. Simulator/test-session screenshots are not evidence of physical wireless or performance acceptance. Phone screenshots use portrait orientation. Apple signing and installation limitations are described below.
+These features describe current main. Public preview packages can lag behind it. See the [0.3.3 release notes](../releases/0.3.3.md) and [three-device wireless acceptance #91](https://github.com/GHOST-AKU/wozai/issues/91).
 
 ## Screenshots and downloads
 
@@ -36,6 +34,8 @@ The packages are published in Release v0.3.3 using the original preview.4/build1
   <img src="../screenshots/0.3.3-preview.4/android-portrait.png" width="220" alt="Android portrait startup screen">
   <img src="../screenshots/0.3.3-preview.4/iphone-portrait.png" width="220" alt="iPhone portrait startup screen">
 </p>
+
+The screenshots above show the 0.3.3 build. The 0.4 preview release includes iPhone and iPad screenshots.
 
 [Actual runtime screenshots and package downloads](../screenshots/0.3.3-preview.4/README.md) for every client. Android and iPhone use portrait only. The gallery includes Apple signing limitations, package sources and checksums. Download packages from the published Release; Actions links document build provenance.
 
@@ -55,13 +55,13 @@ For now, it focuses on simple, understandable nearby communication: devices disc
 - **Nearby conversations without registration:** discover devices and exchange information, with both sides deciding whether to connect and remember the device identity. History and received files stay on each endpoint.
 - **Terminal and script workflows:** chat and transfer files in a Windows/Linux terminal, or combine CLI JSON output and exit codes with local scripts. Over SSH, discovery and connections use the remote host's network.
 
-NearbyIM currently focuses on **one-to-one communication between directly reachable devices**. It does not provide internet relays, group chat or Mesh/multihop forwarding, and cannot replace an assured emergency communications system. Transports and features differ by platform; Apple and Terminal are currently previews. See platform details below.
+NearbyIM supports **direct private chat** and, in supported 0.4 clients, the **Nearby public lobby**. Android Next, Apple and Windows Next have experimental public Mesh implementations. Radio support varies by platform.
 
 ## ✨ What it can do today
 
-The following primarily describes the stable Android/Windows/Linux clients; Apple and Terminal preview capabilities are listed under platform status.
+The bullets below describe the shared features where supported. See platform status for release and transport coverage.
 
-The `0.3.3-preview.4` development source adds [text read receipts](../read-receipts.md), enabled by default with an opt-out. Both peers must enable them, and the message must actually be displayed in the foreground conversation. These receipts are included in this 0.3.3 release; older 0.3.2 / preview.1 assets are unchanged.
+The stable 0.3.3 packages include [text read receipts](../read-receipts.md), enabled by default with an opt-out. Both peers must enable them, and the message must actually be displayed in the foreground conversation. Current Android Next and Apple clients also support photo read receipts.
 
 - **Direct LAN connections**: automatic discovery via NSD / mDNS, with direct IP + port connections also supported
 - **Classic Bluetooth communication**: secure RFCOMM with device discovery, pairing, and reconnection
@@ -80,6 +80,7 @@ The `0.3.3-preview.4` development source adds [text read receipts](../read-recei
 | Platform | LAN | Classic Bluetooth | Text | Images / files | Status |
 | --- | --- | --- | --- | --- | --- |
 | Android | ✓ | ✓ | ✓ | ✓ | Primary mobile client |
+| Android Next | ✓ | ✓ | ✓ | ✓ | Android Next preview adds Compose chat and Nearby public Mesh. |
 | Windows GUI | ✓ | ✓ | ✓ | ✓ | Stable |
 | Linux GUI | ✓ | ✓ | ✓ | ✓ | Stable |
 | macOS / iPhone / iPad | ✓ | — | ✓ | ✓ | Native preview; incomplete Android parity |
@@ -102,6 +103,8 @@ Native **Swift / SwiftUI previews for iOS, iPadOS and macOS are available**, usi
 
 ## 📡 Start chatting
 
+On Android Next, iPhone and iPad, open device discovery from the connection icon at the top of Chats. Nearby opens the public lobby. The steps below also document the stable clients.
+
 The following UI steps apply to stable Android/Windows/Linux GUI clients. See [preview guidance](../releases/native-preview-install.md) for Apple installation/connections and the [Terminal guide](../../terminal/README.md) for TUI/CLI operation.
 
 ### Local network
@@ -123,7 +126,9 @@ If automatic discovery fails, you can connect directly using the IP address and 
 
 ## 🔐 Security and privacy
 
-0.3.2 protects text and attachments using **Noise XX / X25519 / system AES-256-GCM / SHA-256**. Its existing P-256 root identity signs a proof binding both identities, Noise keys, handshake transcript and capabilities. Device UUIDs and existing trust pins are preserved. Each connection creates a new session; authentication, integrity or version failures close the connection.
+Nearby public messages can be read by participants and relays. Display names do not verify a private-chat identity.
+
+Since 0.3.2, NIM4 private chat has protected text and attachments using **Noise XX / X25519 / system AES-256-GCM / SHA-256**. The existing P-256 root identity signs a proof binding both identities, Noise keys, handshake transcript and capabilities. Device UUIDs and existing trust pins are preserved. Each connection creates a new session; authentication, integrity or version failures close the connection.
 
 **The published 0.3.1 release is not end-to-end encrypted**: NIM3 provides authentication and signatures, and Bluetooth also has system RFCOMM link protection.
 
@@ -148,13 +153,13 @@ NIM identifies the application-layer protocol that NearbyIM uses to exchange mes
 | NIM3 | Stable 0.3.1 | Binary attachment chunks, flow control, SHA-256 verification, and durable save receipts; signatures do not encrypt contents. |
 | **NIM4** | **Stable 0.3.2** | **Noise end-to-end encryption**, retained device root identities, safety-code verification, streaming large files, and durable resume. |
 
-Android, Windows, and Linux now share **NIM4** and never automatically fall back to NIM3 or plaintext. 0.3.2 cannot communicate directly with 0.3.1; upgrade both peers. Different NIM4 builds must also pass capability checks. Historical records and device root identities survive the upgrade, which does not imply compatibility with old clients.
+Private chat on Android, Apple, Windows, Linux and Terminal uses **NIM4** with no automatic fallback to NIM3 or plaintext. 0.3.2 cannot communicate directly with 0.3.1; upgrade both peers. Different NIM4 builds must also pass capability checks. Historical records and device root identities survive the upgrade, which does not imply compatibility with old clients.
 
-Text, images, and files are currently supported; group chats, voice, internet relays, and automatic message retransmission are not yet included.
+Private chat carries text, images and files. Nearby sends short public messages over its own Mesh protocol. Voice, internet relays and multiple simultaneous private sessions remain separate work.
 
 ## 📦 Downloads and release notes
 
-The current stable release is **0.3.3**, reusing preview.4/build15 binaries without recompilation. [Download 0.3.3](https://github.com/GHOST-AKU/wozai/releases/tag/v0.3.3). Apple/Terminal **0.3.3-preview.1** is a separate experimental prerelease with ongoing feature and device acceptance:
+The current stable release is **0.3.3**, reusing preview.4/build15 binaries without recompilation. [Download 0.3.3](https://github.com/GHOST-AKU/wozai/releases/tag/v0.3.3). The latest public prerelease is **0.4.0-preview.22**. The historical Apple/Terminal prerelease is also available:
 
 - [Latest Android Next / Apple prerelease](https://github.com/GHOST-AKU/wozai/releases/tag/v0.4.0-preview.22)
 - [Apple / Terminal prerelease downloads](https://github.com/GHOST-AKU/wozai/releases/tag/v0.3.3-preview.1)
@@ -174,6 +179,8 @@ Preserving chat data during an Android in-place upgrade requires the old and new
 ## 🛠️ Build from source
 
 ### Android
+
+Android Next builds with `./gradlew :app-next:assembleDebug`. See the [Android Next workflow](../../.github/workflows/android-next.yml) for building and embedding the Mesh core.
 
 Requires JDK 17, Python 3, Android SDK Platform 36, Build Tools 35.0.0, and a version of Android Studio that supports AGP 8.13.
 
@@ -219,11 +226,11 @@ These checks are not equivalent to a full Android build or real-device acceptanc
 
 | Directory / file | Purpose |
 | --- | --- |
-| `core/` | Device keys, authenticated channels, protocol, permission handshake, sending / receiving, and heartbeat |
-| `transport/` | TCP / NSD and Bluetooth RFCOMM |
-| `storage/` / `ChatStore.java` | SQLite, conversations, trust records, and migrations |
-| `AndroidIdentity.java` | Long-term device identity in Android Keystore |
-| `ChatService.java` | Android foreground communication service |
+| `app/` | Android original client and shared Java transport |
+| `app-next/` | Android Next Compose client |
+| `apple/` | Apple SwiftUI apps and Swift core |
+| `desktop/`, `windows-next/` | Desktop GUI and WinUI 3 experiment |
+| `terminal/`, `mesh/` | Rust terminal client and public Mesh core |
 | `i18n/` | Shared copy and localization resources across platforms |
 | `tests/` | Communication and trust tests that do not depend on Android |
 | `docs/` | Platform, release, security, testing, and performance documentation |
@@ -236,7 +243,7 @@ The project is still developing rapidly. Current priorities include:
 - More complete real-device Bluetooth validation on desktop
 - In-place upgrade and storage compatibility on more devices
 - Independent cryptographic audit and security UX improvements
-- Feasibility research for Mesh / multi-hop networking
+- Complete isolated multi-hop device testing, including relay-off and reconnection
 - More languages, accessibility, and better support for different device sizes
 
 For current progress, see [Issues](https://github.com/GHOST-AKU/wozai/issues) and the repository commit history.

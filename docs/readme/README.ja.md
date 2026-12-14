@@ -19,13 +19,14 @@
 
 **0.3.2 の基本機能：** Android・Windows・Linux の通信仕様と操作画面を更新し、Linux 向けには AppImage / deb / tar.gz を提供しています。Noise による端末間暗号化、使用資源を制限した最大 10 GiB の分割転送と再起動後の転送再開、添付資料の通信経路自動選択、Android の受信先指定、大画面・折り畳み端末への基本対応を追加しました。変更点と検証範囲は [0.3.2 の更新内容](../releases/0.3.2.md)を参照してください。P2P の安定性、実機での速度や距離による切断からの復帰、長時間利用時のメモリ使用量、正式な性能評価は [#23](https://github.com/GHOST-AKU/wozai/issues/23) と [#9](https://github.com/GHOST-AKU/wozai/issues/9) で継続して確認しています。
 
-## 0.3.3 の変更内容
+## 0.4 の変更内容（開発中）
 
-**新たに Apple 専用クライアントと TUI / CLI 端末クライアントを開発しました。** Mac・iPhone・iPad 向けは Swift / SwiftUI を使い、各端末の標準操作で LAN 暗号化会話、写真・資料の送受信、履歴・下書き・本人確認を利用できます。Windows/Linux 向けの独立 Rust 端末クライアントは Java や GUI を必要とせず、キーボード操作の TUI と、JSON 出力でスクリプトに組み込める CLI を備えています。
+- **「附近」の公開チャット。** 対応端末は近くの端末を見つけ、短いメッセージを多段中継できます。表示される台数は直接接続している端末の数です。公開内容は参加端末と中継端末が読めます。
+- **Android Next。** 会話の日付表示、長押しからの引用返信と下書きへの転送、高さを変えられる絵文字パネル、画像のプレビュー、添付ファイルの送信前確認、QR 照合とシステムの会話通知に対応しました。
+- **iPhone / iPad。** SwiftUI の操作画面で引用返信、ローカル通知、添付ファイルの送信前確認、画像の既読通知を利用できます。iPhone では会話から戻るとタブバーが表示され、広い iPad 画面では一覧と会話が横に並びます。
+- **個別チャットとファイル。** Android Next と iPhone/iPad では、記憶済みの端末との会話を開くと再接続を試みます。下書きは端末に保存されます。到達は保存後の通知、既読は双方の設定と対応状況に基づきます。
 
-文字の既読通知は標準で有効で、いつでも無効にできます。双方が有効にし、文章が前面の会話に実際に表示された場合のみ通知します。既読表示は `#66CCFF`、暗いテーマのみ控えめに発光します。Terminal は既読通知に未対応です。絵文字選択、下書き保存、デスクトップの言語切替、Linux AppImage の互換性も改善しました。入力欄の常時バイト数表示は削除しました。
-
-既存の preview.4/build15 の配布物を再コンパイルせず、正式 Release v0.3.3 として公開しました。携帯電話の画面は縦向きのみ掲載します。シミュレータの画像は実機の無線通信・性能検証を意味しません。
+上記は現在の main の機能です。公開プレビューには後から加わった変更が含まれないことがあります。[0.3.3 の更新内容](../releases/0.3.3.md)・[3 台での無線検証 #91](https://github.com/GHOST-AKU/wozai/issues/91)
 
 ## 実行画面と入手先
 
@@ -33,6 +34,8 @@
   <img src="../screenshots/0.3.3-preview.4/android-portrait.png" width="220" alt="Android portrait startup screen">
   <img src="../screenshots/0.3.3-preview.4/iphone-portrait.png" width="220" alt="iPhone portrait startup screen">
 </p>
+
+上の画像は 0.3.3 の実行画面です。0.4 の iPhone・iPad の画像は試用版の配布ページにあります。
 
 [各環境の実行画面と入手先](../screenshots/0.3.3-preview.4/README.md)。Android・iPhone は縦向きのみ。Apple の署名制限、ソースとハッシュも記載しています。配布物は正式 Release から入手でき、Actions のリンクはビルドの出所を示します。
 
@@ -54,11 +57,11 @@
 - **登録せず、近くの人と連絡する**：付近の端末を見つけ、双方が接続や端末識別情報の保存を判断します。会話履歴と受信した資料は、それぞれの端末に保存されます。
 - **端末画面や自動処理から使う**：Windows/Linux の端末画面で会話や資料の送受信ができます。CLI の JSON 出力と終了状態を使えば、自動処理にも組み込めます。SSH 経由で操作する場合、探索や接続に使うのは接続先のPCが属する通信網です。
 
-現在の対象は、**直接到達できる端末同士の一対一通信**です。外部回線を介した中継、複数人での会話、Mesh・多段中継は提供していません。動作保証のある緊急通信手段の代わりにはなりません。OS ごとに接続方式と機能が異なり、Apple 向けと Terminal は試用版です。詳しくは下の対応状況を参照してください。
+**端末同士の個別チャット**に加え、0.4 の対応クライアントでは「附近」の公開チャットを利用できます。Android Next、Apple、Windows Next の公開 Mesh は実験段階で、接続方式はプラットフォームによって異なります。
 
 ## ✨ 現在の機能
 
-以下は主に Android / Windows / Linux の正式版についての説明です。Apple 向けと Terminal の試用版については、対応状況を確認してください。
+以下は対応クライアントで利用できる主な機能です。配布と接続方式の範囲は OS ごとの対応状況を参照してください。
 
 - **LAN で直接接続**：NSD / mDNS による自動探索と、IP・接続番号を指定する直接接続
 - **従来型 Bluetooth 通信**：保護された RFCOMM による探索、接続先の登録、再接続
@@ -77,6 +80,7 @@
 | 対象 | LAN | 従来型 Bluetooth | 文章 | 画像・添付資料 | 状態 |
 | --- | --- | --- | --- | --- | --- |
 | Android | ✓ | ✓ | ✓ | ✓ | 主な携帯端末向け実装 |
+| Android Next | ✓ | ✓ | ✓ | ✓ | Android Next の試用版では Compose の会話画面と「附近」の公開 Mesh を利用できます。 |
 | Windows GUI | ✓ | ✓ | ✓ | ✓ | 正式版 |
 | Linux GUI | ✓ | ✓ | ✓ | ✓ | 正式版 |
 | macOS / iPhone / iPad | ✓ | — | ✓ | ✓ | OS 標準部品による試用版。Android と完全には同等でない |
@@ -99,6 +103,8 @@ iOS・iPadOS・macOS 向けには、Apple の標準部品を使った **Swift / 
 
 ## 📡 会話を始める
 
+Android Next、iPhone、iPad では、チャット画面上部の接続アイコンから端末を探します。「附近」タブは公開チャットを開きます。以下には正式版での操作も掲載しています。
+
 以下は Android / Windows / Linux の GUI 正式版の操作です。Apple 向けの導入と接続は[試用版の説明](../releases/native-preview-install.md)、Terminal は[端末用実装の説明（英語）](../../terminal/README.md)を参照してください。画面上の項目名は、実際の日本語表示に合わせています。
 
 ### LAN
@@ -119,6 +125,8 @@ iOS・iPadOS・macOS 向けには、Apple の標準部品を使った **Swift / 
 4. 初回の承認後は端末の識別情報を記憶し、会話履歴から再接続できます。
 
 ## 🔐 安全性と個人情報
+
+「附近」の公開内容は参加端末と中継端末が読めます。表示名によって個別チャット相手の身元を確認することはできません。
 
 0.3.2 は **Noise XX / X25519 / OS 提供の AES-256-GCM / SHA-256** により、端末間の文章と添付資料を保護します。既存の P-256 長期端末識別鍵による署名は、双方の識別情報、Noise 公開鍵、接続確立時の通信記録、対応機能を結び付けます。既存の端末 UUID と信頼情報は維持します。接続ごとに新たな暗号化通信を確立し、認証・完全性・版の検証に失敗した場合は接続を閉じます。
 
@@ -142,13 +150,13 @@ NIM は、NearbyIM が端末間で文章と添付資料を交換する際の、�
 | NIM3 | 正式版 0.3.1 | 添付資料の二進分割転送、流量制御、SHA-256 検証、保存後の受領通知。署名によって内容が暗号化されるわけではない |
 | **NIM4** | **正式版 0.3.2** | **Noise による端末間暗号化**。長期端末識別情報を保持し、安全確認番号の照合、大容量資料の分割転送と再起動後の転送再開に対応 |
 
-現在の Android・Windows・Linux 版は **NIM4** を共用し、NIM3 や平文に自動で切り替えることはありません。0.3.2 と 0.3.1 は直接通信できないため、双方を更新してください。同じ NIM4 でも、対応機能の確認を通過する必要があります。更新後も旧履歴と端末識別鍵は保持しますが、旧版との接続を保証するものではありません。
+Android・Apple・Windows・Linux・Terminal の個別チャットは **NIM4** を使用し、NIM3 や平文に自動で切り替えることはありません。0.3.2 と 0.3.1 は直接通信できないため、双方を更新してください。同じ NIM4 でも、対応機能の確認を通過する必要があります。更新後も旧履歴と端末識別鍵は保持しますが、旧版との接続を保証するものではありません。
 
-現在は文章・画像・添付資料に対応しています。複数人での会話、音声、外部回線での中継、文章の自動再送は未対応です。
+個別チャットでは文章・画像・添付資料を送れます。「附近」は独立した Mesh の通信仕様で短い公開メッセージを送ります。音声、外部回線での中継、同時に複数の個別チャットを維持する機能は今後の課題です。
 
 ## 📦 入手と更新内容
 
-現在の正式版は **0.3.3** です。Apple / Terminal 向けの **0.3.3-preview.1** は別の実験的な試用版で、機能追加と実機検証を進めています。
+現在の正式版は **0.3.3** です。最新の公開試用版は **0.4.0-preview.22** です。Apple / Terminal 向けの過去の試用版も引き続き入手できます。
 
 - [Android Next / Apple の最新試用版](https://github.com/GHOST-AKU/wozai/releases/tag/v0.4.0-preview.22)
 - [Apple / Terminal 試用版の入手](https://github.com/GHOST-AKU/wozai/releases/tag/v0.3.3-preview.1)
@@ -168,6 +176,8 @@ Android で会話履歴を保持したまま上書き更新するには、新旧
 ## 🛠️ ソースコードからの構築
 
 ### Android
+
+Android Next は `./gradlew :app-next:assembleDebug` で構築できます。Mesh コアの構築・組み込みは [Android Next のワークフロー](../../.github/workflows/android-next.yml)を参照してください。
 
 JDK 17、Python 3、Android SDK Platform 36、Build Tools 35.0.0、および AGP 8.13 対応の Android Studio が必要です。
 
@@ -213,11 +223,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\test-core.ps1
 
 | 位置 | 役割 |
 | --- | --- |
-| `core/` | 端末の鍵、認証済み通信路、通信仕様、接続承認、送受信、生存確認 |
-| `transport/` | TCP / NSD と Bluetooth RFCOMM |
-| `storage/` / `ChatStore.java` | SQLite、会話、信頼情報、保存形式の移行 |
-| `AndroidIdentity.java` | Android Keystore による長期端末識別情報 |
-| `ChatService.java` | Android の常駐通信処理 |
+| `app/` | Android 従来版と共通 Java 通信部分 |
+| `app-next/` | Android Next の Compose 画面 |
+| `apple/` | Apple の SwiftUI アプリと Swift 通信部分 |
+| `desktop/`, `windows-next/` | デスクトップ GUI と WinUI 3 試験版 |
+| `terminal/`, `mesh/` | Rust 製の端末クライアントと公開 Mesh |
 | `i18n/` | 各 OS で共用する表示文と言語資源 |
 | `tests/` | Android に依存しない通信・信頼管理の試験 |
 | `docs/` | OS ごとの説明、更新内容、安全性、試験、性能の文書 |
@@ -230,7 +240,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\test-core.ps1
 - Windows/Linux の Bluetooth 実機検証の充実
 - より多くの端末での上書き更新と保存形式の互換性確認
 - 独立した暗号監査と、安全確認の操作改善
-- Mesh・多段中継の実現可能性の調査
+- 共通のアクセスポイントを使わない多段中継と、中継停止・再接続の実機検証
 - 対応言語、操作支援、異なる画面寸法への対応の充実
 
 進捗は[課題一覧](https://github.com/GHOST-AKU/wozai/issues)と変更履歴を確認してください。

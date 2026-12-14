@@ -2,13 +2,13 @@
 
 [![XERJ Corpus Hub](https://img.shields.io/badge/XERJ%20Corpus%20Hub-Featured-5865F2)](https://hub.xerj.org/contributors/GHOST-AKU)
 
-> 开发入口：[当前进度](docs/status.md) · [文档导航](docs/README.md) · [源码结构](docs/repository-map.md)。下文发行说明以其版本为准；main 的 0.4.0 Mesh 开发与未合并 PR 分别见进度页。
+> 开发入口：[当前进度](docs/status.md) · [文档导航](docs/README.md) · [源码结构](docs/repository-map.md)。下文功能以 0.4 主线为准，公开安装包和历史说明会标出对应版本。
 
 **简体中文** | [English](docs/readme/README.en.md) | [日本語](docs/readme/README.ja.md) | [한국어](docs/readme/README.ko.md)
 
 **不经过远程服务器，也能好好聊天。**
 
-我在（NearbyIM）是一款面向近距离通信的开源聊天应用。正式版支持 Android、Windows 和 Linux，提供 **局域网** 与 **经典蓝牙** 连接；预览版新增 **macOS、iPhone、iPad 原生客户端**，以及 **Windows/Linux 的 Terminal（TUI/CLI）客户端**，目前主要通过局域网互通。无需注册账号，也不依赖云端聊天服务器。
+我在（NearbyIM）是一款面向近距离通信的开源聊天应用。想单独聊天或传文件，可以走 **局域网** 或受支持的蓝牙连接。想和附近的人打招呼，可以打开新版客户端的 **「附近」公共聊天**。Android、Windows、Linux 有正式版，iPhone、iPad、macOS 和 Terminal（TUI/CLI）也有各自的预览包。无需注册账号，也不依赖云端聊天服务器。
 
 > 最新正式版：**0.3.3** · Android / Windows / Linux
 > [下载正式版](https://github.com/GHOST-AKU/wozai/releases/tag/v0.3.3) · [查看 Issues](https://github.com/GHOST-AKU/wozai/issues)
@@ -21,16 +21,15 @@
 
 **0.3.2 的基础功能**，Android、Windows、Linux 同步更新协议与界面，Linux 提供 AppImage / deb / tar.gz。新增 Noise 端到端加密、最大 10 GiB 的流式附件与持久续传、自动文件选路、Android 接收文件夹及平板/折叠基础适配。完整变化与验收范围见 [0.3.2 发布说明](docs/releases/0.3.2.md)；P2P 稳定性、真实速度/距离恢复、长期内存及正式性能继续在 [#23](https://github.com/GHOST-AKU/wozai/issues/23)、[#9](https://github.com/GHOST-AKU/wozai/issues/9) 跟进。
 
-## 0.3.3 本轮更新
+## 0.4 本轮更新（开发中）
 
-- **全新 Apple 原生客户端**：用 Swift / SwiftUI 为 Mac、iPhone 和 iPad 开发，支持局域网加密聊天、照片/文件、本地记录、草稿与身份核验，遵循各设备的原生导航和分栏方式。
-- **全新 TUI / CLI 终端客户端**：独立 Rust 实现，Windows/Linux 无需 Java 或桌面 GUI；既能用键盘聊天，也能通过命令、JSON 和脚本收发消息与文件。
-- 原生文字已读回执默认开启，可随时关闭；双方开启且文字实际在前台可见才确认已读。已读使用 `#66CCFF`，深色主题增加轻微光晕，浅色主题保持平面效果；Terminal 暂不支持已读。
-- 改进表情选择器、草稿保存、桌面语言切换与五语支持（简体中文、繁體中文、English、日本語、한국어），移除输入框常驻字节计数。
-- 长文字协商后最多 32768 UTF-8 字节；旧端或未协商仍为 8192。保留现有平板分栏与中线吸附。
-- 修复 Linux AppImage / Ubuntu 22.04 兼容性，补充传输阶段诊断和隐私保护，完善 Apple 前台可见性与输入焦点处理。
+- **「附近」公共聊天**。支持的设备可以直接发现彼此，有条件时通过附近设备多跳转发。聊天显示昵称和时间，顶部人数是本机直接连接的邻居数。公共消息可被参与者和中继读取。
+- **Android Next**。会话按日期分组，私聊支持长按回复、转发到草稿、选中文字与本机删除。Emoji 面板可以拖动，照片直接显示在聊天中，发送附件前可确认清单。安全码核验和会话通知也有独立入口。
+- **iPhone / iPad**。用 SwiftUI 提供原生会话列表、附件确认、照片预览与已读、长按消息操作。iPhone 从聊天返回时恢复底部导航，宽屏 iPad 可以同时看会话列表和当前聊天。
+- **私聊连接**。首次连接仍由接收方确认。Android Next 和 iPhone/iPad 可以在打开已记住的会话时尝试自动重连，并保留尚未发出的草稿。文字和照片的送达、已读各按实际回执显示。
+- **桌面与终端**。Windows 还有独立的 WinUI 3 实验界面。Rust Terminal 保留键盘聊天、局域网收发文件、JSON 输出与退出码，可配合本地脚本使用。
 
-本轮安装包已作为正式 Release v0.3.3 发布，二进制仍为 preview.4/build15，未重新编译。截图中的模拟器与测试会话不代表真机无线或性能验收；手机仅展示竖屏。Apple 的签名与安装限制见下文。
+以上描述当前主线，公开预览包可能尚未包含后续改动。0.3.3 的更新与安装包见[发行说明](docs/releases/0.3.3.md)。三机无共享接入点的多跳验收见 [#91](https://github.com/GHOST-AKU/wozai/issues/91)。
 
 ## 界面与安装包
 
@@ -39,7 +38,7 @@
   <img src="docs/screenshots/0.3.3-preview.4/iphone-portrait.png" width="220" alt="iPhone portrait startup screen">
 </p>
 
-[各平台真实运行截图与安装包下载](docs/screenshots/0.3.3-preview.4/README.md)。Android、iPhone 仅展示竖屏；Apple 签名限制与包的源码、校验值一并列出。安装包通过正式 Release 下载，Actions 链接仅用于构建来源追溯。
+[各平台真实运行截图与安装包下载](docs/screenshots/0.3.3-preview.4/README.md)。上方两张是 0.3.3 的历史启动截图，保留了当时的 Android 和 iPhone 竖屏界面。0.4 的 iPhone 和 iPad 截图可在预发布页查看。Apple 签名限制、包的源码和校验值在各发行页列出。安装包通过正式 Release 下载，Actions 链接仅用于构建来源追溯。
 
 ## 我在next · Windows 桌面实验
 
@@ -61,17 +60,17 @@
 - **不想注册账号的近距离沟通**：临时交换信息时，直接发现附近设备，由双方决定是否连接、是否记住设备身份，聊天记录和收到的文件保存在各自设备上。
 - **终端与脚本工作流**：在 Windows/Linux 终端中聊天、收发文件，或使用 CLI 的 JSON 输出和退出码配合本地脚本。通过 SSH 操作时，发现和连接使用的是远端主机所在的网络。
 
-正式版「我在」面向**设备能直接互访的一对一通信**，不提供跨互联网中继或群聊；main 的 Android/Windows Next 已有实验性公共 Mesh 与多跳转发，见[开发进度](docs/status.md)。它不能替代已有保障的应急通信系统。各平台支持的连接路径和功能不同；Apple 与 Terminal 目前为预览版，具体范围见下方平台说明。
+正式版「我在」面向**设备能直接互访的一对一通信**，不提供跨互联网中继或群聊；0.4 主线的 Android Next、Apple 和 Windows Next 另有实验性公共 Mesh，支持的无线方式随平台而异，见[开发进度](docs/status.md)。它不能替代已有保障的应急通信系统。各平台支持的连接路径和功能不同；Apple 与 Terminal 目前为预览版，具体范围见下方平台说明。
 
 ## ✨ 现在能做什么
 
-以下主要描述 Android / Windows / Linux 正式版；Apple 与 Terminal 的预览范围见平台状态。
+以下是各端当前已有的功能，具体连接方式和下载范围见平台状态。
 
-本节所述发行源码 `0.3.3-preview.4` 新增[文字已读回执](docs/read-receipts.md)：默认开启，可随时关闭，双方开启才生效，且须消息实际在前台聊天中显示。该功能包含于本次 0.3.3 发行包；旧版 0.3.2 / preview.1 不因此更新。
+支持[已读回执](docs/read-receipts.md)的私聊客户端可在设置中关闭回执。双方启用且协商成功后，实际在前台显示的消息才计入已读。Android Next 和 Apple 主线也支持照片已读。
 
 - **局域网直连**：NSD / mDNS 自动发现，也支持 IP + 端口直连
 - **经典蓝牙通信**：使用安全 RFCOMM，可搜索、配对和重连
-- **跨平台聊天**：Android、Windows、Linux 共用 NIM4 加密协议
+- **跨平台私聊**：Android、Apple、Windows、Linux 和 Terminal 共用 NIM4 私聊协议，兼容性取决于双方支持的连接方式和能力。
 - **文字、图片和文件**：支持图片气泡、应用内查看、最大 10 GiB 的有界流式传输、多选队列、暂停/续传和失败重发
 - **自动文件选路**：复用端点热点、尝试临时 P2P、LAN、已有蓝牙；按质量选择 LAN，断路后按检查点继续，气泡显示实际路径
 - **保存位置**：Android 可选择文件管理器能访问的接收文件夹；桌面支持原名打开与另存为
@@ -85,10 +84,11 @@
 
 | 平台 | 局域网 | 经典蓝牙 | 文字 | 图片 / 文件 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| Android | ✓ | ✓ | ✓ | ✓ | 主要移动端 |
+| Android 原版 | ✓ | ✓ | ✓ | ✓ | 0.3.3 正式版 |
+| Android Next | ✓ | ✓ | ✓ | ✓ | Compose 预览版，支持「附近」公共 Mesh |
 | Windows GUI | ✓ | ✓ | ✓ | ✓ | 正式版 |
 | Linux GUI | ✓ | ✓ | ✓ | ✓ | 正式版 |
-| macOS / iPhone / iPad | ✓ | — | ✓ | ✓ | 原生预览版，尚未完整对齐 Android |
+| macOS / iPhone / iPad | ✓ | — | ✓ | ✓ | SwiftUI 预览版，另支持实验性公共 BLE Mesh |
 | Terminal（Windows / Linux x64） | ✓ | — | ✓ | ✓ | TUI/CLI 预览版 |
 
 桌面端均提供自带运行环境的发行包，不要求用户额外安装 Java。Windows 与 Linux 的具体使用和验证范围见 [Windows 说明](docs/windows.md) 与 [Linux 说明](docs/linux.md)。
@@ -108,12 +108,12 @@ iOS、iPadOS、macOS 提供 **Swift / SwiftUI 原生预览版**，使用 Apple �
 
 ## 📡 开始聊天
 
-以下界面步骤面向 Android / Windows / Linux GUI 正式版；Apple 安装和连接见[预览版说明](docs/releases/native-preview-install.md)，Terminal 操作见[终端使用说明](terminal/README.zh-CN.md)。
+新版 Android Next、iPhone 和 iPad 可以从「聊天」顶部的连接指示图标打开设备发现。「附近」标签直接进入公共聊天。Apple 安装和连接见[预览版说明](docs/releases/native-preview-install.md)，Terminal 操作见[终端使用说明](terminal/README.zh-CN.md)。以下步骤也保留了正式版的入口。
 
 ### 局域网
 
 1. 让两台设备连接同一个 Wi-Fi，或让一台设备开启热点。
-2. 双方打开「我在」，进入 **附近 → 局域网 → 开启接收**。
+2. 双方打开「我在」。新版移动端在前台监听，按系统提示授予权限即可。Android 原版、Windows 和 Linux 正式版使用 **附近 → 局域网 → 开启接收**。
 3. 一方搜索另一台设备并发起聊天。
 4. 首次连接时，接收方确认是否信任该设备。
 5. 之后可从历史会话直接尝试重连。
@@ -122,6 +122,8 @@ iOS、iPadOS、macOS 提供 **Swift / SwiftUI 原生预览版**，使用 Apple �
 
 ### 蓝牙
 
+以下是支持经典蓝牙 RFCOMM 的客户端的私聊步骤。公共 Mesh 使用自己的无线连接，支持的模式因平台而异。
+
 1. 双方打开蓝牙，并在「我在」中选择 **附近 → 蓝牙 → 开启接收**。
 2. 被连接方临时允许设备被发现。
 3. 另一方搜索设备并发起聊天；首次使用时按系统提示完成配对。
@@ -129,16 +131,17 @@ iOS、iPadOS、macOS 提供 **Swift / SwiftUI 原生预览版**，使用 Apple �
 
 ## 🔐 安全与隐私
 
-0.3.2 使用 **Noise XX / X25519 / 系统 AES-256-GCM / SHA-256** 保护端点间的文字与附件。原有 P-256 设备根身份证明绑定双方身份、Noise 公钥、握手转录与能力，保留既有设备 UUID 和信任记录。新连接建立全新会话，认证、完整性校验或版本失败时关闭连接。
+从 0.3.2 起，NIM4 私聊使用 **Noise XX / X25519 / 系统 AES-256-GCM / SHA-256** 保护端点间的文字与附件。原有 P-256 设备根身份证明绑定双方身份、Noise 公钥、握手转录与能力，保留既有设备 UUID 和信任记录。新连接建立全新会话，认证、完整性校验或版本失败时关闭连接。
 
 需要注意：
 
+- **「附近」公共消息可被参与者和中继读取**。公共昵称用于显示，不能替代私聊的设备身份核验。
 - **已发布 0.3.1 的局域网内容仍是明文**；该版本只有 NIM3 认证与签名，蓝牙另有系统 RFCOMM 链路保护。
 - 昵称不等于经过认证的真实身份；首次认可（TOFU）表示接受设备公钥，仍需当面或通过可信渠道核对对方身份。
 - 聊天记录与附件仍以未加密内容保存在本机；传输加密不等于磁盘加密。应用关闭系统自动备份。
 - 清空聊天记录不会自动取消设备信任，可在设备信息或设置中单独取消信任。
 
-实现有标准向量、跨实现互操作与负向测试；尚未完成正式密码安全审计或蓝牙真机验收。
+实现有标准向量、跨实现互操作与负向测试；已有部分平台无线实测，正式密码安全审计和完整设备矩阵仍待验收。
 
 ## 🧩 NIM 协议与版本
 
@@ -151,9 +154,9 @@ NIM 是「我在 / NearbyIM」在设备之间交换消息与附件的应用层�
 | NIM3 | 0.3.1 正式版 | 扩展二进制附件分块、流控、SHA-256 校验与保存回执；身份签名不等于内容加密。 |
 | **NIM4** | **0.3.2 正式版** | **Noise 端到端加密**，保留长期设备根身份，支持安全码核验、流式大文件与持久续传。 |
 
-当前 Android、Windows 与 Linux 客户端共用 **NIM4**，不会自动回退到 NIM3 或明文。0.3.2 与 0.3.1 不能直接互通，双方均应更新；同为 NIM4 的不同构建也须满足能力校验。协议升级保留旧聊天记录和原有设备根身份，不代表旧客户端仍可连接。
+当前 Android、Apple、Windows、Linux 和 Terminal 的私聊共用 **NIM4**，不会自动回退到 NIM3 或明文。0.3.2 与 0.3.1 不能直接互通，双方均应更新；同为 NIM4 的不同构建也须满足能力校验。协议升级保留旧聊天记录和原有设备根身份，不代表旧客户端仍可连接。
 
-当前支持文字、图片和文件；暂不包含群聊、语音、互联网中继或消息自动重发。
+私聊支持文字、图片和文件。「附近」使用独立的 Mesh 协议传递公共短消息。语音、互联网中继和多活动私聊仍在后续计划中。
 
 ## 📦 下载与版本说明
 
@@ -172,13 +175,15 @@ NIM 是「我在 / NearbyIM」在设备之间交换消息与附件的应用层�
 - [性能基线](docs/performance.md)
 - [多语言架构](docs/i18n.md)
 
-Android 覆盖安装并保留聊天数据要求新旧 APK 使用相同签名证书。已有重要本地记录时，请先阅读签名与升级说明，不要直接卸载旧版本。
+Android 覆盖安装并保留聊天数据要求新旧 APK 使用相同包名和签名证书。Android Next 与原版分别保存身份、信任和聊天记录。已有重要本地记录时，请先阅读签名与升级说明，不要直接卸载旧版本。
 
 ## 🛠️ 从源码构建
 
 ### 我在next（Android 实验）
 
 新增独立 `:app-next` 客户端：使用 Kotlin / Jetpack Compose 和 Material 3 重构安卓界面，沿用现有通信内核，可与原版并行安装，数据与身份各自独立。[实现范围、构建方式与验收边界](docs/android-next.md)。已提供 [ARM64 预览安装包](https://github.com/GHOST-AKU/wozai/releases/tag/v0.4.0-preview.22)。当前主线的「附近」支持公共 Mesh、昵称和时间，私聊支持长按消息、引用回复、图片已读和系统会话通知。
+
+Next 的 Gradle 目标为 `:app-next`，例如 `./gradlew :app-next:assembleDebug`。含公共 Mesh 的包还需要构建并嵌入对应 Android 架构的 Rust Core，步骤见 [Android Next 工作流](.github/workflows/android-next.yml)。
 
 ### Android
 
@@ -226,11 +231,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\test-core.ps1
 
 | 目录 / 文件 | 作用 |
 | --- | --- |
-| `core/` | 设备密钥、认证通道、协议、许可握手、收发与心跳 |
-| `transport/` | TCP / NSD 与蓝牙 RFCOMM |
-| `storage/` / `ChatStore.java` | SQLite、会话、信任记录与迁移 |
-| `AndroidIdentity.java` | Android Keystore 长期设备身份 |
-| `ChatService.java` | Android 前台通信服务 |
+| `app/` | Android 原版与共享 Java 通信内核，包括 NIM4、LAN、RFCOMM、存储与 Android 设备身份 |
+| `app-next/` | Android Compose 界面、系统会话通知与移动端 Mesh 适配 |
+| `apple/` | SwiftUI 客户端、Swift 通信内核及 Apple BLE 接入 |
+| `desktop/`、`windows-next/` | 桌面 GUI、WinUI 3 与 Java 通信桥接 |
+| `terminal/`、`mesh/` | 独立 Rust 终端客户端和公共 Mesh Core |
 | `i18n/` | 多端共享文案与本地化资源 |
 | `tests/` | 不依赖 Android 的通信与信任测试 |
 | `docs/` | 平台、发布、安全、测试和性能文档 |
@@ -243,7 +248,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\test-core.ps1
 - 更完整的桌面端蓝牙真机验证
 - 更多设备上的覆盖升级与存储兼容验证
 - 独立密码学审计与安全体验完善
-- Mesh / 多跳组网的可行性研究
+- 完成无共享接入点的多跳真机验收，记录中继关闭、断线恢复及各无线模式的边界
 - 更多语言、无障碍与不同尺寸设备体验
 
 具体进度以 [Issues](https://github.com/GHOST-AKU/wozai/issues) 和仓库提交为准。
