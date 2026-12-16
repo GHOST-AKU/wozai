@@ -7,29 +7,6 @@ import AppKit
 import UIKit
 #endif
 
-enum QuotedText {
-    static func split(_ text: String) -> (quote: String, body: String)? {
-        guard text.hasPrefix("> "), let separator = text.range(of: "\n\n"),
-              separator.upperBound < text.endIndex else { return nil }
-        let line = text[..<separator.lowerBound]
-        guard (3...242).contains(line.utf16.count), !line.contains(where: \.isNewline) else { return nil }
-        return (String(line.dropFirst(2)), String(text[separator.upperBound...]))
-    }
-
-    static func preview(_ text: String) -> String {
-        let source = split(text)?.body ?? text
-        let line = source.split(whereSeparator: \.isNewline)
-            .lazy.map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
-        let prefix = line.unicodeScalars.prefix(64)
-        return String(prefix) + (prefix.count < line.unicodeScalars.count ? "…" : "")
-    }
-
-    static func compose(_ text: String, replyingTo quote: String?) -> String {
-        guard let quote, !quote.isEmpty else { return text }
-        return "> \(quote)\n\n\(text)"
-    }
-}
-
 struct QuotedMessageBody: View {
     let bodyText: String
     var jump: (() -> Void)? = nil
@@ -230,57 +207,7 @@ struct MessageDayLabel: View {
     }
 }
 
-// Only the share extension writes here. A marker is published after the copies finish.
-struct SharedItem: Identifiable {
-    let id: URL
-    let text: String
-    let files: [URL]
-    var marker: URL { id.appendingPathComponent("ready") }
-
-    static func next() throws -> SharedItem? {
-        let fm = FileManager.default
-        guard let root = fm.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.ghost.wozai.apple") else { return nil }
-        let inbox = root.appendingPathComponent("Inbox")
-        guard fm.fileExists(atPath: inbox.path) else { return nil }
-        let folders = try fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: [.creationDateKey])
-        let ready = folders.filter {
-            UUID(uuidString: $0.lastPathComponent) != nil && fm.fileExists(atPath: $0.appendingPathComponent("ready").path)
-        }
-        guard let folder = ready.min(by: {
-            ((try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast) <
-            ((try? $1.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast)
-        }) else { return nil }
-        return try read(folder)
-    }
-
-    func removeIfEmpty() {
-        let fm = FileManager.default
-        if (try? fm.contentsOfDirectory(atPath: id.path))?.isEmpty == true { try? fm.removeItem(at: id) }
-    }
-
-    static func releaseSource(_ record: AttachmentRecord) {
-        let fm = FileManager.default
-        guard record.outgoing, ["saved", "canceled"].contains(record.state),
-              let root = fm.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.ghost.wozai.apple") else { return }
-        let directory = record.path.deletingLastPathComponent()
-        let folder = directory.deletingLastPathComponent()
-        guard folder.deletingLastPathComponent().resolvingSymlinksInPath().path == root.appendingPathComponent("Inbox").resolvingSymlinksInPath().path,
-              UUID(uuidString: folder.lastPathComponent) != nil, Int(directory.lastPathComponent) != nil,
-              fm.fileExists(atPath: directory.appendingPathComponent(".queued").path) else { return }
-        try? fm.removeItem(at: directory)
-        SharedItem(id: folder, text: "", files: []).removeIfEmpty()
-    }
-
-    static func read(_ folder: URL) throws -> SharedItem {
-        let fm = FileManager.default
-        let text = try String(contentsOf: folder.appendingPathComponent("ready"), encoding: .utf8)
-        let directories = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { Int($0.lastPathComponent) != nil && !fm.fileExists(atPath: $0.appendingPathComponent(".queued").path) }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        let files = try directories.flatMap { try fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }
-        return SharedItem(id: folder, text: text, files: files)
-    }
-
+extension SharedItem {
     var preview: some View {
         VStack(alignment: .leading, spacing: 5) {
             if !text.isEmpty { Text(verbatim: text) }
