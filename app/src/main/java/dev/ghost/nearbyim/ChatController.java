@@ -61,6 +61,39 @@ public final class ChatController implements TransportListener {
     private final Hooks hooks;
     private Runnable observer, reconnectTimeout;
     private boolean refreshingHistory, refreshHistoryAgain;
+    private int historyLimit = 200;
+    public boolean hasOlderMessages, loadingHistory;
+
+    private void resetHistory() {
+        messages = new ArrayList<>();
+        historyLimit = 200;
+        hasOlderMessages = loadingHistory = false;
+    }
+
+    public void loadOlderMessages(String peer) {
+        if (!Objects.equals(peer, selectedId) || loadingHistory || !hasOlderMessages) return;
+        if (messages.isEmpty()) return;
+        List<ChatStore.Message> current = messages;
+        loadingHistory = true;
+        historyLimit += 100;
+        int limit = historyLimit;
+        changed();
+        db(() -> {
+            List<ChatStore.Message> page = store.messagesBefore(peer, current.get(0), 101);
+            boolean older = page.size() > 100;
+            if (older) page.remove(0);
+            page.addAll(current);
+            main.post(() -> {
+                if (destroyed || !peer.equals(selectedId) || historyLimit != limit || messages != current) return;
+                messages = page;
+                hasOlderMessages = older;
+                loadingHistory = false;
+                changed();
+            });
+        }, null, () -> loadingHistory = false);
+        // If a refresh started with the previous limit its result will be discarded.
+        if (refreshingHistory) refreshHistoryAgain = true;
+    }
     private volatile FramedSession active;
     private volatile ClientAttachmentTransfers transfers;
     private volatile AutomaticFileRoutes fileRoutes;
@@ -85,6 +118,29 @@ public final class ChatController implements TransportListener {
     private final Map<String,AttachmentProgress> transferProgress = new HashMap<>();
     private final Map<String,Set<Consumer<AttachmentProgress>>> progressObservers = new HashMap<>();
     private boolean scopedAttachmentProgress;
+    private boolean messageEventsEnabled;
+    private boolean readingReaction;
+    private String pendingReactionId;
+
+    public void enableMessageEvents() { messageEventsEnabled = true; }
+
+    // Drain one saved version per ACK. A replacement has its own event ID, so a
+    // late ACK cannot discard the newer choice. Never replay to another root.
+    private void flushReaction() {
+        FramedSession wire = active;
+        if (readingReaction || pendingReactionId != null || wire == null || !wire.messageEventsActive() || !connected) return;
+        String peer = connectedPeerId;
+        String root = wire.remotePublicKey();
+        readingReaction = true;
+        Frame[] next = new Frame[1];
+        db(() -> next[0] = store.pendingReaction(peer, root), () -> {
+            readingReaction = false;
+            if (wire != active) { flushReaction(); return; }
+            if (next[0] == null) return;
+            if (wire.send(next[0])) pendingReactionId = next[0].id;
+            else fail(UiText.of("sendInterrupted"));
+        }, () -> readingReaction = false);
+    }
     private final ThreadPoolExecutor fileSelection=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(2),r->{Thread t=new Thread(r,"attachment-document");t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());
     private final ConcurrentHashMap<AttachmentSource,Long> selectingSources=new ConcurrentHashMap<>();
     private final Set<StreamConnection> waitingForNoise=new HashSet<>();
@@ -472,7 +528,7 @@ public final class ChatController implements TransportListener {
                 startFileRoutes(wire,grant);
                 startAvatars(wire,grant);
                 if (userRequested && automaticRoot == null && !openChat) {
-                    if (!Objects.equals(selectedId, hello.id)) messages = new ArrayList<>();
+                    if (!Objects.equals(selectedId, hello.id)) resetHistory();
                     selectedId = hello.id; selectedName = hello.body;
                 }
                 status = UiText.of("connectedVia", UiText.of(modeKey(mode))); changed();
@@ -498,7 +554,10 @@ public final class ChatController implements TransportListener {
                 boolean[] inserted = new boolean[1];
                 db(() -> inserted[0] = store.save(id, name, frame, false), () -> {
                     reference[0].acknowledge(frame.id);
-                    if (inserted[0]) hooks.onIncomingMessage(new IncomingMessage(id, name, frame.id, frame.body, false, generation));
+                    if (inserted[0] && frame.type != Frame.REACTION_V1) {
+                        String body = frame.type == Frame.REPLY_V1 ? frame.body.substring(37) : frame.body;
+                        hooks.onIncomingMessage(new IncomingMessage(id, name, frame.id, body, false, generation));
+                    }
                     refresh();
                 });
             }); }
@@ -511,6 +570,7 @@ public final class ChatController implements TransportListener {
                     if(packet.kind==ReadReceiptPacket.READ){wire.acknowledgeReadReceipt(packet);refresh();}else wire.readReceiptPersisted(packet);
                 });
             });}
+            public void onMessageEvents() { main.post(ChatController.this::flushReaction); }
             public void onTextLimit(int bytes){main.post(()->{if(active==reference[0])changed();});}
             public void onTextWritten(String id) { main.post(()->{
                 if(active!=reference[0]||remoteHello==null)return;
@@ -518,7 +578,11 @@ public final class ChatController implements TransportListener {
             }); }
             public void onAck(String id) { main.post(() -> {
                 if (active != reference[0] || remoteHello == null) return;
-                String peerId = remoteHello.id; db(() -> store.delivered(peerId, id), ChatController.this::refresh);
+                String peerId = remoteHello.id;
+                if (id.equals(pendingReactionId)) {
+                    pendingReactionId = null;
+                    db(() -> store.acknowledgeReaction(peerId, id), ChatController.this::flushReaction);
+                } else db(() -> store.delivered(peerId, id), () -> { refresh(); flushReaction(); });
             }); }
             public void onFailure(IOException failure){AutomaticFileRoutes routes=fileRoutes;if(active==reference[0]&&routes!=null)routes.parentFailure(failure);}
             public void onClosed(UiText reason) { main.post(() -> {
@@ -530,7 +594,10 @@ public final class ChatController implements TransportListener {
                 releaseSession(reference[0],reason);
             }); }
         },true,true);}catch(IOException failure){close(connection);cancelOutgoing();status=UiText.of("connectionUnavailable");fail(UiText.of("identityUnavailableRestart"));return;}
-        attachmentToken++;active = reference[0];active.setReadReceiptsEnabled(readReceiptsEnabled); active.start(); changed();
+        pendingReactionId = null;
+        attachmentToken++;active = reference[0];
+        if (messageEventsEnabled) active.enableMessageEvents();
+        active.setReadReceiptsEnabled(readReceiptsEnabled); active.start(); changed();
     }
     public void approve(String token) { approve(token, true); }
     private void startFileRoutes(FramedSession wire,TrustPolicy.Authorization grant) {
@@ -1003,6 +1070,25 @@ public final class ChatController implements TransportListener {
         if (!Objects.equals(peer, selectedId) || !canSend()) return false;
         return sendOnCurrentSession(body, null);
     }
+    public boolean react(String peer, String id, boolean own, String emoji, String fallback) {
+        if (!Objects.equals(selectedId, peer) || !canSend()) return false;
+        FramedSession wire = active;
+        if (!wire.messageEventsActive()) return sendTextAction(peer, fallback);
+        String root = wire.remotePublicKey();
+        db(() -> store.toggleReaction(peer, id, own, emoji, root), () -> {
+            refresh();
+            flushReaction();
+        });
+        return true;
+    }
+
+    public boolean sendReply(String body, String draftBody, String reference) {
+        if (!canSend()) return false;
+        if (reference == null || !active.messageEventsActive()) return send(body, draftBody);
+        return sendFrame(new Frame(Frame.REPLY_V1, UUID.randomUUID().toString(),
+            reference + body, System.currentTimeMillis()), draftBody);
+    }
+
     public void deleteText(String peer, String id, boolean outgoing) {
         if (Objects.equals(selectedId, peer)) db(() -> store.deleteText(peer, id, outgoing), this::refresh);
     }
@@ -1016,6 +1102,9 @@ public final class ChatController implements TransportListener {
     }
     private boolean sendOnCurrentSession(String body, String draftBody) {
         Frame frame = new Frame(Frame.TEXT, UUID.randomUUID().toString(), body, System.currentTimeMillis());
+        return sendFrame(frame, draftBody);
+    }
+    private boolean sendFrame(Frame frame, String draftBody) {
         try { ProtocolV4.encode(frame,textLimit()); } catch (IOException e) { fail(UiText.of("invalidMessage")); return false; }
         FramedSession session = active; String peerId = remoteHello.id, name = remoteHello.body;
         savingMessage = true; changed();
@@ -1027,7 +1116,7 @@ public final class ChatController implements TransportListener {
         }, () -> savingMessage = false); return true;
     }
     public void selectConversation(ChatStore.Conversation conversation) {
-        if (!Objects.equals(selectedId, conversation.id)) messages = new ArrayList<>();
+        if (!Objects.equals(selectedId, conversation.id)) resetHistory();
         selectedId = conversation.id; selectedName = conversation.name; refresh(); changed();
     }
     public void clearConversation() {if(selectedId==null)return;String id=selectedId;if(remoteHello!=null&&Objects.equals(id,remoteHello.id))closeActive(UiText.of("connectionEnded"));
@@ -1043,23 +1132,30 @@ public final class ChatController implements TransportListener {
         if(refreshingHistory){refreshHistoryAgain=true;return;}
         refreshingHistory=true;refreshHistoryAgain=false;
         String selection = selectedId; long version = trust.version();
+        int limit = historyLimit;
         db(() -> {
             List<ChatStore.Conversation> saved = store.conversations();
             List<ChatStore.TrustedDevice> devices = store.trustedDevices();
             Map<String,String> checked=new HashMap<>();if(identity!=null)for(ChatStore.TrustedDevice device:devices)if(store.isVerified(device.id,identity.publicKey(),device.publicKey))checked.put(device.id,device.publicKey);
-            List<ChatStore.Message> history = selection == null ? new ArrayList<>() : store.messages(selection);
+            List<ChatStore.Message> history = selection == null ? new ArrayList<>() : store.messages(selection, limit + 1);
+            boolean older = history.size() > limit;
+            if (older) history.remove(0);
             main.post(() -> {
                 try {
                     if (destroyed) return; conversations = saved;
                     if (version == trust.version()) {trustedDevices = devices;verifiedRoots=checked;}
-                    if (Objects.equals(selection, selectedId)) messages = scopedAttachmentProgress ? history : liveMessages(history, selection);
+                    if (Objects.equals(selection, selectedId) && limit == historyLimit) {
+                        messages = scopedAttachmentProgress ? history : liveMessages(history, selection);
+                        hasOlderMessages = older;
+                        loadingHistory = false;
+                    }
                     changed();
                 }finally{
                     refreshingHistory=false;
                     if(!destroyed&&refreshHistoryAgain)refresh();
                 }
             });
-        }, null,()->{refreshingHistory=false;refreshHistoryAgain=false;});
+        }, null,()->{refreshingHistory=false;refreshHistoryAgain=false;loadingHistory=false;});
     }
     private void db(Runnable work, Runnable success) { db(work, success, null); }
     private void db(Runnable work, Runnable success, Runnable failure) {

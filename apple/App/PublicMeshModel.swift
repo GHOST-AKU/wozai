@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import WozaiMesh
+import WozaiCore
 
 @MainActor @Observable
 final class PublicMeshModel {
@@ -11,7 +12,44 @@ final class PublicMeshModel {
         let author: String
         let time: Date
         var state: String
+        var replyID: String?
+        var reactions: [String: String] = [:]
     }
+    private var earlyReactions: [String: [String: String]] = [:]
+
+    private func append(id: String, body: String, author: String, origin: String, own: Bool) {
+        var content = body
+        var replyID: String?
+        if let parsed = QuotedText.split(body), parsed.quote.hasSuffix("〕"),
+           let range = parsed.quote.range(of: " 〔", options: .backwards) {
+            let suffix = parsed.quote[range.upperBound...].dropLast()
+            let target = String(suffix.dropFirst(4))
+            let valid = target.utf8.count == 64 && target.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+            if valid && suffix.hasPrefix("↪1m:") && (NIMFrame.reactions.contains(parsed.body) || parsed.body == "↩") {
+                let value = parsed.body == "↩" ? nil : parsed.body
+                if let index = messages.firstIndex(where: { $0.id == target }) {
+                    if value == nil || messages[index].reactions.count < 200 || messages[index].reactions[origin] != nil {
+                        messages[index].reactions[origin] = value
+                    }
+                } else if earlyReactions.values.reduce(0, { $0 + $1.count }) < 200 {
+                    earlyReactions[target, default: [:]][origin] = value
+                    if earlyReactions[target]?.isEmpty == true { earlyReactions[target] = nil }
+                }
+                return
+            }
+            if valid && suffix.hasPrefix("↩1m:") {
+                replyID = target
+                content = QuotedText.compose(parsed.body, replyingTo: String(parsed.quote[..<range.lowerBound]))
+            }
+        }
+        let message = Message(id: id, body: content, own: own, author: author, time: .now, state: own ? "queued" : "received",
+                              replyID: replyID, reactions: earlyReactions.removeValue(forKey: id) ?? [:])
+        messages.append(message)
+        #if os(iOS)
+        if !own && !timelineVisible { onIncoming?(message) }
+        #endif
+    }
+
     var starting=false
     var running=false
     var relay=false
@@ -118,7 +156,7 @@ final class PublicMeshModel {
         case "queued":
             if let request=event.request, let sent=pending.removeValue(forKey:request), let id=event.id {
                 pendingOrder.removeAll { $0==request }
-                messages.append(Message(id: id, body: sent.body, own: true, author: "", time: .now, state: "queued"))
+                append(id: id, body: sent.body, author: "", origin: "local", own: true)
                 if let snapshot = sent.draft, draft == snapshot {
                     draft = ""
                     lastAcceptedDraft = UUID()
@@ -128,11 +166,7 @@ final class PublicMeshModel {
             if let id=event.id,let text=event.body,!messages.contains(where:{$0.id==id}) {
                 let decoded = MeshText.decode(text)
                 let author = decoded.nickname ?? event.path?.first.map { String($0.prefix(12)) } ?? String(localized: "Nearby device")
-                let message = Message(id: id, body: decoded.body, own: false, author: author, time: .now, state: "received")
-                messages.append(message)
-                #if os(iOS)
-                if !timelineVisible { onIncoming?(message) }
-                #endif
+                append(id: id, body: decoded.body, author: author, origin: event.path?.first ?? id, own: false)
             }
         case "handed","expired":
             if let index=messages.firstIndex(where:{$0.id==event.id}) { messages[index].state=event.event }

@@ -2,6 +2,34 @@ import XCTest
 @testable import WozaiCore
 
 final class StoreTests: XCTestCase {
+    func testReactionRevisionsAndReplyAnchor() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try ChatStore(url: folder.appendingPathComponent("chat.sqlite"))
+        let peer = UUID().uuidString.lowercased(), id = UUID().uuidString.lowercased()
+        let text = NIMFrame(type: .text, id: id, body: "hello", timestamp: 1)
+        _ = try await store.saveIncoming(peerID: peer, frame: text)
+        try await store.saveOutgoing(peerID: peer, frame: text)
+        for (version, value) in [(1, "👍"), (3, ""), (2, "😂")] {
+            let event = NIMFrame(type: .reaction, id: UUID().uuidString, body: "s" + id + value, timestamp: UInt64(version))
+            try await store.receiveReaction(peerID: peer, frame: NIMFrame.decode(event.encoded()))
+        }
+        let rows = try await store.messages(peerID: peer)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.allSatisfy { $0.theirs.isEmpty })
+        let first = try await store.toggle(rows[0], emoji: "❤️", root: Data([1]))
+        let second = try await store.toggle(rows[0], emoji: "❤️", root: Data([1]))
+        XCTAssertEqual(first.body, "p" + id + "❤️")
+        XCTAssertEqual(second.body, "p" + id)
+        XCTAssertEqual(second.timestamp, 2)
+        let reply = NIMFrame(type: .reply, id: UUID().uuidString, body: "s" + id + "> hello\n\n👋", timestamp: 2)
+        let reference = try XCTUnwrap(NIMFrame.decode(reply.encoded()).reference)
+        let cursor = try await store.anchor(peerID: peer, row: reference.incomingRow)
+        let page = try await store.messages(peerID: peer, before: cursor)
+        XCTAssertEqual(page.map(\.rowID), ["in-" + id])
+        XCTAssertThrowsError(try NIMFrame(type: .reaction, id: id, body: "p" + id + "x", timestamp: 1).encoded())
+    }
+
     func testPersistentReceiptIdempotencyAndDirectionIsolation() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

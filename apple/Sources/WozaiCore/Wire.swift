@@ -2,9 +2,10 @@ import CryptoKit
 import Foundation
 
 public enum WozaiError: Error, LocalizedError {
-    case protocolViolation, invalidText, identityChanged, storage, timeout, closed, busy
+    case missingMessage, protocolViolation, invalidText, identityChanged, storage, timeout, closed, busy
     public var errorDescription: String? {
         switch self {
+        case .missingMessage: return String(localized: "Original message unavailable.")
         case .protocolViolation: return String(localized: "The peer sent an invalid or incompatible message.")
         case .invalidText: return String(localized: "Enter valid text within the displayed UTF-8 byte limit. Your draft is preserved.")
         case .identityChanged: return String(localized: "This device’s identity changed. Verify it before reconnecting.")
@@ -66,7 +67,7 @@ func hasJavaTrimmedContent(_ value: String) -> Bool {
 }
 
 public struct NIMFrame: Equatable, Sendable {
-    public enum Kind: UInt8, Sendable { case ready = 2, text = 3, ack = 4, bye = 5, ping = 6, pong = 7, attachment = 16, readReceipt = 20 }
+    public enum Kind: UInt8, Sendable { case ready = 2, text = 3, ack = 4, bye = 5, ping = 6, pong = 7, attachment = 16, readReceipt = 20, reply = 21, reaction = 22 }
     public let type: Kind
     public let id: String
     public let body: String
@@ -77,10 +78,35 @@ public struct NIMFrame: Equatable, Sendable {
         self.type = type; self.id = id; self.body = body; self.timestamp = timestamp; self.binary = binary
     }
 
+    public static let reactions = ["❤️", "👍", "😂", "😮", "😢", "🙏"]
+
+    struct Reference {
+        let senderOwns: Bool
+        let id: String
+        let value: String
+        var incomingRow: String { (senderOwns ? "in-" : "out-") + id }
+    }
+
+    var reference: Reference? {
+        guard type == .reply || type == .reaction else { return nil }
+        let bytes = body.utf8
+        guard let direction = bytes.first, direction == 115 || direction == 112 else { return nil }
+        let target = String(decoding: bytes.dropFirst().prefix(36), as: UTF8.self)
+        guard validFrameID(target) else { return nil }
+        return Reference(senderOwns: direction == 115, id: target, value: String(decoding: bytes.dropFirst(37), as: UTF8.self))
+    }
+
     private func validate(textLimit: Int) throws {
         guard [TextLimits.legacy, TextLimits.extended].contains(textLimit) else { throw WozaiError.protocolViolation }
         guard timestamp <= UInt64(Int64.max) else { throw WozaiError.protocolViolation }
         switch type {
+        case .reply, .reaction:
+            guard validFrameID(id), binary.isEmpty, let reference else { throw WozaiError.protocolViolation }
+            if type == .reply {
+                guard TextLimits.canSend(reference.value, limit: textLimit) else { throw WozaiError.invalidText }
+            } else {
+                guard timestamp > 0, reference.value.isEmpty || Self.reactions.contains(reference.value) else { throw WozaiError.protocolViolation }
+            }
         case .text:
             guard validFrameID(id), hasJavaTrimmedContent(body), body.utf8.count <= textLimit, binary.isEmpty else { throw WozaiError.invalidText }
         case .ack:
@@ -108,7 +134,7 @@ public struct NIMFrame: Equatable, Sendable {
         guard data.count >= 22, data.count <= 48 * 1024 else { throw WozaiError.protocolViolation }
         var input = WireReader(data)
         guard try input.u32() == 0x4e494d34, try input.byte() == 4, let type = Kind(rawValue: try input.byte()) else { throw WozaiError.protocolViolation }
-        let time = try input.u64(), id = try input.text(maximum: 64), body = try input.text(maximum: type == .text ? textLimit : TextLimits.legacy)
+        let time = try input.u64(), id = try input.text(maximum: 64), body = try input.text(maximum: type == .reply ? textLimit + 37 : (type == .text ? textLimit : TextLimits.legacy))
         var binary = Data()
         if type == .attachment || type == .readReceipt {
             let count = try input.u32(); guard count <= 40 * 1024 else { throw WozaiError.protocolViolation }

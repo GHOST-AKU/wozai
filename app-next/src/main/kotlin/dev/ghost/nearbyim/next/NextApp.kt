@@ -45,6 +45,15 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
         page = 0
         detail = true
     }
+    if (state.ready && host.shared?.recipient == null && host.shared != null) {
+        ForwardTextDialog(state.conversations, host::cancelShare, stringResource(R.string.next_share_chat)) {
+            host.chooseRecipient(it)
+            showPrivateDevices = false
+            verificationPeer = null
+            page = 0
+            detail = true
+        }
+    }
     val preferences = remember(host) { host.getSharedPreferences("ui", 0) }
     var split by remember { mutableFloatStateOf(preferences.getFloat("nextPaneSplit", Float.NaN)) }
     val density = LocalDensity.current

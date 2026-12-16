@@ -32,6 +32,8 @@ public final class ChatStore extends SQLiteOpenHelper {
     }
     public static final class Message {
         public final AttachmentRecord attachment;
+        public String replyKey, myReaction, theirReaction;
+        private long received, rowId;
         public final String id, text, state;
         public final boolean outgoing;
         public final long time;
@@ -44,6 +46,16 @@ public final class ChatStore extends SQLiteOpenHelper {
     }
     private final Path attachments;
     public ChatStore(Context context) { super(context, "nearby-im.db", null, StoreSchema.VERSION); attachments=context.getFilesDir().toPath().resolve("attachments"); }
+    @Override public void onOpen(SQLiteDatabase db) {
+        super.onOpen(db);
+        // Additive Android-only metadata also works with existing shared schema versions.
+        db.execSQL("CREATE TABLE IF NOT EXISTS reply_links(peer TEXT, id TEXT, own INTEGER, target TEXT, target_own INTEGER, PRIMARY KEY(peer,id,own))");
+        db.execSQL("CREATE TABLE IF NOT EXISTS reactions(peer TEXT, target TEXT, target_own INTEGER, actor_own INTEGER, version INTEGER, event TEXT, emoji TEXT, pending_root TEXT, PRIMARY KEY(peer,target,target_own,actor_own))");
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS remove_message_metadata AFTER DELETE ON messages BEGIN " +
+            "DELETE FROM reply_links WHERE peer=OLD.peer_id AND id=OLD.id AND own=OLD.outgoing; " +
+            "DELETE FROM reactions WHERE peer=OLD.peer_id AND target=OLD.id AND target_own=OLD.outgoing; END");
+    }
+
     public void onCreate(SQLiteDatabase db) {
         db.execSQL(StoreSchema.CREATE_CONVERSATIONS);
         db.execSQL(StoreSchema.CREATE_MESSAGES);
@@ -61,11 +73,14 @@ public final class ChatStore extends SQLiteOpenHelper {
         db.execSQL(StoreSchema.TOUCH_UPDATE, new Object[]{name, peerId});
     }
     public boolean save(String peerId, String name, Frame frame, boolean outgoing) {
+        if (frame.type == Frame.REACTION_V1) return applyReaction(peerId, frame, outgoing, null);
+        boolean reply = frame.type == Frame.REPLY_V1;
+        String body = reply ? frame.body.substring(37) : frame.body;
         SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
         boolean inserted = false;
         try {
             touch(peerId, name);
-            ContentValues values = new ContentValues(); values.put("peer_id", peerId); values.put("id", frame.id); values.put("body", frame.body);
+            ContentValues values = new ContentValues(); values.put("peer_id", peerId); values.put("id", frame.id); values.put("body", body);
             values.put("outgoing", outgoing ? 1 : 0); values.put("state", outgoing ? PENDING : "");
             values.put("time", outgoing ? frame.timestamp : System.currentTimeMillis()); values.put("received", System.currentTimeMillis());
             // Constraint duplicates are benign; all other database failures propagate, preventing an ACK.
@@ -73,8 +88,13 @@ public final class ChatStore extends SQLiteOpenHelper {
             catch (SQLiteConstraintException duplicate) {
                 try (Cursor existing = db.query("messages", new String[]{"body","attachment"}, "peer_id=? AND id=? AND outgoing=?",
                         new String[]{peerId, frame.id, outgoing ? "1" : "0"}, null, null, null)) {
-                    if (!existing.moveToFirst() || !existing.getString(0).equals(frame.body)||!existing.isNull(1)) throw duplicate;
+                    if (!existing.moveToFirst() || !existing.getString(0).equals(body)||!existing.isNull(1)) throw duplicate;
                 }
+            }
+            if (reply && inserted) {
+                db.execSQL("INSERT INTO reply_links VALUES(?,?,?,?,?)", new Object[]{
+                    peerId, frame.id, outgoing ? 1 : 0, frame.body.substring(1,37),
+                    (frame.body.charAt(0) == 's') == outgoing ? 1 : 0});
             }
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
@@ -201,13 +221,95 @@ public final class ChatStore extends SQLiteOpenHelper {
         }finally{db.endTransaction();}
         return newlyReceived;
     }
-    public List<Message> messages(String peerId) {
-        List<Message> list = new ArrayList<>();
-        try (Cursor cursor = getReadableDatabase().query("messages", new String[]{"id", "body", "state", "outgoing", "time", "attachment"},
-                "peer_id=?", new String[]{peerId}, null, null, "received DESC, rowid DESC", "200")) {
-            while (cursor.moveToNext()) list.add(new Message(cursor.getString(0), cursor.getString(1), cursor.getString(2), cursor.getInt(3) == 1, cursor.getLong(4),decodeAttachment(cursor.isNull(5)?null:cursor.getString(5))));
+    // Only the authenticated peer can update the remote slot. An empty value is a
+    // tombstone so replays cannot resurrect a removed reaction.
+    private boolean applyReaction(String peer, Frame frame, boolean own, String pendingRoot) {
+        String id = frame.body.substring(1, 37);
+        int direction = (frame.body.charAt(0) == 's') == own ? 1 : 0;
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            String[] key = {peer, id, String.valueOf(direction), own ? "1" : "0"};
+            try (Cursor row = db.rawQuery("SELECT r.version FROM messages m LEFT JOIN reactions r ON " +
+                    "r.peer=m.peer_id AND r.target=m.id AND r.target_own=m.outgoing AND r.actor_own=?4 " +
+                    "WHERE m.peer_id=?1 AND m.id=?2 AND m.outgoing=?3 AND m.attachment IS NULL", key)) {
+                if (!row.moveToFirst() || row.getLong(0) >= frame.timestamp) return false;
+            }
+            db.execSQL("INSERT OR REPLACE INTO reactions VALUES(?,?,?,?,?,?,?,?)",
+                new Object[]{peer, id, direction, own ? 1 : 0, frame.timestamp, frame.id, frame.body.substring(37), pendingRoot});
+            db.setTransactionSuccessful();
+            return true;
+        } finally { db.endTransaction(); }
+    }
+
+    public Frame toggleReaction(String peer, String id, boolean targetOwn, String emoji, String root) {
+        long version = 1;
+        try (Cursor row = getReadableDatabase().rawQuery(
+                "SELECT version,emoji FROM reactions WHERE peer=? AND target=? AND target_own=? AND actor_own=1",
+                new String[]{peer, id, targetOwn ? "1" : "0"})) {
+            if (row.moveToFirst()) {
+                version = row.getLong(0) + 1;
+                if (emoji.equals(row.getString(1))) emoji = "";
+            }
         }
-        Collections.reverse(list); return list;
+        Frame event = new Frame(Frame.REACTION_V1, UUID.randomUUID().toString(), (targetOwn ? "s" : "p") + id + emoji, version);
+        return applyReaction(peer, event, true, root) ? event : null;
+    }
+
+    Frame pendingReaction(String peer, String root) {
+        try (Cursor row = getReadableDatabase().rawQuery(
+                "SELECT target,target_own,version,event,emoji FROM reactions WHERE peer=? AND pending_root=? ORDER BY rowid LIMIT 1",
+                new String[]{peer, root})) {
+            if (!row.moveToFirst()) return null;
+            String value = (row.getInt(1) == 1 ? "s" : "p") + row.getString(0) + row.getString(4);
+            return new Frame(Frame.REACTION_V1, row.getString(3), value, row.getLong(2));
+        }
+    }
+
+    void acknowledgeReaction(String peer, String event) {
+        getWritableDatabase().execSQL("UPDATE reactions SET pending_root=NULL WHERE peer=? AND event=? AND actor_own=1",
+            new Object[]{peer, event});
+    }
+
+    public List<Message> messages(String peerId) { return messages(peerId, 200); }
+
+    List<Message> messages(String peerId, int limit) {
+        return messagesBefore(peerId, null, limit);
+    }
+
+    List<Message> messagesBefore(String peerId, Message before, int limit) {
+        List<Message> list = new ArrayList<>();
+        String sql = "SELECT m.id,m.body,m.state,m.outgoing,m.time,m.attachment,l.target,l.target_own,a.emoji,b.emoji,original.id,m.received,m.rowid " +
+            "FROM messages m LEFT JOIN reply_links l ON l.peer=m.peer_id AND l.id=m.id AND l.own=m.outgoing " +
+            "LEFT JOIN messages original ON original.peer_id=m.peer_id AND original.id=l.target AND original.outgoing=l.target_own " +
+            "LEFT JOIN reactions a ON a.peer=m.peer_id AND a.target=m.id AND a.target_own=m.outgoing AND a.actor_own=1 " +
+            "LEFT JOIN reactions b ON b.peer=m.peer_id AND b.target=m.id AND b.target_own=m.outgoing AND b.actor_own=0 " +
+            "WHERE m.peer_id=? ";
+        List<String> args = new ArrayList<>();
+        args.add(peerId);
+        if (before != null) {
+            // Arrival time plus rowid is stable across new arrivals and equal timestamps.
+            sql += "AND (m.received < ? OR (m.received = ? AND m.rowid < ?)) ";
+            args.add(String.valueOf(before.received));
+            args.add(String.valueOf(before.received));
+            args.add(String.valueOf(before.rowId));
+        }
+        sql += "ORDER BY m.received DESC,m.rowid DESC LIMIT ?";
+        args.add(String.valueOf(limit));
+        try (Cursor cursor = getReadableDatabase().rawQuery(sql, args.toArray(new String[0]))) {
+            while (cursor.moveToNext()) {
+                Message message = new Message(cursor.getString(0), cursor.getString(1), cursor.getString(2),
+                    cursor.getInt(3) == 1, cursor.getLong(4), decodeAttachment(cursor.getString(5)));
+                if (!cursor.isNull(6)) message.replyKey = cursor.isNull(10) ? "" : cursor.getString(6) + ":" + (cursor.getInt(7) == 1);
+                message.myReaction = cursor.getString(8);
+                message.theirReaction = cursor.getString(9);
+                message.received = cursor.getLong(11);
+                message.rowId = cursor.getLong(12);
+                list.add(message);
+            }
+        }
+        Collections.reverse(list);
+        return list;
     }
     public void deleteText(String peerId, String id, boolean outgoing) {
         getWritableDatabase().delete("messages", "peer_id=? AND id=? AND outgoing=? AND attachment IS NULL",

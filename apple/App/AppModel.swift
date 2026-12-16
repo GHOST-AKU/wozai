@@ -20,7 +20,60 @@ final class AppModel {
         let root: Data
         let body: String
         let draft: String
+        let replyRow: String
         let deadline: ContinuousClock.Instant
+    }
+
+    var sharedItem: SharedItem?
+    var shareRecipient: Conversation?
+
+    func loadShare() {
+        guard initialized, sharedItem == nil else { return }
+        do { sharedItem = try SharedItem.next() } catch { show(error) }
+    }
+
+    private(set) var submittingShare = false
+
+    func cancelShare() {
+        guard let item = sharedItem, !submittingShare else { return }
+        do {
+            for file in item.files { try FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+            try FileManager.default.removeItem(at: item.marker)
+            item.removeIfEmpty()
+            sharedItem = nil
+            shareRecipient = nil
+            loadShare()
+        } catch { show(error) }
+    }
+
+    func submitShare(_ item: SharedItem, to recipient: Conversation, generation: UUID) async {
+        guard !submittingShare, sharedItem?.id == item.id, shareRecipient?.id == recipient.id,
+              token == generation, activePeer?.id == recipient.id, activePeer?.root == recipient.root,
+              connectionState == .connected, let session else { return }
+        submittingShare = true
+        fileSubmissionCount += 1
+        defer { submittingShare = false; fileSubmissionCount -= 1; scheduleAutomaticConnection() }
+        do {
+            if !item.text.isEmpty {
+                try await session.sendText(item.text)
+                try Data().write(to: item.marker, options: .atomic)
+            }
+            for url in item.files {
+                guard token == generation, connectionState == .connected else { throw WozaiError.closed }
+                let type = try url.resourceValues(forKeys: [.contentTypeKey]).contentType
+                _ = try await session.sendFile(url, mime: type?.preferredMIMEType ?? "application/octet-stream")
+                // Keep queued sources available for resume but never submit them twice.
+                try Data().write(to: url.deletingLastPathComponent().appendingPathComponent(".queued"), options: .atomic)
+            }
+            try FileManager.default.removeItem(at: item.marker)
+            item.removeIfEmpty()
+            sharedItem = nil
+            shareRecipient = nil
+            loadShare()
+        } catch {
+            if let remaining = try? SharedItem.read(item.id) { sharedItem = remaining }
+            show(error)
+        }
     }
 
     var initialized = false
@@ -266,6 +319,7 @@ final class AppModel {
             #endif
         case .attachmentOffer(let info): fileConsent.replace(info)
         case .transfer(let record):
+            SharedItem.releaseSource(record)
             if connectionPath.kind != .unavailable { transferPaths[record.key] = connectionPath }
             transfers[record.key] = record
             scheduleAutomaticConnection()
@@ -500,10 +554,10 @@ final class AppModel {
 
     func hasDeferredSend(to peerID: String) -> Bool { deferredText?.peerID == peerID }
 
-    func queueText(_ body: String, draft: String, to contact: Conversation) {
+    func queueText(_ body: String, draft: String, to contact: Conversation, replyRow: String = "") {
         guard foreground, viewedConversation?.id == contact.id, hasAutomaticRoute(contact), deferredText == nil,
               TextLimits.canSend(body, limit: TextLimits.legacy) else { return }
-        let request = DeferredText(peerID: contact.id, root: contact.root, body: body, draft: draft,
+        let request = DeferredText(peerID: contact.id, root: contact.root, body: body, draft: draft, replyRow: replyRow,
                                    deadline: ContinuousClock.now.advanced(by: .seconds(60)))
         deferredText = request
         deferredExpiry = Task { [weak self] in
@@ -524,7 +578,7 @@ final class AppModel {
               peer.id == request.peerID, peer.root == request.root, request.deadline > .now,
               draftState(peerID: peer.id).text == request.draft else { return }
         cancelDeferred()
-        if await send(request.body, peerID: peer.id), draftState(peerID: peer.id).text == request.draft {
+        if await send(request.body, peerID: peer.id, replyRow: request.replyRow), draftState(peerID: peer.id).text == request.draft {
             saveDraft(peerID: peer.id, text: "")
             lastDeferredSend = ConversationOpening(peerID: peer.id, generation: UUID())
         }
@@ -668,9 +722,20 @@ final class AppModel {
         return flush
     }
 
-    func send(_ text: String, peerID: String) async -> Bool {
+    func anchor(peerID: String, row: String) async -> MessageCursor? {
+        do { return try await store?.anchor(peerID: peerID, row: row) }
+        catch { show(error); return nil }
+    }
+
+    func react(_ message: ChatMessage, emoji: String, quote: String) async {
+        guard connectionState == .connected, activePeer?.id == message.peerID, let session else { return }
+        do { try await session.react(to: message, emoji: emoji, fallback: QuotedText.compose(emoji, replyingTo: quote)) }
+        catch { show(error) }
+    }
+
+    func send(_ text: String, peerID: String, replyRow: String = "") async -> Bool {
         guard connectionState == .connected, activePeer?.id == peerID, let session else { return false }
-        do { try await session.sendText(text); return true } catch { show(error); return false }
+        do { try await session.sendText(text, replyRow: replyRow); return true } catch { show(error); return false }
     }
 
     #if os(iOS)

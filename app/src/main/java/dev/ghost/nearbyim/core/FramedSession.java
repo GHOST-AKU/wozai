@@ -9,6 +9,7 @@ import dev.ghost.nearbyim.noise.NoiseRecordChannel;
 
 public final class FramedSession {
     public interface Listener {
+        default void onMessageEvents() {}
         default void onTextLimit(int bytes) {}
         default void onReadReceiptPolicy() {}
         default void onReadReceipt(ReadReceiptPacket packet) {}
@@ -33,6 +34,27 @@ public final class FramedSession {
     private volatile boolean greeted, approved, remoteReady;
     private boolean fileLane;private volatile boolean fileLinkEnabled;
     private volatile TextCapability textCapability;
+    private boolean messageEventsEnabled;
+    private volatile boolean acceptsEvents, sendsEvents;
+    private long eventOffer, eventAccept;
+
+    public void enableMessageEvents() {
+        if (started.get()) throw new IllegalStateException("Session started");
+        messageEventsEnabled = true;
+    }
+
+    public boolean messageEventsActive() { return isReady() && sendsEvents; }
+
+    private void eventToken(long token) {
+        if (!messageEventsEnabled || noise == null || fileLane) return;
+        if (token == eventOffer && !acceptsEvents) {
+            acceptsEvents = true;
+            enqueueFrame(new Frame(Frame.PONG, "", "", eventAccept));
+        } else if (token == eventAccept && !sendsEvents) {
+            sendsEvents = true;
+            listener.onMessageEvents();
+        }
+    }
     private volatile ReadReceiptCapability readReceipts;
     private volatile boolean readReceiptsEnabled;
     private volatile OutputStream output;
@@ -84,6 +106,10 @@ public final class FramedSession {
                 channel.readProof(input);
             }else {noise.establish();output=connection.output();if(!fileLane)textCapability=new TextCapability(noise.connectionGeneration(),time->enqueueFrame(new Frame(Frame.PONG,"","",time)),()->listener.onTextLimit(textLimit()));}
             if(noise!=null&&!fileLane){ReadReceiptCapability capability=new ReadReceiptCapability(noise.connectionGeneration(),time->enqueueFrame(new Frame(Frame.PONG,"","",time)),this::enqueueReadReceipt,listener::onReadReceiptPolicy);capability.configure(readReceiptsEnabled);readReceipts=capability;}
+            if (messageEventsEnabled && noise != null && !fileLane) {
+                eventOffer = TextCapability.token(noise.connectionGeneration(), "events-v1-offer", 0x4551);
+                eventAccept = TextCapability.token(noise.connectionGeneration(), "events-v1-accept", 0x4552);
+            }
             greeted = true; listener.onHello(noise==null?channel.remoteHello():noise.remoteHello());
             while (!closed.get()) {
                 Frame frame;
@@ -104,7 +130,10 @@ public final class FramedSession {
                     case Frame.READY:
                         if (remoteReady) throw new IOException("Repeated approval");
                         remoteReady = true; maybeReady(); break;
+                    case Frame.REPLY_V1:
+                    case Frame.REACTION_V1:
                     case Frame.TEXT:
+                        if (frame.type != Frame.TEXT && !acceptsEvents) throw new IOException("Unnegotiated event");
                         if(fileLane)throw new NoiseRecordChannel.AuthenticationException("Text on FILE lane");
                         if (!isReady()) throw new IOException("Text before approval");
                         synchronized (receiving) {
@@ -127,6 +156,7 @@ public final class FramedSession {
                         enqueueFrame(new Frame(Frame.PONG, "", "", System.currentTimeMillis())); break;
                     case Frame.PONG:
                         if (!isReady()) throw new IOException("Heartbeat before approval");
+                        eventToken(frame.timestamp);
                         if(textCapability!=null)textCapability.receive(frame.timestamp);
                         if(readReceipts!=null)readReceipts.receiveToken(frame.timestamp);break;
                     default:
@@ -162,6 +192,8 @@ public final class FramedSession {
                 else enqueueFrame(new Frame(Frame.PING, "", "", System.currentTimeMillis()));
             }, 5, 5, TimeUnit.SECONDS);
             listener.onReady();
+            if (messageEventsEnabled && noise != null && !fileLane)
+                enqueueFrame(new Frame(Frame.PONG, "", "", eventOffer));
             if(textCapability!=null)textCapability.start();
             if(readReceipts!=null)readReceipts.start();
         }
@@ -245,8 +277,13 @@ public final class FramedSession {
     }
 
     public boolean send(Frame frame) {
-        if (fileLane || !isReady() || frame.type != Frame.TEXT) return false;
-        try{Protocol.validate(frame,textLimit());}catch(IOException invalid){return false;}
+        if (fileLane || !isReady()) return false;
+        try {
+            if (frame.type == Frame.TEXT) Protocol.validate(frame, textLimit());
+            else if (sendsEvents && (frame.type == Frame.REACTION_V1 || frame.type == Frame.REPLY_V1))
+                ProtocolV4.encode(frame, textLimit());
+            else return false;
+        } catch (IOException invalid) { return false; }
         synchronized (awaitingReceipts) { if (awaitingReceipts.size() >= 32 || !awaitingReceipts.add(frame.id)) return false; }
         if (enqueueFrame(frame)) return true;
         synchronized (awaitingReceipts) { awaitingReceipts.remove(frame.id); } return false;
@@ -271,9 +308,15 @@ public final class FramedSession {
     public int textLimit(){return textCapability==null?TextLimits.LEGACY_BYTES:textCapability.outgoing();}
     private void writeFrame(Frame frame)throws IOException {if(noise==null)channel.write(output,frame);else noise.write(ProtocolV4.encode(frame,textLimit()));}
     private boolean enqueueFrame(Frame frame) {
-        if(noise!=null){
-            try{byte[] bytes=ProtocolV4.encode(frame,textLimit());return enqueue(()->{noise.write(bytes);if(frame.type==Frame.TEXT)listener.onTextWritten(frame.id);},bytes.length+256,frame.type>=Frame.FILE_OFFER);}
-            catch(IOException invalid){return false;}
+        if (noise != null) {
+            try {
+                byte[] bytes = ProtocolV4.encode(frame, textLimit());
+                boolean file = frame.type >= Frame.FILE_OFFER && frame.type <= Frame.READ_RECEIPT;
+                return enqueue(() -> {
+                    noise.write(bytes);
+                    if (frame.type == Frame.TEXT || frame.type == Frame.REPLY_V1) listener.onTextWritten(frame.id);
+                }, bytes.length + 256, file);
+            } catch (IOException invalid) { return false; }
         }
         return enqueue(()->{writeFrame(frame);if(frame.type==Frame.TEXT)listener.onTextWritten(frame.id);},frame.data.length+frame.body.length()*2+256,frame.type>=Frame.FILE_OFFER);
     }

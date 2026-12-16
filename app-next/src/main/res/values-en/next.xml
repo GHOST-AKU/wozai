@@ -58,4 +58,11 @@
     <string name="next_delete_message">Delete message</string>
     <string name="next_delete_message_local">Remove this message from the chat on this device.</string>
     <string name="next_notification_conversations">New messages in %1$d chats</string>
+    <string name="next_expand">Show full message</string>
+    <string name="next_collapse">Collapse</string>
+    <string name="next_older">Load earlier messages</string>
+    <string name="next_missing_original">Original message unavailable</string>
+    <string name="next_share_chat">Share to chat</string>
+    <string name="next_review_shared">Review attachments</string>
+    <string name="next_share_invalid">Invalid or inaccessible shared content</string>
 </resources>

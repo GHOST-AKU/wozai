@@ -50,6 +50,10 @@ pub struct Peer {
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Message {
+    #[serde(default)]
+    pub reference: Option<String>,
+    #[serde(default)]
+    pub reactions: [Reaction; 2],
     pub id: String,
     pub peer: String,
     pub outgoing: bool,
@@ -58,6 +62,22 @@ pub struct Message {
     pub state: String,
 }
 
+#[derive(Clone, Serialize, Deserialize, Debug, Default)]
+pub struct Reaction {
+    pub value: String,
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<(String, String)>,
+}
+impl Message {
+    pub fn badges(&self) -> String {
+        self.reactions
+            .iter()
+            .filter(|r| !r.value.is_empty())
+            .map(|r| format!(" {}", r.value))
+            .collect()
+    }
+}
 pub struct Profile {
     pub path: PathBuf,
     pub identity: Identity,
@@ -213,6 +233,29 @@ impl Profile {
             )
             .optional()?;
         s.map(|v| Ok(serde_json::from_str(&v)?)).transpose()
+    }
+    pub fn unsent(&self, peer: &str) -> Result<Vec<Message>> {
+        let mut stmt=self.db.prepare("SELECT value FROM messages WHERE peer=? AND json_extract(value,'$.reactions[0].pending') IS NOT NULL LIMIT 128")?;
+        stmt.query_map([peer], |r| r.get::<_, String>(0))?
+            .map(|v| Ok(serde_json::from_str(&v?)?))
+            .collect()
+    }
+    pub fn anchor(&self, peer: &str, id: &str) -> Result<i64> {
+        Ok(self.db.query_row(
+            "SELECT rowid+1 FROM messages WHERE peer=? AND id=?",
+            params![peer, id],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn update_message(&self, m: &Message) -> Result<()> {
+        ensure!(
+            self.db.execute(
+                "UPDATE messages SET value=? WHERE peer=? AND id=?",
+                params![serde_json::to_string(m)?, m.peer, m.id]
+            )? == 1,
+            "unknown target"
+        );
+        Ok(())
     }
     pub fn receipt(&self, peer: &str, id: &str) -> Result<()> {
         if let Some(mut m) = self.message(peer, id)? {

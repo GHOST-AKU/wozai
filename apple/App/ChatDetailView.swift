@@ -44,6 +44,8 @@ struct ChatDetailView: View {
     @State private var sending = false
     @State private var safety = false
     @State private var reply: String?
+    @State private var replyRow = ""
+    @State private var jumpRow: String?
     @State private var deletion: ChatMessage?
     @State private var deletedRows = Set<String>()
     @State private var messageAction: MessageAction?
@@ -221,11 +223,25 @@ struct ChatDetailView: View {
                         }
                         switch entry {
                         case .text(let message):
-                            MessageBubble(message: message, visibilityChanged: { visible in
+                            MessageBubble(message: message, jump: {
+                                let row = message.replyRow
+                                if messages.contains(where: { $0.rowID == row }) {
+                                    followingLatest = false
+                                    proxy.scrollTo(row, anchor: .center)
+                                } else {
+                                    Task {
+                                        if let cursor = await model.anchor(peerID: contact.id, row: row) {
+                                            followingLatest = false
+                                            jumpRow = row
+                                            before = cursor
+                                        } else { model.show(WozaiError.missingMessage) }
+                                    }
+                                }
+                            }, visibilityChanged: { visible in
                                 if visible { readVisible.insert(message.id) } else { readVisible.remove(message.id) }
                             }, menu: TextMessageMenu(text: message.body, canReply: canReply, canReact: connected && !sending && !queued,
-                                reply: { quote in emoji = false; reply = quote; composerFocused = true },
-                                react: { quote, emoji in Task { await send(QuotedText.compose(emoji, replyingTo: quote)) } },
+                                reply: { quote in emoji = false; reply = quote; replyRow = message.rowID; composerFocused = true },
+                                react: { quote, emoji in Task { await model.react(message, emoji: emoji, quote: quote) } },
                                 forward: { messageAction = .forward(message.body) },
                                 delete: { deletion = message },
                                 select: { messageAction = .select(message.body) }))
@@ -260,7 +276,10 @@ struct ChatDetailView: View {
                             if pendingScroll && !userScrolling {
                                 if before != nil {
                                     pendingScroll = false
-                                    if let first = messages.first { proxy.scrollTo(first.rowID, anchor: .top) }
+                                    if let row = jumpRow {
+                                        jumpRow = nil
+                                        proxy.scrollTo(row, anchor: .center)
+                                    } else if let first = messages.first { proxy.scrollTo(first.rowID, anchor: .top) }
                                 } else if observation.visible {
                                     pendingScroll = false
                                     followingLatest = true
@@ -366,6 +385,10 @@ struct ChatDetailView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let item = model.sharedItem, let recipient = model.shareRecipient,
+               recipient.id == contact.id, recipient.root == contact.root {
+                SharedItemReview(item: item, recipient: recipient)
+            }
             if let reply {
                 MessageReplyPreview(quote: reply) { self.reply = nil }
                     .disabled(queued || sending)
@@ -456,20 +479,20 @@ struct ChatDetailView: View {
         .background(.bar)
     }
 
-    private func send(_ immediateReply: String? = nil) async {
+    private func send() async {
         guard !sending, !queued else { return }
         let snapshot = draft
-        let body = immediateReply ?? composed
+        let body = composed
         guard TextLimits.canSend(body, limit: limit) else { return }
         if !connected {
-            if immediateReply == nil { model.queueText(body, draft: snapshot, to: contact) }
+            model.queueText(body, draft: snapshot, to: contact, replyRow: reply == nil ? "" : replyRow)
             return
         }
         let interaction = scrollInteraction
         sending = true
         defer { sending = false }
-        if await model.send(body, peerID: contact.id) {
-            if immediateReply == nil, draft == snapshot { reply = nil; draft = "" }
+        if await model.send(body, peerID: contact.id, replyRow: reply == nil ? "" : replyRow) {
+            if draft == snapshot { reply = nil; draft = "" }
             if interaction == scrollInteraction && !userScrolling { showLatest() }
         }
     }
@@ -525,6 +548,7 @@ struct UserScrollObserver: ViewModifier {
 private struct MessageBubble: View {
     @Environment(\.wozaiAccent) private var accent
     let message: ChatMessage
+    let jump: () -> Void
     let visibilityChanged: (Bool) -> Void
     let menu: TextMessageMenu
     private var time: Date { Date(timeIntervalSince1970: Double(message.timestamp) / 1000) }
@@ -549,7 +573,7 @@ private struct MessageBubble: View {
         HStack {
             if message.outgoing { Spacer(minLength: 48) }
             VStack(alignment: .leading, spacing: 6) {
-                QuotedMessageBody(bodyText: message.body)
+                QuotedMessageBody(bodyText: message.body, jump: message.replyRow.isEmpty ? nil : jump)
                     .onGeometryChange(for: Bool.self) { geometry in
                         let frame = geometry.frame(in: .scrollView)
                         let height = geometry.bounds(of: .scrollView)?.height ?? 0
@@ -569,6 +593,7 @@ private struct MessageBubble: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(message.outgoing ? accent.opacity(0.14) : Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
             .modifier(menu)
+            .modifier(BubbleReactions(values: [message.mine, message.theirs], outgoing: message.outgoing))
             .frame(maxWidth: 520, alignment: message.outgoing ? .trailing : .leading)
             if !message.outgoing { Spacer(minLength: 48) }
         }

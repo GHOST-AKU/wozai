@@ -69,6 +69,21 @@ class MeshUiTest {
         compose.onNodeWithText("abcdef012345").assertDoesNotExist()
     }
 
+    @Test fun nearbyReactionsAreGroupedByOriginOnTheOriginalBubble() {
+        val original = MeshMessage("first", "你好", "alice", 0, false, "received", 0)
+        fun react(id: String, sender: String, emoji: String) = original.copy(id = id, origin = sender,
+            body = meshReactionText(original.id, original.body, emoji))
+        val history = listOf(original, react("1", "bob", "😂"), react("2", "carol", "👍"), react("3", "bob", "👍"))
+        compose.activity.setContent { NextTheme {
+            MeshChatContent(MeshSnapshot(running = true, messages = history), "", false, {}, {}, {}, {})
+        } }
+        compose.onNodeWithText("你好").assertIsDisplayed()
+        compose.onNodeWithText("😂").assertDoesNotExist()
+        compose.onNodeWithText("👍").assertIsDisplayed()
+        compose.onNodeWithText("2").assertIsDisplayed()
+        compose.onNodeWithText("carol").assertDoesNotExist()
+    }
+
     @Test fun sparsePublicTimelineStartsAtTheTopAndGrowsDownward() {
         val now = System.currentTimeMillis()
         val first = MeshMessage("first", "第一条消息", "peer", 0, false, "received", now, nickname = "林")

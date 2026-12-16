@@ -24,6 +24,8 @@ use std::{
 #[derive(Debug, Clone)]
 pub enum Command {
     Text(String),
+    Reply(String, String),
+    React(String, String),
     File(PathBuf),
     Files(Vec<PathBuf>),
     Pause(String),
@@ -58,6 +60,7 @@ pub enum Event {
     Ready(String),
     TextLimit(String, usize),
     Message(Message),
+    Updated(Message),
     Saved {
         peer: String,
         id: String,
@@ -378,7 +381,8 @@ fn session(
     let start = Instant::now();
     let mut last_rx = Instant::now();
     let mut last_ping = Instant::now();
-    let mut pending = HashMap::<String, ()>::new();
+    let mut replayed = std::collections::HashSet::new();
+    let mut pending = HashMap::<String, Option<String>>::new();
     let result = (|| -> Result<()> {
         while !stop.load(Ordering::Relaxed) {
             match read_rx.recv_timeout(if ready && files.can_pump() {
@@ -400,6 +404,9 @@ fn session(
                             ready = true;
                             ready_since = Instant::now();
                             if let Some(time) = capacity.start() {
+                                let mut offer = Frame::control(PONG);
+                                offer.time = capacity.offer;
+                                writer(offer)?;
                                 let mut probe = Frame::control(PONG);
                                 probe.time = time;
                                 writer(probe)?;
@@ -415,10 +422,35 @@ fn session(
                         }
                         PONG => {
                             ensure!(ready, "heartbeat before mutual consent");
+                            let negotiated = capacity.sends_events;
                             if let Some(time) = capacity.receive(f.time) {
                                 let mut echo = Frame::control(PONG);
                                 echo.time = time;
                                 writer(echo)?;
+                            }
+                            if !negotiated && capacity.sends_events {
+                                let queued = store.lock().unwrap().unsent(&est.peer.id)?;
+                                for m in queued {
+                                    let r = &m.reactions[0];
+                                    if let Some((id, root)) = &r.pending
+                                        && *root == est.peer.root
+                                    {
+                                        replayed.insert(id.clone());
+                                        pending.insert(id.clone(), Some(m.id.clone()));
+                                        writer(Frame {
+                                            kind: REACTION,
+                                            id: id.clone(),
+                                            time: r.revision,
+                                            body: format!(
+                                                "{}{}{}",
+                                                if m.outgoing { "s" } else { "p" },
+                                                m.id,
+                                                r.value
+                                            ),
+                                            data: vec![],
+                                        })?;
+                                    }
+                                }
                             }
                             if announced && write_limit.get() != capacity.outgoing {
                                 events.send(Event::TextLimit(
@@ -428,20 +460,62 @@ fn session(
                             }
                             write_limit.set(capacity.outgoing);
                         }
-                        TEXT => {
+                        REACTION => {
+                            ensure!(ready && capacity.accepts_events, "unnegotiated reaction");
+                            let p = store.lock().unwrap();
+                            if let Some(mut m) = p.message(&est.peer.id, &f.body[1..37])?
+                                && m.outgoing == f.body.starts_with('p')
+                                && f.time > m.reactions[1].revision
+                            {
+                                m.reactions[1] = profile::Reaction {
+                                    revision: f.time,
+                                    value: f.body[37..].into(),
+                                    pending: None,
+                                };
+                                p.update_message(&m)?;
+                                events.send(Event::Updated(m))?;
+                            }
+                            drop(p);
+                            let mut ack = Frame::control(ACK);
+                            ack.id = f.id;
+                            writer(ack)?;
+                        }
+                        TEXT | REPLY => {
                             ensure!(ready, "text before mutual consent");
+                            ensure!(
+                                f.kind == TEXT || capacity.accepts_events,
+                                "unnegotiated reply"
+                            );
+                            let reference = (f.kind == REPLY).then(|| f.body[1..37].to_owned());
+                            let p = store.lock().unwrap();
+                            if let Some(id) = &reference
+                                && let Some(target) = p.message(&est.peer.id, id)?
+                            {
+                                ensure!(
+                                    target.outgoing == f.body.starts_with('p'),
+                                    "wrong target direction"
+                                );
+                            }
                             let m = Message {
+                                reference,
+                                reactions: Default::default(),
                                 id: f.id,
                                 peer: est.peer.id.clone(),
                                 outgoing: false,
-                                body: f.body,
+                                body: if f.kind == REPLY {
+                                    f.body[37..].into()
+                                } else {
+                                    f.body
+                                },
                                 time: f.time,
                                 state: "saved".into(),
                             };
-                            let p = store.lock().unwrap();
                             if let Some(old) = p.message(&m.peer, &m.id)? {
                                 ensure!(
-                                    !old.outgoing && old.body == m.body && old.time == m.time,
+                                    !old.outgoing
+                                        && old.reference == m.reference
+                                        && old.body == m.body
+                                        && old.time == m.time,
                                     "message ID reused with different content"
                                 );
                             } else {
@@ -454,15 +528,30 @@ fn session(
                             writer(ack)?;
                         }
                         ACK => {
-                            ensure!(
-                                ready && pending.remove(&f.id).is_some(),
-                                "unexpected saved receipt"
-                            );
-                            store.lock().unwrap().receipt(&est.peer.id, &f.id)?;
-                            events.send(Event::Saved {
-                                peer: est.peer.id.clone(),
-                                id: f.id,
-                            })?;
+                            ensure!(ready, "premature receipt");
+                            let p = store.lock().unwrap();
+                            if let Some(target) =
+                                pending.remove(&f.id).context("unexpected saved receipt")?
+                            {
+                                if let Some(mut m) = p.message(&est.peer.id, &target)?
+                                    && m.reactions[0]
+                                        .pending
+                                        .as_ref()
+                                        .is_some_and(|(id, _)| id == &f.id)
+                                {
+                                    m.reactions[0].pending = None;
+                                    p.update_message(&m)?;
+                                }
+                            } else {
+                                p.receipt(&est.peer.id, &f.id)?;
+                            }
+                            drop(p);
+                            if !replayed.remove(&f.id) {
+                                events.send(Event::Saved {
+                                    peer: est.peer.id.clone(),
+                                    id: f.id,
+                                })?;
+                            }
                         }
                         FILE => {
                             ensure!(ready, "file before mutual consent");
@@ -522,7 +611,7 @@ fn session(
             // Give new peers a chance to negotiate before CLI send-on-ready commands run.
             if ready
                 && !announced
-                && (capacity.outgoing == EXTENDED_TEXT
+                && ((capacity.outgoing == EXTENDED_TEXT && capacity.sends_events)
                     || ready_since.elapsed() >= Duration::from_secs(1))
             {
                 announced = true;
@@ -540,27 +629,92 @@ fn session(
                 let outcome = (|| -> Result<()> {
                     ensure!(ready, "waiting for peer consent");
                     match command {
-                        Command::Text(body) => {
+                        Command::Text(_) | Command::Reply(..) | Command::React(..) => {
+                            ensure!(pending.len() < 128, "too many unconfirmed messages");
+                            let mut reference = None;
+                            let mut prefix = String::new();
+                            let react = matches!(command, Command::React(..));
+                            let body = match command {
+                                Command::Text(body) => body,
+                                Command::Reply(id, text) | Command::React(id, text) => {
+                                    let p = store.lock().unwrap();
+                                    let mut m =
+                                        p.message(&est.peer.id, &id)?.context("unknown message")?;
+                                    let direction = if m.outgoing { "s" } else { "p" };
+                                    if react {
+                                        ensure!(
+                                            REACTIONS.contains(&text.as_str()),
+                                            "choose ❤️ 👍 😂 😮 😢 🙏"
+                                        );
+                                        if capacity.sends_events {
+                                            let event = uuid::Uuid::new_v4().to_string();
+                                            let r = &mut m.reactions[0];
+                                            ensure!(
+                                                r.revision < i64::MAX as u64,
+                                                "revision overflow"
+                                            );
+                                            r.revision += 1;
+                                            r.value =
+                                                if r.value == text { String::new() } else { text };
+                                            r.pending =
+                                                Some((event.clone(), est.peer.root.clone()));
+                                            let f = Frame {
+                                                kind: REACTION,
+                                                time: r.revision,
+                                                id: event.clone(),
+                                                body: format!("{direction}{id}{}", r.value),
+                                                data: vec![],
+                                            };
+                                            p.update_message(&m)?;
+                                            drop(p);
+                                            events.send(Event::Updated(m))?;
+                                            pending.insert(event, Some(id));
+                                            return writer(f);
+                                        }
+                                    }
+                                    text_valid_limit(&text, capacity.outgoing)?;
+                                    let preview = m
+                                        .body
+                                        .lines()
+                                        .map(str::trim)
+                                        .find(|l| !l.is_empty())
+                                        .unwrap_or("…")
+                                        .chars()
+                                        .take(64)
+                                        .collect::<String>();
+                                    if capacity.sends_events {
+                                        prefix = format!("{direction}{id}");
+                                    }
+                                    reference = Some(id);
+                                    format!(
+                                        "> {preview}
+
+{text}"
+                                    )
+                                }
+                                _ => unreachable!(),
+                            };
                             text_valid_limit(&body, capacity.outgoing)?;
                             let f = Frame {
-                                kind: TEXT,
+                                kind: if prefix.is_empty() { TEXT } else { REPLY },
                                 time: profile::now(),
                                 id: uuid::Uuid::new_v4().to_string(),
-                                body,
+                                body: format!("{prefix}{body}"),
                                 data: vec![],
                             };
-                            ensure!(pending.len() < 128, "too many unconfirmed messages");
                             let m = Message {
                                 id: f.id.clone(),
                                 peer: est.peer.id.clone(),
                                 outgoing: true,
-                                body: f.body.clone(),
+                                body,
+                                reference,
+                                reactions: Default::default(),
                                 time: f.time,
                                 state: "pending".into(),
                             };
                             store.lock().unwrap().save_message(&m)?;
                             events.send(Event::Message(m))?;
-                            pending.insert(f.id.clone(), ());
+                            pending.insert(f.id.clone(), None);
                             writer(f)?;
                         }
                         Command::File(path) => {
@@ -644,7 +798,10 @@ fn session(
         Ok(())
     })();
     files.disconnect();
-    for id in pending.keys() {
+    for (id, target) in &pending {
+        if target.is_some() {
+            continue;
+        }
         let p = store.lock().unwrap();
         if let Some(mut m) = p.message(&est.peer.id, id)? {
             m.state = "unconfirmed".into();
@@ -735,6 +892,37 @@ mod tests {
         assert!(saved);
         assert_eq!(b.lock().unwrap().history(None).unwrap()[0].state, "saved");
         assert_eq!(a.lock().unwrap().history(None).unwrap()[0].state, "saved");
+        let target = a.lock().unwrap().history(None).unwrap()[0].id.clone();
+        for value in ["👍", ""] {
+            sender
+                .as_ref()
+                .unwrap()
+                .send(Command::React(target.clone(), "👍".into()))
+                .unwrap();
+            loop {
+                match ra.events.recv_timeout(Duration::from_secs(3)).unwrap() {
+                    Event::Saved { .. } => break,
+                    Event::Error(e) => panic!("{e}"),
+                    _ => {}
+                }
+            }
+            let rows = b.lock().unwrap().history(None).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].reactions[1].value, value);
+        }
+        sender
+            .as_ref()
+            .unwrap()
+            .send(Command::Reply(target.clone(), "reply".into()))
+            .unwrap();
+        while !matches!(
+            ra.events.recv_timeout(Duration::from_secs(3)).unwrap(),
+            Event::Saved { .. }
+        ) {}
+        assert_eq!(
+            b.lock().unwrap().history(None).unwrap()[1].reference,
+            Some(target)
+        );
         sender.unwrap().send(Command::Close).unwrap();
         let id = b.lock().unwrap().identity.id.clone();
         let mut p = a.lock().unwrap().peer(&id).unwrap().unwrap();

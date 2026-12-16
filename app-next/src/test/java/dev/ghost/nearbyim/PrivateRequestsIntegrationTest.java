@@ -194,13 +194,56 @@ public class PrivateRequestsIntegrationTest {
         return connect(incoming, identity, true);
     }
 
+    @Test public void negotiatedMessageEventsStaySeparateFromOrdinaryText() throws Exception {
+        controller.enableMessageEvents();
+        try (Remote peer = connect(true, remoteIdentity, true, true)) {
+            await(() -> controller.approvalId != null);
+            controller.acceptPrivateRequest(controller.approvalId, false);
+            await(() -> controller.canSend() && peer.wire.messageEventsActive());
+            assertTrue(peer.wire.send(new Frame(Frame.TEXT, OTHER, "hello", 1)));
+            await(() -> controller.messages.size() == 1);
+            assertTrue(controller.react(REMOTE, OTHER, false, "👍", "fallback"));
+            await(() -> !peer.text.isEmpty());
+            Frame reaction = peer.text.remove();
+            assertEquals(Frame.REACTION_V1, reaction.type);
+            assertEquals("p" + OTHER + "👍", reaction.body);
+            assertTrue(controller.react(REMOTE, OTHER, false, "👍", "fallback"));
+            await(() -> !peer.text.isEmpty());
+            assertEquals("p" + OTHER, peer.text.remove().body);
+            assertTrue(controller.sendReply("> hello\n\nHi", "Hi", "p" + OTHER));
+            await(() -> !peer.text.isEmpty());
+            assertEquals(Frame.REPLY_V1, peer.text.remove().type);
+            await(() -> controller.messages.size() == 2);
+            assertEquals(OTHER + ":false", controller.messages.get(1).replyKey);
+        }
+    }
+
+    @Test public void legacyPeerReceivesOnlyReadableText() throws Exception {
+        controller.enableMessageEvents();
+        try (Remote peer = connect(true, remoteIdentity)) {
+            await(() -> controller.approvalId != null);
+            controller.acceptPrivateRequest(controller.approvalId, false);
+            await(() -> controller.canSend() && peer.wire.isReady());
+            assertTrue(controller.react(REMOTE, OTHER, false, "👍", "> hello\n\n👍"));
+            await(() -> !peer.text.isEmpty());
+            Frame reply = peer.text.remove();
+            assertEquals(Frame.TEXT, reply.type);
+            assertEquals("> hello\n\n👍", reply.body);
+        }
+    }
+
     private Remote connect(boolean incoming, DeviceIdentity identity, boolean approve) throws Exception {
+        return connect(incoming, identity, approve, false);
+    }
+
+    private Remote connect(boolean incoming, DeviceIdentity identity, boolean approve, boolean events) throws Exception {
         InetAddress loopback = InetAddress.getLoopbackAddress();
         try (ServerSocket server = new ServerSocket(0, 1, loopback)) {
             Socket remote = new Socket(loopback, server.getLocalPort());
             Socket local = server.accept();
             Remote peer = new Remote(remote, identity, incoming, approve);
             controller.onConnection(Peer.LAN, wrap(local), incoming);
+            if (events) peer.wire.enableMessageEvents();
             peer.wire.start();
             return peer;
         }

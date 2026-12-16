@@ -82,10 +82,34 @@ fun ChatScreen(
     var viewport by remember(peer) { mutableStateOf(Rect.Zero) }
     val scope = rememberCoroutineScope()
     val showLatest by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
-    val messages = remember(state.messages) { state.messages.asReversed() }
+    var jump by remember(peer) { mutableStateOf<String?>(null) }
+    var highlight by remember(peer) { mutableStateOf<String?>(null) }
+    var reference by rememberSaveable(peer) { mutableStateOf<String?>(null) }
+    val timeline = remember(state.messages) { privateTimeline(state.messages) }
+    val messages = timeline.messages.asReversed()
     val calendar = rememberChatCalendar()
     val days = remember(messages, calendar.zone) { messages.map { calendar.day(it.time) } }
     val messagesByKey = remember(messages) { messages.associateBy { it.timelineKey } }
+    LaunchedEffect(jump, messages, state.loadingHistory, state.hasOlder) {
+        val target = jump ?: return@LaunchedEffect
+        val index = messages.indexOfFirst { it.timelineKey == target }
+        if (index >= 0) {
+            listState.scrollToItem(index)
+            highlight = target
+            jump = null
+        } else if (target.isNotEmpty() && state.hasOlder) {
+            if (!state.loadingHistory) host.chatController?.loadOlderMessages(peer)
+        } else {
+            host.showNotice(host.getString(R.string.next_missing_original))
+            jump = null
+        }
+    }
+    LaunchedEffect(highlight) {
+        if (highlight != null) {
+            kotlinx.coroutines.delay(1400)
+            highlight = null
+        }
+    }
     val newest = messages.firstOrNull()?.timelineKey
     var knownNewest by remember(peer) { mutableStateOf(newest) }
     LaunchedEffect(newest) {
@@ -94,18 +118,20 @@ fun ChatScreen(
         knownNewest = newest
     }
     DisposableEffect(peer) { onDispose { host.visibleMessages(null, emptyList()) } }
-    LaunchedEffect(peer, state.ready, messagesByKey) {
+    LaunchedEffect(peer, state.ready, timeline) {
         if (!state.ready) {
             host.visibleMessages(null, emptyList())
             return@LaunchedEffect
         }
+        fun visible(bounds: Rect?) = bounds != null && ReadVisibility.visible(
+            (bounds.top - viewport.top).toDouble(), bounds.height.toDouble(), viewport.height.toDouble())
         snapshotFlow {
-            listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
-                val key = item.key as? String ?: return@mapNotNull null
-                val message = messagesByKey[key] ?: return@mapNotNull null
-                val bounds = bodyBounds[key] ?: return@mapNotNull null
-                if (message.outgoing || !ReadVisibility.visible(
-                        (bounds.top - viewport.top).toDouble(), bounds.height.toDouble(), viewport.height.toDouble())) null else message.id
+            buildList {
+                for (item in listState.layoutInfo.visibleItemsInfo) {
+                    val key = item.key as? String ?: continue
+                    val message = messagesByKey[key] ?: continue
+                    if (!message.outgoing && visible(bodyBounds[key])) add(message.id)
+                }
             }
         }.collect { host.visibleMessages(peer, it) }
     }
@@ -140,6 +166,11 @@ fun ChatScreen(
                         dock.dismiss()
                         onVerifyIdentity()
                     }) { AppIcon(R.drawable.outline_lock_24, t("verificationTitle")) }
+                    ConversationMenu(host, state, peer) {
+                        reply = null
+                        forwarding = null
+                        host.cancelDeferredSend()
+                    }
                 },
             )
             val connectedHere = state.connected && state.connectedId == peer
@@ -172,24 +203,37 @@ fun ChatScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(messages, key = { _, message -> message.timelineKey }) { index, message ->
                         val key = message.timelineKey
-                        Column {
+                        Column(Modifier.background(if (highlight == key)
+                            MaterialTheme.colorScheme.primary.copy(alpha = .12f) else androidx.compose.ui.graphics.Color.Transparent)) {
                             val day = days[index]
                             if (day != null && day != days.getOrNull(index + 1)) {
                                 ChatDayHeading(message.time, day, calendar.today)
                             }
                             val preview = if (message.attachment == null) quotePreview(message.text) else ""
                             val actions = TextMessageOptions(
-                                reply = if (preview.isNotBlank()) ({ reply = preview }) else null,
+                                reply = if (preview.isNotBlank()) ({
+                                    reference = (if (message.outgoing) "s" else "p") + message.id
+                                    reply = preview
+                                }) else null,
+                                jump = message.replyKey?.let { target -> { jump = target } },
+                                selectedEmoji = message.myReaction,
                                 forward = { forwarding = message.text },
                                 delete = if (state.ready) ({ host.deleteText(peer, message) }) else null,
                                 emojiReply = if (preview.isNotBlank() && state.canSend && !state.sendingAfterConnect)
-                                    ({ emoji -> host.sendEmojiReply(peer, preview, emoji) }) else null,
+                                    ({ emoji -> host.sendEmojiReply(peer, message, emoji) }) else null,
                             )
-                            MessageBubble(message, host, peer, state.canAttach, actions) { bounds ->
+                            val stamps = timeline.stamps(key)
+                            MessageBubble(message, host, peer, state.canAttach, actions, stamps) { bounds ->
                                 if (!message.outgoing) {
                                     if (bounds == null) bodyBounds.remove(key) else bodyBounds[key] = bounds
                                 }
                             }
+                        }
+                    }
+                    if (state.hasOlder) item(key = "older-history") {
+                        TextButton(onClick = { host.chatController?.loadOlderMessages(peer) },
+                            enabled = !state.loadingHistory, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (state.loadingHistory) t("loading") else stringResource(R.string.next_older))
                         }
                     }
                 }
@@ -197,6 +241,15 @@ fun ChatScreen(
                     onClick = { scope.launch { listState.animateScrollToItem(0) } },
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
                 ) { AppIcon(R.drawable.outline_keyboard_arrow_down_24, t("newMessages")) }
+            }
+            host.shared?.takeIf { it.recipient == peer }?.let { share ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(t("attachmentSelectionCount", share.files.size), Modifier.weight(1f))
+                    TextButton(onClick = { host.reviewShare(peer) }, enabled = state.canAttach) {
+                        Text(stringResource(R.string.next_review_shared))
+                    }
+                    TextButton(onClick = host::cancelShare) { Text(t("cancel")) }
+                }
             }
             if (state.draftLoading) TextButton(onClick = host::retryDraft) { Text(t("draftLoadRetry")) }
             reply?.let { quote ->
@@ -240,7 +293,7 @@ fun ChatScreen(
                     },
                     enabled = state.ready && !state.draftLoading, minLines = 1, maxLines = 5,
                     isError = overLimit)
-                FilledIconButton(onClick = { if (host.sendText(reply)) submittedReply = reply },
+                FilledIconButton(onClick = { if (host.sendText(reply, reference.takeIf { reply != null })) submittedReply = reply },
                     modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
                     enabled = state.draft.isNotBlank() && !state.sendingAfterConnect && canSubmitText(body, state.textLimit,
                         state.canSend || state.canConnectOnSend, state.draftLoading)) {
@@ -260,13 +313,15 @@ fun ChatScreen(
 
 @Composable
 private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: String, canAttach: Boolean,
-                          actions: TextMessageOptions, bodyPosition: (Rect?) -> Unit) {
+                          actions: TextMessageOptions, stamps: List<ReactionStamp>,
+                          bodyPosition: (Rect?) -> Unit) {
     val context = LocalContext.current
     val record = message.attachment
     val finished = record?.state == "received" || record?.state == "delivered"
     val previewPhoto = finished && record?.info?.isPreviewablePhoto() == true
     val timestamp = remember(context, message.time) { AndroidText.date(context, message.time, "jm") }
-    val trackBody = if (message.outgoing) Modifier else {
+    var folded by remember(message.timelineKey) { mutableStateOf(false) }
+    val trackBody = if (message.outgoing || folded) Modifier else {
         DisposableEffect(message.timelineKey, previewPhoto) { onDispose { bodyPosition(null) } }
         Modifier.onGloballyPositioned { coordinates ->
             val position = coordinates.positionInWindow()
@@ -294,21 +349,24 @@ private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: 
                         onMore = { photoMenu = true }) {
                         host.openAttachment(record)
                     }
-                    AttachmentActionsMenu(photoMenu, { photoMenu = false }, record, host, includeOpen = true)
+                    AttachmentActionsMenu(photoMenu, { photoMenu = false }, record, host, peer, includeOpen = true)
                 }
             } else {
                 val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp,
                     bottomStart = if (message.outgoing) 20.dp else 5.dp, bottomEnd = if (message.outgoing) 5.dp else 20.dp)
-                Surface(
-                    shape = shape,
-                    color = if (message.outgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = bubble,
-                ) {
-                    if (record == null) TextMessageActions(message.text, shape, options = actions) {
-                        QuotedMessageText(message.text, trackBody.padding(horizontal = 16.dp, vertical = 12.dp))
-                    } else Column(Modifier.width(bubbleCap).padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AttachmentContent(record, host, peer, canAttach)
+                ReactionBubble(message.outgoing, stamps) {
+                    Surface(
+                        shape = shape,
+                        color = if (message.outgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = bubble,
+                    ) {
+                        if (record == null) TextMessageActions(message.text, shape, options = actions) {
+                            QuotedMessageText(message.text, trackBody.padding(horizontal = 16.dp, vertical = 12.dp),
+                                actions.jump) { folded = it }
+                        } else Column(Modifier.width(bubbleCap).padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            AttachmentContent(record, host, peer, canAttach)
+                        }
                     }
                 }
                 Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
@@ -318,6 +376,7 @@ private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: 
                     if (message.outgoing && record?.info?.isPreviewablePhoto() == true && finished) ReceiptMark(message.state)
                 }
             }
+            if (finished) AttachmentSaveStatus(host, peer, record)
         }
     }
 }
@@ -366,7 +425,7 @@ private fun AttachmentContent(record: AttachmentRecord, host: MainActivity, peer
                 Text(android.text.format.Formatter.formatShortFileSize(LocalContext.current, record.info.size), style = MaterialTheme.typography.bodySmall)
             }
         }
-        if (!finished) AttachmentActionsMenu(expanded, { expanded = false }, record, host)
+        if (!finished) AttachmentActionsMenu(expanded, { expanded = false }, record, host, peer)
     }
     Text(t(record.stateKey()), style = MaterialTheme.typography.labelMedium)
     if (!finished) LiveTransferMeasurements(record, peer, host.chatController)
@@ -379,13 +438,14 @@ private fun AttachmentContent(record: AttachmentRecord, host: MainActivity, peer
                 TextButton(onClick = { host.openAttachment(record) }) { Text(t("attachmentOpen")) }
                 Box {
                     IconButton(onClick = openMenu) { AppIcon(R.drawable.outline_more_vert_24, t("more")) }
-                    AttachmentActionsMenu(expanded, { expanded = false }, record, host)
+                    AttachmentActionsMenu(expanded, { expanded = false }, record, host, peer)
                 }
             }
         } else {
-            Box {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = openMenu) { AppIcon(R.drawable.outline_more_vert_24, t("more")) }
                 TextButton(onClick = { host.saveAttachment(record) }) { Text(t("attachmentSaveAs")) }
-                AttachmentActionsMenu(expanded, { expanded = false }, record, host)
+                AttachmentActionsMenu(expanded, { expanded = false }, record, host, peer)
             }
         }
         return
@@ -398,7 +458,7 @@ private fun AttachmentContent(record: AttachmentRecord, host: MainActivity, peer
         } else if (record.resumable()) {
             TextButton(onClick = { host.attachmentAction(record, "resume") }, enabled = canAttach) { Text(t("attachmentResume")) }
         } else if (record.info.version == 2 && record.state == "failed" && record.outgoing) {
-            TextButton(onClick = { host.attachmentAction(record, "retry") }, enabled = canAttach) { Text(t("attachmentRetry")) }
+            RetryActions(host, peer, record)
         } else if (record.info.version == 2 && record.active() && record.state != "offered") {
             TextButton(onClick = { host.attachmentAction(record, "pause") }, enabled = canAttach) { Text(t("attachmentPause")) }
         }
@@ -460,13 +520,29 @@ internal fun AttachmentPhotoPreview(
 
 @Composable
 private fun AttachmentActionsMenu(expanded: Boolean, onDismiss: () -> Unit, record: AttachmentRecord,
-                                  host: MainActivity, includeOpen: Boolean = false) {
+                                  host: MainActivity, peer: String, includeOpen: Boolean = false) {
     val complete = record.state == "received" || record.state == "delivered"
     val context = LocalContext.current
     val name = AttachmentInfo.displayName(record.info.name)
     val label = stringResource(R.string.next_copy_filename)
     val route = host.attachmentRoute(record)
+    var showLocation by remember(peer, record.info.id) { mutableStateOf(false) }
+    if (showLocation) SavedLocationDialog(host, peer, record) { showLocation = false }
     MessageActionMenu(expanded, onDismiss) {
+        Text(t(record.stateKey()), Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium)
+        if (complete && record.info.mime.startsWith("image/")) {
+            MessageActionItem(t("gallerySave"), R.drawable.outline_photo_24) {
+                onDismiss()
+                host.saveToGallery(peer, record)
+            }
+        }
+        if (complete && (!record.outgoing || record.info.mime.startsWith("image/"))) {
+            MessageActionItem(t("attachmentShowInFolder"), R.drawable.outline_description_24) {
+                onDismiss()
+                showLocation = true
+            }
+        }
         if (route.isNotEmpty()) Text(route, Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         if (includeOpen) MessageActionItem(t("attachmentOpen"), R.drawable.outline_description_24) {

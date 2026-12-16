@@ -43,6 +43,20 @@ Discovery uses `_nearbyim._tcp.local.` on LAN interfaces, including Ethernet. Ad
 
 Ethernet computers and Wi-Fi devices can share the same LAN. Multi-address discovery prefers the longest matching ordinary LAN prefix and emits one stable endpoint per result, with private routed fallback. See [LAN troubleshooting](../docs/lan-discovery.md) for the Ethernet/Wi-Fi test procedure; real-router acceptance remains tracked in Issue #5.
 
+## Quotes, reactions and sharing
+
+Use `nearbyim chats show DEVICE_UUID` to find message IDs. Add `--at MESSAGE_UUID` to end the page at the original message or `--full` to expand long messages. JSON always includes full text.
+
+```sh
+nearbyim send DEVICE_UUID --reply-to MESSAGE_UUID --text 'Thanks'
+nearbyim send DEVICE_UUID --react MESSAGE_UUID --text '👍'
+nearbyim share DEVICE_UUID --file photo.jpg --file report.pdf --preview
+```
+
+Share accepts `--text`, `--stdin` or multiple `--file` arguments. Preview stays offline. Omit `--preview` to send. In line mode use `/reply ID TEXT`, `/react ID 👍` and `/share PATH`. With compatible peers repeating a reaction removes it and choosing another replaces it. Older peers receive quoted text.
+
+The TUI palette supports `reply ID TEXT`, `react ID 👍`, `jump ID`, `expand ID`, `older`, `latest` and `share PATH`. Choose from ❤️ 👍 😂 😮 😢 🙏.
+
 ## TUI
 
 Quiet Terminal themes: `--theme midnight` (default), `paper`, `sage`, `mono`, `system`; `--no-color` / `NO_COLOR`; `--ascii`. `config set color auto|truecolor|256|16|none` controls fallback. The empty screen explains scanning/address connection without reserving empty columns. At 120+ columns a selected authenticated peer gets a details column; 72+ columns use a list/message split, and 45–71 use a single focused pane. Below 45 columns or 16 rows, enlarge the terminal to edit/review consent safely. Borders emphasize the composer and confirmations; identity and message states remain explicit.

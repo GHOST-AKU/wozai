@@ -39,6 +39,20 @@ nearbyim doctor --json
 
 `chat` 是 TUI；`connect` 是前台行式客户端，退出即断开，使用 `/quit`、`/file PATH`、`/pause ID` 等操作。`listen` 显式启动前台接收，默认受操作超时限制；`--timeout 0` 表示直到中止。不启动后台服务；同一 Profile 独占，冲突报 `PROFILE_BUSY`。一次只保留一个活动会话，切换前明确断开，文件检查点保留。SSH 下扫描与连接发生在运行程序的远端机器。
 
+## 引用、表情和分享
+
+用 `nearbyim chats show DEVICE_UUID` 查看消息 ID。加 `--at MESSAGE_UUID` 可直接定位原文，`--full` 展开长消息，JSON 始终返回完整正文。
+
+```sh
+nearbyim send DEVICE_UUID --reply-to MESSAGE_UUID --text '收到'
+nearbyim send DEVICE_UUID --react MESSAGE_UUID --text '👍'
+nearbyim share DEVICE_UUID --file photo.jpg --file report.pdf --preview
+```
+
+分享支持 `--text`、`--stdin` 或多个 `--file`。加 `--preview` 仅在本地预览，去掉后发送。行式客户端可用 `/reply ID 正文`、`/react ID 👍`、`/share 路径`。双方支持表情时，再选同一表情可撤销，换选则替换。旧版对端收到带引用的普通文本。
+
+TUI 命令面板支持 `reply ID 正文`、`react ID 👍`、`jump ID`、`expand ID`、`older`、`latest`、`share 路径`。可选表情为 ❤️ 👍 😂 😮 😢 🙏。
+
 ## 终端操作
 
 - Tab 切换焦点；非编辑区方向键/j/k；Enter 打开或发送。

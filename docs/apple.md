@@ -52,6 +52,14 @@ NIM4 使用 `Noise_XX_25519_AESGCM_SHA256`，经 CryptoKit 执行 X25519、AES-G
 
 本机、模拟器回环互通和编译结果不能替代真机的局域网权限、Bonjour 跨设备发现、吞吐、待机内存和生命周期验证。Apple Distribution、TestFlight、App Store、Developer ID 签名及公证均未提供。现有 Android / Windows / Linux 正式版附件不受这个开发工程影响。
 
+## 消息互动与系统分享
+
+私聊在加密连接中协商消息事件。双方支持时，长按或右键选择表情会把回应贴在原气泡上，再选同一项即可撤销。引用预览可跨页定位原文，长消息默认折叠到十行。旧客户端收到普通引用文本。公共聊天用 Mesh 消息 ID 关联引用和回应，仍遵循原有的 200 条临时记录上限。
+
+iPhone、iPad 和 Mac 的系统分享菜单通过 `NearbyIMShare` 扩展接收文字、链接、照片和文件。点击导入后打开 NearbyIM，在已有会话中选收件人，预览并确认发送。超过 8192 UTF-8 字节的文字会以 Shared.txt 导入。取消会清除待发副本，已入队的文件保留到传输完成或取消。
+
+给设备构建签名时，主应用 `dev.ghost.wozai.apple` 和分享扩展 `dev.ghost.wozai.apple.share` 须使用同一开发团队，并为两个标识符配置同一个 App Group `group.dev.ghost.wozai.apple`。扩展只暂存分享内容，不访问会话数据库或私钥。
+
 ## 构建与开发验证
 
 用支持当前 SDK 的 Xcode 打开 `apple/NearbyIM.xcodeproj`，选择共享 scheme `NearbyIM`。调试到真机需要选择自己的 Apple 开发团队和有效签名。Mac 和 iOS 共用 Swift 核心，但分别使用平台原生界面；macOS 目标不是 Mac Catalyst。

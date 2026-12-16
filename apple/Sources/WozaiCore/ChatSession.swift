@@ -49,6 +49,8 @@ public actor ChatSession {
     private var remoteReady = false
     private var announced = false
     private var ended = false
+    private var negotiationDeadline: ContinuousClock.Instant?
+    private var pendingReactions = Set<String>()
     private var pending = Set<String>()
     private var receivingText = 0
     private var readEnabled = true
@@ -94,18 +96,31 @@ public actor ChatSession {
                     guard !remoteReady else { throw WozaiError.protocolViolation }
                     remoteReady = true
                     try await announceReady()
-                case .text:
+                case .reaction:
+                    guard isReady, await channel.acceptsEvents else { throw WozaiError.protocolViolation }
+                    try await store.receiveReaction(peerID: authenticated.id, frame: frame)
+                    try await channel.send(NIMFrame(type: .ack, id: frame.id))
+                    await event(.changed(authenticated.id))
+                case .text, .reply:
                     guard isReady else { throw WozaiError.protocolViolation }
+                    if frame.type == .reply {
+                        guard await channel.acceptsEvents else { throw WozaiError.protocolViolation }
+                    }
+                    let target = frame.reference
+                    let text = NIMFrame(type: .text, id: frame.id, body: target?.value ?? frame.body, timestamp: frame.timestamp)
                     receivingText += 1
                     defer { receivingText -= 1 }
-                    if try await store.saveIncoming(peerID: authenticated.id, frame: frame) {
-                        await event(.incomingText(authenticated, frame))
+                    if try await store.saveIncoming(peerID: authenticated.id, frame: text, replyRow: target?.incomingRow ?? "") {
+                        await event(.incomingText(authenticated, text))
                     }
                     try await channel.send(NIMFrame(type: .ack, id: frame.id))
                     await event(.changed(authenticated.id))
                 case .ack:
                     guard isReady else { throw WozaiError.protocolViolation }
-                    if pending.remove(frame.id) != nil {
+                    if pendingReactions.remove(frame.id) != nil {
+                        try await store.acknowledgeReaction(peerID: authenticated.id, id: frame.id)
+                        if pendingReactions.isEmpty { try await flushReactions(authenticated) }
+                    } else if pending.remove(frame.id) != nil {
                         try await store.setOutgoingStatus(peerID: authenticated.id, id: frame.id, status: .delivered)
                         await event(.changed(authenticated.id))
                     }
@@ -114,8 +129,10 @@ public actor ChatSession {
                     try await channel.send(NIMFrame(type: .pong))
                 case .pong:
                     guard isReady else { throw WozaiError.protocolViolation }
+                    let supported = await channel.sendsEvents
                     let previous = await channel.textLimit
                     let limit = try await channel.handleTextCapability(frame.timestamp)
+                    if !supported, await channel.sendsEvents { try await flushReactions(authenticated) }
                     if limit != previous { await event(.textLimit(authenticated.id, limit)) }
                     try await channel.handleReadToken(frame.timestamp)
                     try await flushReadReceipts()
@@ -178,6 +195,7 @@ public actor ChatSession {
         deadlines.recordRead()
         try await store.recordPeer(peer, remember: remember, localRoot: identity.root)
         guard !ended else { return }
+        negotiationDeadline = .now.advanced(by: .seconds(1))
         try await channel.startTextNegotiation()
         try await channel.startReadNegotiation()
         await event(.ready(peer))
@@ -256,16 +274,51 @@ public actor ChatSession {
     }
     private func finishFilePump(_ id: UUID) { if filePumpID == id { filePump = nil; filePumpID = nil; startFilePump() } }
 
-    public func sendText(_ text: String) async throws {
+    // An automatic reconnect can submit a quoted draft before the first PONG arrives.
+    private func canSendEvent() async throws -> Bool {
+        while isReady, let deadline = negotiationDeadline, ContinuousClock.now < deadline {
+            if await channel.sendsEvents { return true }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        guard isReady else { throw WozaiError.closed }
+        return await channel.sendsEvents
+    }
+
+    private func flushReactions(_ peer: VerifiedPeer) async throws {
+        for frame in try await store.queuedReactions(peer) {
+            guard pendingReactions.count < 32 else { return }
+            if pendingReactions.insert(frame.id).inserted { try await channel.send(frame) }
+        }
+    }
+
+    public func react(to message: ChatMessage, emoji: String, fallback: String) async throws {
+        guard isReady, let peer, peer.id == message.peerID else { throw WozaiError.closed }
+        guard try await canSendEvent() else { return try await sendText(fallback) }
+        guard pendingReactions.count < 32 else { throw WozaiError.busy }
+        let frame = try await store.toggle(message, emoji: emoji, root: peer.root)
+        pendingReactions.insert(frame.id)
+        await event(.changed(peer.id))
+        do { try await channel.send(frame) }
+        catch { await stop(reason: error.localizedDescription); throw error }
+    }
+
+    public func sendText(_ text: String, replyRow: String = "") async throws {
         guard isReady, let peer else { throw WozaiError.closed }
         guard pending.count < 32 else { throw WozaiError.busy }
         let id = UUID().uuidString.lowercased()
-        let frame = NIMFrame(type: .text, id: id, body: text, timestamp: UInt64(Date().timeIntervalSince1970 * 1000))
+        let timestamp = UInt64(Date().timeIntervalSince1970 * 1000)
+        let plain = NIMFrame(type: .text, id: id, body: text, timestamp: timestamp)
+        var frame = plain
+        if !replyRow.isEmpty, try await canSendEvent() {
+            let own = replyRow.hasPrefix("out-")
+            let prefix = (own ? "s" : "p") + String(replyRow.dropFirst(own ? 4 : 3))
+            frame = NIMFrame(type: .reply, id: id, body: prefix + text, timestamp: timestamp)
+        }
         pending.insert(id)
         do {
             _ = try frame.encoded(textLimit: await channel.textLimit)
             guard !ended else { throw WozaiError.closed }
-            try await store.saveOutgoing(peerID: peer.id, frame: frame)
+            try await store.saveOutgoing(peerID: peer.id, frame: plain, replyRow: replyRow)
         }
         catch { pending.remove(id); throw error }
         guard !ended else {
@@ -327,7 +380,7 @@ public actor ChatSession {
     }
 
     public func yieldIfIdle() async -> Bool {
-        guard !Task.isCancelled, isReady, pending.isEmpty, receivingText == 0, pendingOffer == nil,
+        guard !Task.isCancelled, isReady, pending.isEmpty, pendingReactions.isEmpty, receivingText == 0, pendingOffer == nil,
               attachments?.hasActiveTransfer != true else { return false }
         await stop()
         return true
