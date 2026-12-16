@@ -302,6 +302,7 @@ struct ChatDetailView: View {
                 #if os(iOS)
                 // Release the composer when a genuine scroll starts, even if the timeline is re-anchoring.
                 composerFocused = false
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 #endif
                 readVisibility = ReadVisibility()
                 if !userScrolling { scrollInteraction &+= 1 }

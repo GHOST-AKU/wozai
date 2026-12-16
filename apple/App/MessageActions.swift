@@ -52,10 +52,14 @@ struct BubbleReactions: ViewModifier {
     func body(content: Content) -> some View {
         let badges = values.filter { !$0.isEmpty }
         let groups = Dictionary(grouping: badges, by: { $0 })
+        // On iOS the system context menu already animates the press. An extra long
+        // press recognizer on every row competes with the timeline's pan gesture.
         content
+            #if os(macOS)
             .scaleEffect(pressed && !reduce ? 0.965 : 1)
             .animation(reduce ? nil : .spring(response: 0.22, dampingFraction: 0.72), value: pressed)
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).updating($pressed) { value, state, _ in state = value })
+            #endif
             .overlay(alignment: outgoing ? .bottomLeading : .bottomTrailing) {
                 if !badges.isEmpty {
                     HStack(spacing: 4) {
