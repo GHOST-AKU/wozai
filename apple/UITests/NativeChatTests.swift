@@ -66,8 +66,8 @@ final class NativeChatTests: XCTestCase {
         #else
         app.buttons["Safety code"].tap()
         #endif
-        let done = app.buttons["Done"].firstMatch
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        let done = app.buttons["safetyCodeDone"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
         try drivePeer("read-hidden-send")
         try drivePeer("read-hidden-check")
         done.tap()

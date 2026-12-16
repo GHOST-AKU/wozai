@@ -667,7 +667,11 @@ private struct SafetyView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Verify identity")
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Done") { dismiss() }.accessibilityIdentifier("safetyCodeDone")
+            }
+        }
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 420)
         #endif

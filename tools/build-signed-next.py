@@ -29,7 +29,10 @@ with tempfile.TemporaryDirectory(prefix="next-signing-", dir=os.environ.get("RUN
     pin = json.loads((root / "tools/android-signing.json").read_text())["certificate_sha256"]
     if pin not in certificate.replace(":", "").lower():
         raise SystemExit("Signing certificate does not match persistent pin")
-    subprocess.run([str(root / "gradlew"), "--no-daemon", ":app-next:assembleRelease", ":app-next:lintRelease"], cwd=root, env=env, check=True)
+    tasks = [":app-next:assembleRelease"]
+    if env.get("WOZAI_BUILD_ONLY") != "true":
+        tasks.append(":app-next:lintRelease")
+    subprocess.run([str(root / "gradlew"), "--no-daemon", *tasks], cwd=root, env=env, check=True)
     suffix = "android-arm64" if version.startswith("0.4.") else "android"
     apk = output / f"WoZai-next-{version}-{suffix}.apk"
     shutil.copyfile(root / "app-next/build/outputs/apk/release/app-next-release.apk", apk)

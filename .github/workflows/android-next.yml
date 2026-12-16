@@ -14,6 +14,10 @@ on:
       - '.github/workflows/android-next.yml'
   workflow_dispatch:
     inputs:
+      build_only:
+        description: Skip test suites and lint for a signed APK, retaining signature and provenance checks
+        type: boolean
+        default: false
       signed:
         description: Build a persistent-certificate installation APK
         type: boolean
@@ -40,6 +44,7 @@ jobs:
         with:
           workspaces: mesh
       - name: BLE stream regression and three-process Core integration (no RF claim)
+        if: ${{ !(inputs.signed && inputs.build_only) }}
         run: |
           bash mesh/android-radio/test.sh
           bash mesh/android-radio/test-ble-host.sh
@@ -50,15 +55,18 @@ jobs:
           sdkmanager 'ndk;27.2.12479018'
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" bash mesh/tools/build-android-core.sh
           python3 tools/package-android-mesh.py --record-build
-          python3 -m unittest discover -s tools/tests -p 'test_mesh_android_package.py' -v
+      - name: Check Mesh packaging
+        if: ${{ !(inputs.signed && inputs.build_only) }}
+        run: python3 -m unittest discover -s tools/tests -p 'test_mesh_android_package.py' -v
       - run: ./gradlew --no-daemon :app-next:testDebugUnitTest :app-next:assembleDebug :app-next:lintDebug
         if: ${{ !inputs.signed }}
       - name: Test installation build without signing inputs
-        if: ${{ inputs.signed }}
+        if: ${{ inputs.signed && !inputs.build_only }}
         run: ./gradlew --no-daemon :app-next:testDebugUnitTest
       - name: Build verified installation APK
         if: ${{ inputs.signed }}
         env:
+          WOZAI_BUILD_ONLY: ${{ inputs.build_only }}
           WOZAI_ANDROID_KEYSTORE_BASE64: ${{ secrets.WOZAI_ANDROID_KEYSTORE_BASE64 }}
           WOZAI_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.WOZAI_ANDROID_KEYSTORE_PASSWORD }}
         run: python3 tools/build-signed-next.py
