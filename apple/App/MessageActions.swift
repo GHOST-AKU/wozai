@@ -11,6 +11,7 @@ struct QuotedMessageBody: View {
     let bodyText: String
     var jump: (() -> Void)? = nil
     @State private var expanded = false
+    @ScaledMetric(relativeTo: .body) private var measurementThreshold: CGFloat = 105
     @State private var fullHeight: CGFloat = 0
     @State private var limitedHeight: CGFloat = 0
 
@@ -25,16 +26,22 @@ struct QuotedMessageBody: View {
                 else { preview }
             }
             let text = Text(verbatim: message?.body ?? bodyText)
+            let threshold = measurementThreshold
             text.lineLimit(expanded ? nil : 10)
-                .background {
-                    ZStack {
-                        text.fixedSize(horizontal: false, vertical: true)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                        text.lineLimit(10).fixedSize(horizontal: false, vertical: true)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { limitedHeight = $0 }
-                    }.hidden().accessibilityHidden(true)
+                .onGeometryChange(for: CGFloat.self) { geometry in
+                    // Short rows need no second layout or per-row height update.
+                    geometry.size.height >= threshold ? geometry.size.height : 0
+                } action: { height in
+                    if !expanded { limitedHeight = height }
                 }
-            if limitedHeight > 0 && fullHeight > limitedHeight + 0.5 {
+                .background {
+                    if limitedHeight > 0 && !expanded {
+                        text.fixedSize(horizontal: false, vertical: true)
+                            .hidden().accessibilityHidden(true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                    }
+                }
+            if expanded || (limitedHeight > 0 && fullHeight > limitedHeight + 0.5) {
                 Button { expanded.toggle() } label: {
                     Label(LocalizedStringKey(expanded ? "Collapse" : "Expand"), systemImage: expanded ? "chevron.up" : "chevron.down")
                 }.font(.caption).buttonStyle(.borderless)
