@@ -17,7 +17,7 @@
 -keep interface dev.ghost.nearbyim.ChatController$Hooks { *; }
 -keepclassmembers class dev.ghost.nearbyim.ChatController { java.util.concurrent.ThreadPoolExecutor fileSelection; }
 # Native feedback tests inspect the transient map without adding production hooks.
--keepclassmembers class dev.ghost.nearbyim.ChatController { java.util.concurrent.ConcurrentHashMap transferProgress; }
+-keepclassmembers class dev.ghost.nearbyim.ChatController { java.util.Map transferProgress; }
 -keepclassmembers class dev.ghost.nearbyim.ChatController {
     java.util.concurrent.ExecutorService storage;
     dev.ghost.nearbyim.ChatStore store;
@@ -30,7 +30,7 @@
     boolean beginConnect(int,java.lang.String,boolean,java.lang.String);
     java.lang.String lanReconnectId;
 }
--keep class dev.ghost.nearbyim.ChatController$Feedback { *; }
+-keep class dev.ghost.nearbyim.ChatController$AttachmentProgress { *; }
 -keep class dev.ghost.nearbyim.ChatStore { public *; }
 -keep class dev.ghost.nearbyim.ChatStore$* { public *; }
 -keepclassmembers class dev.ghost.nearbyim.ChatStore$Message { <init>(...); }

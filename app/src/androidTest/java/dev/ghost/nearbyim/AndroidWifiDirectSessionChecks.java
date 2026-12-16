@@ -82,24 +82,23 @@ final class AndroidWifiDirectSessionChecks {
             List<ChatStore.Message> cached=store.messages(peer);
             check(cached.size()==1&&cached.get(0).attachment.route.equals("lan"),"Native persisted paused receipt lost actual LAN route");
             Method overlay=ChatController.class.getDeclaredMethod("liveMessages",List.class,String.class);overlay.setAccessible(true);
-            Constructor<?> feedback=Class.forName(ChatController.class.getName()+"$Feedback").getDeclaredConstructor(AttachmentRecord.class,TransferProgress.class);feedback.setAccessible(true);
             for(String state:List.of("paused","transferring")) {
                 AttachmentRecord previous=new AttachmentRecord(info,true,state,16).withRoute("lan");
                 List<ChatStore.Message> history=state.equals("paused")?cached:List.of(new ChatStore.Message(info.id,info.name,"pending",true,0,previous));
                 AttachmentRecord fresh=new AttachmentRecord(info,true,"paused",16);
                 onMain(instrumentation,()->{
-                    Map<String,Object> measurements=field(controller,"transferProgress");measurements.put(peer+":"+info.id+":true",feedback.newInstance(fresh,TransferProgress.UNKNOWN));
+                    Map<String,ChatController.AttachmentProgress> measurements=field(controller,"transferProgress");measurements.put(peer+":"+info.id+":true",new ChatController.AttachmentProgress(fresh,TransferProgress.UNKNOWN));
                     @SuppressWarnings("unchecked") List<ChatStore.Message> live=(List<ChatStore.Message>)overlay.invoke(controller,history,peer);
                     check(live.get(0).attachment.state.equals("paused")&&live.get(0).attachment.route.equals("lan"),"Blank post-loss feedback erased actual route for "+state+" cached history");
                     check(controller.attachmentRoute(peer,live.get(0).attachment)==TransferPath.LAN_UNCONFIRMED,"Paused live bubble no longer shows last actual file channel");return null;
                 });
             }
             onMain(instrumentation,()->{
-                Map<String,Object> measurements=field(controller,"transferProgress");
-                measurements.put(peer+":"+info.id+":true",feedback.newInstance(new AttachmentRecord(info,false,"paused",16),TransferProgress.UNKNOWN));
+                Map<String,ChatController.AttachmentProgress> measurements=field(controller,"transferProgress");
+                measurements.put(peer+":"+info.id+":true",new ChatController.AttachmentProgress(new AttachmentRecord(info,false,"paused",16),TransferProgress.UNKNOWN));
                 @SuppressWarnings("unchecked") List<ChatStore.Message> rejected=(List<ChatStore.Message>)overlay.invoke(controller,cached,peer);
                 check(rejected.get(0)==cached.get(0),"Opposite-direction feedback replaced cached attachment metadata");
-                measurements.put(peer+":"+info.id+":true",feedback.newInstance(new AttachmentRecord(info,true,"paused",16).withRoute("bluetooth"),TransferProgress.UNKNOWN));
+                measurements.put(peer+":"+info.id+":true",new ChatController.AttachmentProgress(new AttachmentRecord(info,true,"paused",16).withRoute("bluetooth"),TransferProgress.UNKNOWN));
                 @SuppressWarnings("unchecked") List<ChatStore.Message> changed=(List<ChatStore.Message>)overlay.invoke(controller,cached,peer);
                 check(changed.get(0).attachment.route.equals("bluetooth"),"Known newer actual file route was hidden by cached LAN route");return null;
             });
