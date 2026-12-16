@@ -74,7 +74,11 @@ private enum ShareImport {
                 let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
                 if !types.contains(.fileURL), types.contains(.url) {
                     let url: NSURL = try await object(provider, NSURL.self)
-                    if !url.isFileURL { texts.append(url.absoluteString); continue }
+                    if !url.isFileURL {
+                        guard let link = url.absoluteString, !link.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+                        texts.append(link)
+                        continue
+                    }
                 }
                 if !types.contains(.fileURL), !types.contains(where: { $0.conforms(to: .image) }),
                    provider.canLoadObject(ofClass: NSString.self) {
