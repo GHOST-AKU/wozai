@@ -57,6 +57,8 @@ class MainActivity : ComponentActivity() {
     private var restoredName: String? = null
     private var draftPeer: String? = null
     private var draft = ""
+    internal var shared by mutableStateOf<IncomingShare?>(null)
+        private set
     private var forwardedText: Pair<String, String>? = null
     private var draftLoading = false
     private var draftGeneration = 0
@@ -73,6 +75,20 @@ class MainActivity : ComponentActivity() {
     private var retryRecordId: String? = null
     private var routePermissionPending = false
     private var pickAfterRoute: Boolean? = null
+    private var galleryPeer: String? = null
+    private var galleryRecord: AttachmentRecord? = null
+    // A document picked while browsing a saved location must never be queued for sending.
+    private val browseSaved = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
+    internal fun browseSavedLocation(intent: Intent) = browseSaved.launch(intent)
+
+    private val galleryPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) resumeGallerySave()
+        else {
+            galleryPeer = null
+            galleryRecord = null
+            showNotice(text("gallerySavePermission"))
+        }
+    }
     private var exportPeer: String? = null
     private var exportRecord: AttachmentRecord? = null
     private var exportUri: Uri? = null
@@ -122,12 +138,14 @@ class MainActivity : ComponentActivity() {
             }
             controller = service.controller
             controller?.useScopedAttachmentProgress()
+            controller?.enableMessageEvents()
             val peer = restoredPeer
             if (controller?.selectedId == null && peer != null)
                 controller?.selectConversation(ChatStore.Conversation(peer, restoredName ?: "", 0))
             controller?.observe(observer)
             resumeAttachmentPicker()
             resumeAttachmentResult()
+            resumeGallerySave()
             resumeExport()
             resumeIdentityResult()
             if (pendingStage == "bluetoothResult") finishBluetoothEnable()
@@ -193,7 +211,8 @@ class MainActivity : ComponentActivity() {
         else {
             try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             catch (_: SecurityException) { /* The engine can use a temporary read grant. */ }
-            selectionUris = arrayListOf(uri); selectionConfirmed = true
+            selectionUris = arrayListOf(uri)
+            selectionConfirmed = false
             resumeAttachmentResult()
         }
     }
@@ -246,6 +265,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         notificationDestination = savedInstanceState?.getString("notificationDestination")
             ?: if (savedInstanceState == null) MessageNotifications.destination(intent) else null
+        if (savedInstanceState == null) receiveShare(intent)
+        else if (savedInstanceState.containsKey("shareText")) {
+            @Suppress("DEPRECATION")
+            val files = savedInstanceState.getParcelableArrayList<Uri>("shareFiles").orEmpty()
+            shared = IncomingShare(savedInstanceState.getString("shareText").orEmpty(), files,
+                savedInstanceState.getString("shareRecipient"))
+        }
         MessageNotifications.registerChannels(this)
         // The Compose navigation surface extends into the system navigation inset.
         enableEdgeToEdge(navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT))
@@ -269,6 +295,10 @@ class MainActivity : ComponentActivity() {
         }
         selectionConfirmed = savedInstanceState?.getBoolean("selectionConfirmed") ?: false
         retryRecordId = savedInstanceState?.getString("retryRecordId")
+        galleryPeer = savedInstanceState?.getString("galleryPeer")
+        galleryRecord = savedInstanceState?.getString("galleryRecord")?.let {
+            runCatching { AttachmentRecord.decode(it) }.getOrNull()
+        }
         exportPeer = savedInstanceState?.getString("exportPeer")
         exportUri = savedInstanceState?.getString("exportUri")?.let(Uri::parse)
         exportFlags = savedInstanceState?.getInt("exportFlags") ?: 0
@@ -355,6 +385,8 @@ class MainActivity : ComponentActivity() {
         outState.putParcelableArrayList("selectionUris", selectionUris)
         outState.putBoolean("selectionConfirmed", selectionConfirmed)
         outState.putString("retryRecordId", retryRecordId)
+        outState.putString("galleryPeer", galleryPeer)
+        outState.putString("galleryRecord", galleryRecord?.encode())
         outState.putString("exportPeer", exportPeer)
         outState.putString("exportRecord", exportRecord?.encode())
         outState.putString("exportUri", exportUri?.toString())
@@ -366,12 +398,18 @@ class MainActivity : ComponentActivity() {
         outState.putString("identityResult", identityResult)
         outState.putString("identityImage", identityImage?.toString())
         outState.putString("identityExport", identityExport?.toString())
+        shared?.let {
+            outState.putString("shareText", it.text)
+            outState.putParcelableArrayList("shareFiles", ArrayList(it.files))
+            outState.putString("shareRecipient", it.recipient)
+        }
         super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        receiveShare(intent)
         notificationDestination = MessageNotifications.destination(intent)
     }
 
@@ -418,6 +456,7 @@ class MainActivity : ComponentActivity() {
         state = NextState(
             ready = true, nickname = c.nickname,
             conversations = c.conversations.toList(), trusted = c.trustedDevices.toList(), peers = c.peers.values.toList(),
+            hasOlder = c.hasOlderMessages, loadingHistory = c.loadingHistory,
             messages = c.messages.toList(), selectedId = c.selectedId, selectedName = c.selectedName ?: "",
             connectedId = c.connectedPeerId, connected = c.connected, connecting = c.connecting,
             connectedMode = c.sessionMode.takeIf { c.connected && c.connectedPeerId != null },
@@ -472,27 +511,28 @@ class MainActivity : ComponentActivity() {
         if (canceledDeferredSend) controller?.let(::schedulePrivateWork)
     }
     fun retryDraft() { loadDraft(draftPeer); refresh() }
-    fun sendText(quote: String? = null): Boolean {
+    fun sendText(quote: String? = null, reference: String? = null): Boolean {
         val c = controller ?: return false
         val peer = c.selectedId ?: return false
         if (!draftSelectionCurrent(state.selectedId, draftPeer, peer, draftLoading) || queuedText != null) return false
         val body = quotedText(quote, draft)
         if (draft.isBlank()) return false
-        if (canSubmitText(body, c.textLimit(), c.canSend(), draftLoading)) return c.send(body, draft)
+        if (canSubmitText(body, c.textLimit(), c.canSend(), draftLoading)) return c.sendReply(body, draft, reference)
         if (!resumed || autoLink.peer != peer || !state.canConnectOnSend ||
             !TextLimits.canSend(body, TextLimits.LEGACY_BYTES)) return false
         val savedRoot = c.rememberedRoot(peer)
         val proof = c.privateProof(peer)
         val root = savedRoot ?: proof?.root() ?: return false
         val now = SystemClock.uptimeMillis()
-        queuedText = ConnectAndSend(peer, root, proof?.generation().takeIf { savedRoot == null }, draft, now + 60_000, body)
+        queuedText = ConnectAndSend(peer, root, proof?.generation().takeIf { savedRoot == null }, draft, now + 60_000, body, reference)
         if (!c.connecting) autoLink.requestNow(now)
         refresh()
         return true
     }
 
-    internal fun sendEmojiReply(peer: String, quote: String, emoji: String) {
-        if (controller?.sendTextAction(peer, quotedText(quote, emoji)) != true) showNotice(text("notConnected"))
+    internal fun sendEmojiReply(peer: String, message: ChatStore.Message, emoji: String) {
+        val fallback = quotedText(quotePreview(message.text), emoji)
+        if (controller?.react(peer, message.id, message.outgoing, emoji, fallback) != true) showNotice(text("notConnected"))
     }
 
     internal fun deleteText(peer: String, message: ChatStore.Message) {
@@ -593,7 +633,7 @@ class MainActivity : ComponentActivity() {
                 queuedText = null
                 val proof = c.privateProof(peer)
                 if (request.matches(proof?.root(), proof?.generation()) && TextLimits.canSend(request.wireBody, c.textLimit()))
-                    c.send(request.wireBody, request.body)
+                    c.sendReply(request.wireBody, request.body, request.reference)
                 else showNotice(getString(R.string.next_private_draft_kept))
                 refresh()
                 return
@@ -754,6 +794,43 @@ class MainActivity : ComponentActivity() {
         } catch (_: RuntimeException) { showNotice(text("bluetoothFailed")) }
     }
 
+    private fun receiveShare(intent: Intent) {
+        try {
+            val value = incomingShare(intent, packageName) ?: return
+            shared = value
+        } catch (_: RuntimeException) {
+            shared = null
+            showNotice(getString(R.string.next_share_invalid))
+        }
+    }
+
+    internal fun cancelShare() { shared = null }
+
+    internal fun chooseRecipient(conversation: ChatStore.Conversation) {
+        val content = shared ?: return
+        if (controller == null) return
+        shared = if (content.files.isEmpty()) null else content.copy(text = "", recipient = conversation.id)
+        if (content.text.isNotBlank()) forwardText(conversation, content.text)
+        else select(conversation)
+    }
+
+    internal fun reviewShare(peer: String) {
+        val content = shared ?: return
+        val c = controller ?: return
+        if (content.recipient != peer || selection != null || !c.canSendAttachment()) return
+        val identity = c.attachmentSelectionSession(peer) ?: return
+        selection = AttachmentSelectionSession(peer, c.attachmentSessionToken(), identity)
+        selectionUris = ArrayList(content.files)
+        selectionConfirmed = false
+        shared = null
+        try {
+            resumeAttachmentResult()
+        } catch (_: RuntimeException) {
+            clearAttachmentSelection()
+            showNotice(getString(R.string.next_share_invalid))
+        }
+    }
+
     fun pickAttachments(photos: Boolean) {
         val c = controller ?: return
         val peer = c.selectedId ?: return
@@ -812,7 +889,12 @@ class MainActivity : ComponentActivity() {
             val retry = retryRecordId
             clearAttachmentSelection()
             if (retry == null) c.sendAttachments(captured.peer, captured.token, uris)
-            else if (uris.size == 1) c.retryAttachmentWithSelection(captured.peer, captured.token, captured.identity, retry, uris.single())
+            else if (uris.size == 1) {
+                c.retryAttachmentWithSelection(captured.peer, captured.token, captured.identity, retry, uris.single())
+                    .whenComplete { _, failure ->
+                        runOnUiThread { if (retryCurrent(c, captured)) retryFeedback(failure) }
+                    }
+            }
             else showNotice(text("attachmentRetrySelectAgain"))
         } else {
             attachmentPreview.launch(AttachmentSelection.result(uris)
@@ -820,31 +902,102 @@ class MainActivity : ComponentActivity() {
                 .putExtra(NextAttachmentReviewActivity.RECIPIENT, c.selectedName))
         }
     }
+    fun automaticPhotos(): Boolean? = try {
+        GalleryPublisher.get(this).automatic()
+    } catch (_: java.io.IOException) { null }
+
+    fun setAutomaticPhotos(enabled: Boolean): Boolean = try {
+        GalleryPublisher.get(this).automatic(enabled)
+        true
+    } catch (_: java.io.IOException) {
+        showNotice(text("gallerySaveFailed"))
+        false
+    }
+
+    fun saveToGallery(peer: String, record: AttachmentRecord) {
+        if (galleryRecord != null || controller?.selectedId != peer) return
+        galleryPeer = peer
+        galleryRecord = record
+        if (needsGalleryPermission()) galleryPermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        else resumeGallerySave()
+    }
+
+    private fun needsGalleryPermission() = Build.VERSION.SDK_INT <= 28 &&
+        checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+
+    private fun resumeGallerySave() {
+        val c = controller ?: return
+        val peer = galleryPeer ?: return
+        val record = galleryRecord ?: return
+        if (needsGalleryPermission()) return
+        galleryPeer = null
+        galleryRecord = null
+        c.attachmentPath(peer, record).thenCompose { path ->
+            GalleryPublisher.get(applicationContext).export(peer, record, path, true)
+        }.whenComplete { _, error ->
+            runOnUiThread { showNotice(text(if (error == null) "gallerySaved" else "gallerySaveFailed")) }
+        }
+    }
+
     fun attachmentAction(record: AttachmentRecord, action: String) {
         val c = controller ?: return
         val peer = c.selectedId ?: return
         if (state.selectedId != peer) return
-        if (action == "retry") {
-            if (c.attachmentRetryState(peer, record.info.id) in listOf(AttachmentBatchQueue.RetryState.RETRYING,
-                    AttachmentBatchQueue.RetryState.RETRIED, AttachmentBatchQueue.RetryState.INELIGIBLE)) return
-            val token = c.attachmentSessionToken()
-            val identity = c.attachmentSelectionSession(peer) ?: return
-            c.retryAttachment(peer, token, record.info.id).whenComplete { _, failure -> runOnUiThread {
-                if (failure != null && ChatController.attachmentRetryNeedsSelection(failure) &&
-                    controller === c && c.attachmentSelectionSession(peer) == identity && c.attachmentSessionToken() == token) {
-                    selection = AttachmentSelectionSession(peer, token, identity)
-                    retryRecordId = record.info.id
-                    try {
-                        retryDocument.launch(arrayOf(record.info.mime))
-                    } catch (_: ActivityNotFoundException) {
-                        clearAttachmentSelection()
-                        showNotice(text("attachmentFailed"))
+        if (action != "retry" && action != "retryBatch" && action != "reselect") {
+            c.attachmentAction(peer, record.info.id, record.outgoing, action)
+            return
+        }
+        val id = record.info.id
+        val identity = c.attachmentSelectionSession(peer) ?: return
+        val session = AttachmentSelectionSession(peer, c.attachmentSessionToken(), identity)
+        val retry = c.attachmentRetryState(peer, id)
+        if (retry == AttachmentBatchQueue.RetryState.RETRYING) return
+        if (action == "retryBatch") {
+            c.retryFailedAttachmentBatch(peer, session.token, id).whenComplete { result, failure ->
+                runOnUiThread {
+                    if (retryCurrent(c, session)) {
+                        val feedback = if (failure == null) ChatController.attachmentRetryBatchFeedback(result)
+                            else ChatController.attachmentError(failure)
+                        showNotice(AndroidText.get(this, feedback))
                     }
                 }
-            } }
+            }
+            return
         }
-        else c.attachmentAction(peer, record.info.id, record.outgoing, action)
+        if (retry == AttachmentBatchQueue.RetryState.RETRIED || retry == AttachmentBatchQueue.RetryState.INELIGIBLE) return
+        if (action == "reselect" || retry == AttachmentBatchQueue.RetryState.UNAVAILABLE) {
+            selectReplacement(session, id)
+            return
+        }
+        c.retryAttachment(peer, session.token, id).whenComplete { _, failure ->
+            runOnUiThread {
+                if (!retryCurrent(c, session)) return@runOnUiThread
+                if (failure != null && ChatController.attachmentRetryNeedsSelection(failure)) selectReplacement(session, id)
+                else retryFeedback(failure)
+            }
+        }
     }
+
+    private fun retryCurrent(c: ChatController, captured: AttachmentSelectionSession) =
+        !isDestroyed && controller === c && state.selectedId == captured.peer &&
+            captured.accepts(c.selectedId, c.attachmentSessionToken(), c.attachmentSelectionSession(captured.peer), c.canSendAttachment())
+
+    private fun retryFeedback(failure: Throwable?) {
+        showNotice(if (failure == null) text("attachmentRetryQueued") else AndroidText.get(this, ChatController.attachmentError(failure)))
+    }
+
+    private fun selectReplacement(session: AttachmentSelectionSession, id: String) {
+        if (selection != null) return
+        selection = session
+        retryRecordId = id
+        try {
+            retryDocument.launch(arrayOf("*/*"))
+        } catch (_: ActivityNotFoundException) {
+            clearAttachmentSelection()
+            showNotice(text("attachmentFailed"))
+        }
+    }
+
     private fun attachmentUri(peer: String, name: String): Uri = Uri.Builder()
         .scheme("content").authority("$packageName.attachments").appendPath(peer).appendPath(name).build()
 
@@ -1034,7 +1187,7 @@ class MainActivity : ComponentActivity() {
     fun openAppSettings() { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
     fun text(key: String, vararg args: Any): String = AndroidText.get(this, key, *args)
     fun clearNotice() { notice = ""; state = state.copy(notice = "") }
-    private fun showNotice(value: String) { if (!isDestroyed) { notice = value; state = state.copy(notice = value) } }
+    internal fun showNotice(value: String) { if (!isDestroyed) { notice = value; state = state.copy(notice = value) } }
 
     private fun requestFileRoutePermissions(photos: Boolean): Boolean {
         val c = controller ?: return false

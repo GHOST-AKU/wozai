@@ -2,6 +2,10 @@ package dev.ghost.nearbyim.next
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import android.widget.Toast
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -57,8 +61,12 @@ internal fun MeshChatContent(
             if (value.text != draft) onDraft(value.text)
         }
     }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val calendar = rememberChatCalendar()
-    val messages = remember(state.messages) { state.messages.asReversed() }
+    val timeline = remember(state.messages) { meshTimeline(state.messages) }
+    val messages = timeline.messages.asReversed()
     val days = remember(messages, calendar.zone) { messages.map { calendar.day(it.createdMillis) } }
     ChatComposerDock(Modifier.fillMaxSize(), onPick = { edit(insertEmoji(editor, it)) },
         canBackspace = editor.selection.max > 0, onBackspace = { edit(deletePreviousCharacter(editor)) },
@@ -98,7 +106,7 @@ internal fun MeshChatContent(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 // Keep the latest item anchored for scrollable history, with short lists laid out from the top.
-                LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("mesh-timeline"), reverseLayout = true,
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("mesh-timeline"), state = list, reverseLayout = true,
                     verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Top),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
                     itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
@@ -108,7 +116,21 @@ internal fun MeshChatContent(
                             if (day != null && startsDay && (day != calendar.today || index < days.lastIndex)) {
                                 ChatDayHeading(message.createdMillis, day, calendar.today)
                             }
-                            MeshMessageBubble(message, day, messageOptions(message))
+                            val stamps = timeline.stamps(message.id)
+                            val options = messageOptions(message)
+                            val mine = stamps.firstOrNull { it.own }?.emoji
+                            val react = options.emojiReply
+                            val target = splitQuote(message.body)?.first?.let { meshReplyId(it) }
+                            val jump: (() -> Unit)? = target?.let { id ->
+                                {
+                                    val position = messages.indexOfFirst { it.id == id }
+                                    if (position < 0) Toast.makeText(context, R.string.next_missing_original, Toast.LENGTH_SHORT).show()
+                                    else scope.launch { list.scrollToItem(position) }
+                                    Unit
+                                }
+                            }
+                            MeshMessageBubble(message, day, options.copy(selectedEmoji = mine, jump = jump,
+                                emojiReply = react?.let { send -> { pick -> send(if (mine == pick) "↩" else pick) } }), stamps)
                         }
                     }
                 }
@@ -120,7 +142,8 @@ internal fun MeshChatContent(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MeshMessageBubble(message: MeshMessage, day: LocalDate?, options: TextMessageOptions) {
+private fun MeshMessageBubble(message: MeshMessage, day: LocalDate?, options: TextMessageOptions,
+                              stamps: List<ReactionStamp>) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val time = remember(context, message.createdMillis, day) {
@@ -130,22 +153,24 @@ private fun MeshMessageBubble(message: MeshMessage, day: LocalDate?, options: Te
         contentAlignment = if (message.own) Alignment.CenterEnd else Alignment.CenterStart) {
         val shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp,
             bottomStart = if (message.own) 16.dp else 4.dp, bottomEnd = if (message.own) 4.dp else 16.dp)
-        Surface(Modifier.widthIn(max = minOf(520.dp, maxWidth * .9f)),
-            shape = shape,
-            color = if (message.own) scheme.primaryContainer else scheme.surfaceContainer,
-            contentColor = if (message.own) scheme.onPrimaryContainer else scheme.onSurface) {
-            TextMessageActions(message.body, shape, options = options) {
-                Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                    if (!message.own) {
-                        Text(message.nickname ?: message.origin.take(12), style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        QuotedMessageText(message.body)
-                        if (time != null) {
-                            Text(time, Modifier.align(Alignment.CenterVertically),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = LocalContentColor.current.copy(alpha = .78f))
+        ReactionBubble(message.own, stamps) {
+            Surface(Modifier.widthIn(max = minOf(520.dp, maxWidth * .9f)),
+                shape = shape,
+                color = if (message.own) scheme.primaryContainer else scheme.surfaceContainer,
+                contentColor = if (message.own) scheme.onPrimaryContainer else scheme.onSurface) {
+                TextMessageActions(message.body, shape, options = options) {
+                    Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        if (!message.own) {
+                            Text(message.nickname ?: message.origin.take(12), style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            QuotedMessageText(message.body, jump = options.jump, mesh = true)
+                            if (time != null) {
+                                Text(time, Modifier.align(Alignment.CenterVertically),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LocalContentColor.current.copy(alpha = .78f))
+                            }
                         }
                     }
                 }
@@ -170,7 +195,7 @@ private fun MeshComposer(
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
         reply?.let { quote ->
-            Box(Modifier.padding(bottom = 6.dp)) { ReplyPreview(quote, onCancelReply) }
+            Box(Modifier.padding(bottom = 6.dp)) { ReplyPreview(meshReplyLabel(quote), onCancelReply) }
         }
         if (bytes > bodyLimit - 248) Text(
             if (bytes > bodyLimit) stringResource(R.string.mesh_too_long, bodyLimit) else "$bytes / $bodyLimit",

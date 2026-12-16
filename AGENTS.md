@@ -37,3 +37,16 @@
 - Keep historical plans and evidence intact and mark their scope; do not reinterpret old NIM2 or early Mesh notes as current implementation state.
 - Keep existing module paths stable unless a task requires migration. Describe ownership and build boundaries in `docs/repository-map.md`; avoid broad moves that break source reuse, workflows or links.
 - Local machine inventories and cleanup logs belong outside the tracked source tree. Preserve reusable toolchains/caches, signing material, acceptance evidence, user attachments and delivered packages. Remove only individually identified disposable outputs or verified redundant installers; never use broad cleanup commands as a substitute for inspection.
+
+## 算力预算与测试授权纪律
+
+- 最小授权原则： 严格按照用户指定的任务范围执行，不得擅自扩大工作内容。
+- 最小测试原则： 默认只执行与本次修改直接相关、足以验证修改正确性的测试。
+- 事前审批制度： 全量测试、跨平台测试、压力测试、性能基准测试、额外探索性测试，必须获得用户明确授权。
+- 禁止重复消耗： 已通过的测试不得无理由重复执行。不得为了增加信心而反复验证相同内容。
+- 异常停止机制： 如果测试失败，不得无限制地进入修复、测试、再修复的循环。超出原任务范围时，应停止并报告。
+- 禁止变相扩大范围： 不得通过子智能体、后台任务、CI 或其他工具规避上述限制。
+- 预算优先原则： 算力额度是用户的有限资源。不得擅自以代码质量、工程完整性或最佳实践为由增加消耗。
+- 授权解释原则： 用户未明确禁止某项操作，不代表用户已经授权该项操作。
+
+发现额外问题时，可以记录并提出建议，但未经授权不得执行。

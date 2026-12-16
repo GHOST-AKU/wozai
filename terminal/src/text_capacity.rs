@@ -3,6 +3,10 @@ use sha2::{Digest, Sha256};
 
 /// PONG tokens are ignored by old NIM4 peers and bound to this authenticated generation.
 pub struct TextCapacity {
+    pub offer: u64,
+    accept: u64,
+    pub accepts_events: bool,
+    pub sends_events: bool,
     request: u64,
     response: u64,
     started: bool,
@@ -19,6 +23,10 @@ impl TextCapacity {
                 .fold(prefix, |value, byte| (value << 8) | u64::from(*byte))
         };
         Self {
+            offer: token("events-v1-offer", 0x4551),
+            accept: token("events-v1-accept", 0x4552),
+            accepts_events: false,
+            sends_events: false,
             request: token("request", 0x574f),
             response: token("response", 0x5752),
             started: false,
@@ -35,6 +43,13 @@ impl TextCapacity {
         Some(self.request)
     }
     pub fn receive(&mut self, time: u64) -> Option<u64> {
+        if time == self.offer && !self.accepts_events {
+            self.accepts_events = true;
+            return Some(self.accept);
+        }
+        if time == self.accept && self.started {
+            self.sends_events = true;
+        }
         if time == self.request && !self.replied {
             self.replied = true;
             self.incoming = EXTENDED_TEXT;

@@ -1028,6 +1028,118 @@
     "ko": "설정값입니다.",
     "zh-Hant": "設定值。"
   },
+  "cli.arg.preview": {
+    "en": "Preview the recipient and content offline without sending.",
+    "zh-CN": "离线预览收件人和内容，不发送。",
+    "ja": "宛先と内容を送信せずに確認します。",
+    "ko": "전송하지 않고 받는 사람과 내용을 미리 봅니다.",
+    "zh-Hant": "離線預覽收件人和內容，不傳送。"
+  },
+  "error.wire.invalid_reaction": {
+    "en": "invalid reaction",
+    "zh-CN": "无效的表情回应",
+    "ja": "無効なリアクション",
+    "ko": "잘못된 반응",
+    "zh-Hant": "無效的表情回應"
+  },
+  "error.wire.invalid_reference": {
+    "en": "invalid reference",
+    "zh-CN": "无效的消息引用",
+    "ja": "無効な引用",
+    "ko": "잘못된 인용",
+    "zh-Hant": "無效的訊息引用"
+  },
+  "error.network.early_ack": {
+    "en": "premature receipt",
+    "zh-CN": "过早收到回执",
+    "ja": "受信確認が早すぎます",
+    "ko": "수신 확인이 너무 빠릅니다",
+    "zh-Hant": "過早收到回條"
+  },
+  "error.network.revision": {
+    "en": "revision overflow",
+    "zh-CN": "表情版本号超出范围",
+    "ja": "リアクションの版番号が上限を超えました",
+    "ko": "반응 버전 한도 초과",
+    "zh-Hant": "表情版本號超出範圍"
+  },
+  "error.network.unknown_message": {
+    "en": "unknown message",
+    "zh-CN": "消息不存在",
+    "ja": "メッセージがありません",
+    "ko": "메시지가 없습니다",
+    "zh-Hant": "訊息不存在"
+  },
+  "error.network.unknown_target": {
+    "en": "unknown target",
+    "zh-CN": "找不到原消息",
+    "ja": "元のメッセージがありません",
+    "ko": "원본 메시지가 없습니다",
+    "zh-Hant": "找不到原訊息"
+  },
+  "error.network.reaction_negotiation": {
+    "en": "unnegotiated reaction",
+    "zh-CN": "未协商表情回应",
+    "ja": "リアクションに未対応です",
+    "ko": "반응 기능이 협상되지 않았습니다",
+    "zh-Hant": "未協商表情回應"
+  },
+  "error.network.reply_negotiation": {
+    "en": "unnegotiated reply",
+    "zh-CN": "未协商消息回复",
+    "ja": "返信に未対応です",
+    "ko": "답장 기능이 협상되지 않았습니다",
+    "zh-Hant": "未協商訊息回覆"
+  },
+  "error.network.direction": {
+    "en": "wrong target direction",
+    "zh-CN": "原消息方向不符",
+    "ja": "元のメッセージの向きが違います",
+    "ko": "원본 메시지 방향 불일치",
+    "zh-Hant": "原訊息方向不符"
+  },
+  "error.network.emoji": {
+    "en": "choose ❤️ 👍 😂 😮 😢 🙏",
+    "zh-CN": "请选择 ❤️ 👍 😂 😮 😢 🙏",
+    "ja": "選択してください ❤️ 👍 😂 😮 😢 🙏",
+    "ko": "선택하세요 ❤️ 👍 😂 😮 😢 🙏",
+    "zh-Hant": "請選擇 ❤️ 👍 😂 😮 😢 🙏"
+  },
+  "error.ui.reply": {
+    "en": "reply ID TEXT | react ID ❤️ 👍 😂 😮 😢 🙏",
+    "zh-CN": "reply ID 正文 | react ID ❤️ 👍 😂 😮 😢 🙏",
+    "ja": "reply ID 本文 | react ID ❤️ 👍 😂 😮 😢 🙏",
+    "ko": "reply ID 내용 | react ID ❤️ 👍 😂 😮 😢 🙏",
+    "zh-Hant": "reply ID 內文 | react ID ❤️ 👍 😂 😮 😢 🙏"
+  },
+  "cli.arg.at": {
+    "en": "End the page at this message ID.",
+    "zh-CN": "定位到此消息 ID。",
+    "ja": "このメッセージ ID まで表示します。",
+    "ko": "이 메시지 ID까지 표시합니다.",
+    "zh-Hant": "定位到此訊息 ID。"
+  },
+  "cli.arg.full": {
+    "en": "Expand long messages.",
+    "zh-CN": "展开长消息。",
+    "ja": "長いメッセージを展開します。",
+    "ko": "긴 메시지를 펼칩니다.",
+    "zh-Hant": "展開長訊息。"
+  },
+  "cli.arg.reply_to": {
+    "en": "Quote this message ID.",
+    "zh-CN": "引用此消息 ID。",
+    "ja": "このメッセージ ID を引用します。",
+    "ko": "이 메시지 ID를 인용합니다.",
+    "zh-Hant": "引用此訊息 ID。"
+  },
+  "cli.arg.react": {
+    "en": "React to this message ID with --text. Repeat to remove.",
+    "zh-CN": "用 --text 为此消息 ID 添加表情，再选一次撤销。",
+    "ja": "--text でリアクションを追加し、もう一度選ぶと解除します。",
+    "ko": "--text로 반응을 추가하고 다시 선택하면 취소합니다.",
+    "zh-Hant": "用 --text 為此訊息 ID 加入表情，再選一次撤銷。"
+  },
   "cli.arg.before": {
     "en": "Read records before this timestamp.",
     "zh-CN": "读取此时间戳之前的记录。",

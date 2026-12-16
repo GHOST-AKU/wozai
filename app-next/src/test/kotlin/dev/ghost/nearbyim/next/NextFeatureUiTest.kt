@@ -200,6 +200,34 @@ class NextFeatureUiTest {
         compose.onNodeWithText(host.text("attachmentSaveAs")).assertDoesNotExist()
         compose.onNodeWithContentDescription(host.text("more")).performClick()
         compose.onNodeWithText(host.text("attachmentSaveAs")).assertIsDisplayed()
+        compose.onNodeWithText(host.text("gallerySave")).assertIsDisplayed()
+        compose.onNodeWithText(host.text("attachmentShowInFolder")).assertIsDisplayed()
+    }
+
+    @Test fun clearConfirmationCannotFollowTheUserToAnotherConversation() {
+        val host = compose.activity
+        val peer = mutableStateOf("Alice")
+        host.setContent { NextTheme {
+            ChatScreen(NextState(ready = true, selectedId = peer.value, selectedName = peer.value),
+                host, showBack = true, onBack = {})
+        } }
+        compose.onNodeWithContentDescription("Alice · " + host.text("more")).performClick()
+        compose.onNodeWithText(host.text("clearConversation")).performClick()
+        compose.onNodeWithText(host.text("clearAndroidTitle", "Alice")).assertIsDisplayed()
+        compose.onNodeWithText(host.text("clearHistoryWarning")).assertIsDisplayed()
+        compose.runOnIdle { peer.value = "Bob" }
+        compose.onNodeWithText(host.text("clearHistoryAction")).assertDoesNotExist()
+    }
+
+    @Test fun automaticGalleryPreferencePersistsWhenToggled() {
+        val host = compose.activity
+        host.setContent { NextTheme { SettingsScreen(NextState(ready = true), host) } }
+        val toggle = compose.onNodeWithContentDescription(host.text("galleryAutoSave"))
+        val original = requireNotNull(host.automaticPhotos())
+        toggle.performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(!original, host.automaticPhotos()) }
+        toggle.performClick()
+        compose.runOnIdle { assertEquals(original, host.automaticPhotos()) }
     }
 
     @Test fun decodedImageThumbnailOpensOnTap() {
@@ -493,21 +521,57 @@ class NextFeatureUiTest {
         }
     }
 
-    @Test fun messageMenuQuickEmojiSendsAReadableReply() {
+    @Test fun quickEmojiAttachesToTheExactBubbleAndCanBeReplaced() {
         val host = compose.activity
-        val original = "原消息 👋\n其余内容"
-        var sent = ""
+        val constructor = ChatStore.Message::class.java.getDeclaredConstructor(String::class.java, String::class.java,
+            String::class.java, Boolean::class.javaPrimitiveType, Long::class.javaPrimitiveType)
+        constructor.isAccessible = true
+        fun message(id: String, text: String, own: Boolean) =
+            constructor.newInstance(id, text, if (own) "delivered" else "received", own, 0L)
+        val original = "原消息 👋"
+        val history = mutableStateOf(listOf(message("a", original, false), message("b", original, false)))
         host.setContent { NextTheme {
+            ChatScreen(NextState(ready = true, selectedId = "fixture", selectedName = "Fixture",
+                messages = history.value), host, showBack = true, onBack = {})
+        } }
+        fun update(emoji: String) {
+            history.value = listOf(history.value.first(), message("b", original, false).apply { myReaction = emoji })
+        }
+        compose.runOnIdle { update("👍") }
+        compose.onNodeWithText("👍").assertIsDisplayed()
+        val target = compose.onNodeWithTag("bubble-b").fetchSemanticsNode().boundsInRoot
+        val badge = compose.onNodeWithTag("reaction-badge").fetchSemanticsNode().boundsInRoot
+        assertTrue(badge.top < target.bottom && badge.bottom > target.bottom)
+        compose.runOnIdle { update("❤️") }
+        compose.onNodeWithText("👍").assertDoesNotExist()
+        compose.onNodeWithText("❤️").assertIsDisplayed()
+        compose.runOnIdle { update("") }
+        compose.onNodeWithTag("reaction-badge").assertDoesNotExist()
+    }
+
+    @Test fun longTextFoldsAndQuotedHeaderCanJump() {
+        var jumped = false
+        val body = quotedText("original", "long line\n".repeat(20))
+        compose.activity.setContent { NextTheme { QuotedMessageText(body, jump = { jumped = true }) } }
+        compose.onNodeWithText("original").performClick()
+        compose.runOnIdle { assertTrue(jumped) }
+        compose.onNodeWithText("展开全文").performClick()
+        compose.onNodeWithText("收起").performClick()
+        compose.onNodeWithText("展开全文").assertIsDisplayed()
+    }
+
+    @Test fun longPressMenuSendsTheSelectedReaction() {
+        val original = "原消息 👋"
+        var sent = ""
+        compose.activity.setContent { NextTheme {
             TextMessageActions(original, RoundedCornerShape(20.dp), options = TextMessageOptions(
-                emojiReply = { emoji -> sent = quotedText(quotePreview(original), emoji) },
+                emojiReply = { emoji -> sent = emoji },
             )) { Text(original) }
         } }
         compose.onNodeWithText(original).performSemanticsAction(SemanticsActions.OnLongClick)
         compose.onNodeWithText("👍").performClick()
         compose.runOnIdle {
-            assertEquals("> 原消息 👋\n\n👍", sent)
-            assertEquals("原消息 👋" to "👍", splitQuote(sent))
+            assertEquals("👍", sent)
         }
     }
-
 }

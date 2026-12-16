@@ -66,8 +66,8 @@ final class NativeChatTests: XCTestCase {
         #else
         app.buttons["Safety code"].tap()
         #endif
-        let done = app.buttons["Done"].firstMatch
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        let done = app.buttons["safetyCodeDone"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
         try drivePeer("read-hidden-send")
         try drivePeer("read-hidden-check")
         done.tap()
@@ -101,8 +101,13 @@ final class NativeChatTests: XCTestCase {
 
     private func openManualConnection(_ app: XCUIApplication) {
         if app.textFields["manualHost"].isHittable { return }
+        #if os(macOS)
+        // A restored window can open on a previous chat. Nearby is the public Mesh timeline.
+        let devices = app.descendants(matching: .any).matching(identifier: "nearbyDestination").firstMatch
+        XCTAssertTrue(devices.waitForExistence(timeout: 8), app.debugDescription)
+        devices.click()
+        #else
         selectDestination(app, "Nearby")
-        #if os(iOS)
         let nearby = app.buttons["privateDevices"]
         let address = app.buttons["manualAddress"]
         if nearby.isHittable { nearby.tap() }
@@ -160,7 +165,7 @@ final class NativeChatTests: XCTestCase {
         XCTAssertTrue(afterFile.waitForExistence(timeout: 10))
         XCTAssertGreaterThan(afterFile.frame.minY, savedFile.frame.minY,
                              "A new message must appear below the completed file in the same timeline")
-        XCTAssertTrue(waitForVisible(afterFile, in: timeline))
+        XCTAssertTrue(waitForVisible("Message after the saved file", in: timeline))
         try drivePeer("image-offer")
         XCTAssertTrue(receive.waitForExistence(timeout: 15))
         receive.tap()
@@ -307,12 +312,12 @@ final class NativeChatTests: XCTestCase {
         try drivePeer("history-200")
         let boundary200 = timeline.staticTexts["History boundary 200"]
         XCTAssertTrue(boundary200.waitForExistence(timeout: 10))
-        XCTAssertTrue(waitForVisible(boundary200, in: timeline))
+        XCTAssertTrue(waitForVisible("History boundary 200", in: timeline))
         XCTAssertFalse(app.buttons["Earlier messages"].exists, "Exactly 200 messages must not offer an empty older page")
         try drivePeer("history-400")
         let boundary400 = timeline.staticTexts["History boundary 400"]
         XCTAssertTrue(boundary400.waitForExistence(timeout: 10))
-        XCTAssertTrue(waitForVisible(boundary400, in: timeline))
+        XCTAssertTrue(waitForVisible("History boundary 400", in: timeline))
         timeline.hover()
         timeline.scroll(byDeltaX: 0, deltaY: 100_000)
         let earlier = app.buttons["Earlier messages"]
@@ -323,17 +328,18 @@ final class NativeChatTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["No messages yet"].exists)
         app.buttons["jumpToLatest"].tap()
         XCTAssertTrue(boundary400.waitForExistence(timeout: 8))
-        XCTAssertTrue(waitForVisible(boundary400, in: timeline))
+        XCTAssertTrue(waitForVisible("History boundary 400", in: timeline))
     }
     #endif
 
     private func verifyReadingPosition(_ app: XCUIApplication, cycle: Int) throws {
         try drivePeer("populate")
         let timeline = app.scrollViews["messageTimeline"]
-        let last = timeline.staticTexts[String(format: "Reading message %02d\nPreserve this reading position when new messages arrive.", (cycle + 1) * 80 - 1)]
+        let lastText = String(format: "Reading message %02d\nPreserve this reading position when new messages arrive.", (cycle + 1) * 80 - 1)
+        let last = timeline.staticTexts[lastText]
         XCTAssertTrue(last.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(timeline.exists)
-        XCTAssertTrue(waitForVisible(last, in: timeline), "The latest message exists but is outside the viewport: " + app.debugDescription)
+        XCTAssertTrue(waitForVisible(lastText, in: timeline), "The latest message exists but is outside the viewport: " + app.debugDescription)
         XCTAssertFalse(app.buttons["jumpToLatest"].exists, "Following the latest messages must not show a history navigation prompt")
         #if os(iOS)
         let hadKeyboard = app.keyboards.firstMatch.isHittable
@@ -364,52 +370,63 @@ final class NativeChatTests: XCTestCase {
         try drivePeer("append")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "jumpToLatest", "New messages")).firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(anchor.element.frame.minY, originalY, accuracy: 3, "An incoming message moved the reading position")
-        let incoming = timeline.staticTexts["A new message while reading history \(cycle + 1)"]
+        let incomingText = "A new message while reading history \(cycle + 1)"
+        let incoming = timeline.staticTexts[incomingText]
         #if os(iOS)
         if cycle == 0 {
             let start = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
             let end = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
-            XCTAssertTrue(waitForVisible(incoming, in: timeline), "Swipe must reach newer text after completing a file. " + app.debugDescription)
+            XCTAssertTrue(waitForVisible(incomingText, in: timeline), "Swipe must reach newer text after completing a file. " + app.debugDescription)
         } else { latest.tap() }
         #else
         latest.tap()
         #endif
         XCTAssertTrue(incoming.waitForExistence(timeout: 8))
-        XCTAssertTrue(waitForVisible(incoming, in: timeline), "Jump to latest did not reveal the new message: " + app.debugDescription)
+        XCTAssertTrue(waitForVisible(incomingText, in: timeline), "Jump to latest did not reveal the new message: " + app.debugDescription)
         XCTAssertFalse(app.buttons["jumpToLatest"].exists, "Jump to latest did not resume following")
     }
 
     private func visibleAnchor(in viewport: XCUIElement) throws -> (element: XCUIElement, frame: CGRect) {
-        let bounds = viewport.frame
-        let rows = viewport.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@", "Reading message ", "Reading message ")).allElementsBoundByIndex
-        var lower = 0, upper = rows.count
-        var candidate: (element: XCUIElement, frame: CGRect)?
-        // Message frames are vertically ordered; avoid an expensive accessibility snapshot per row.
-        while lower < upper {
-            let middle = (lower + upper) / 2
-            let element = rows[middle], frame = element.frame
-            if frame.maxY > bounds.minY + 20 { candidate = (element, frame); upper = middle }
-            else { lower = middle + 1 }
+        let tree = try viewport.snapshot()
+        let bounds = tree.frame
+        var nodes = tree.children
+        var anchor: (String, CGRect)?
+        while let node = nodes.popLast() {
+            nodes.append(contentsOf: node.children)
+            guard node.elementType == .staticText else { continue }
+            let text = node.label.hasPrefix("Reading message ") ? node.label : (node.value as? String ?? "")
+            let frame = node.frame
+            if text.hasPrefix("Reading message "), frame.maxY > bounds.minY + 20,
+               frame.minY < (anchor?.1.minY ?? .greatestFiniteMagnitude) {
+                anchor = (text, frame)
+            }
         }
-        let anchor = try XCTUnwrap(candidate)
-        XCTAssertGreaterThan(anchor.frame.intersection(bounds).height, 20)
-        return anchor
+        let (text, frame) = try XCTUnwrap(anchor)
+        XCTAssertGreaterThan(frame.intersection(bounds).height, 20)
+        return (viewport.staticTexts[text], frame)
     }
 
-    private func waitForVisible(_ element: XCUIElement, in viewport: XCUIElement) -> Bool {
-        // Read-only text can be visible without accepting an accessibility hit test on macOS.
-        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            // Each XCUI attribute query can traverse the entire 200-row accessibility tree.
-            // Use one snapshot per element instead of separate existence and frame queries.
-            guard let item = try? element.snapshot(), let container = try? viewport.snapshot() else { return false }
-            let frame = item.frame, bounds = container.frame
-            guard !frame.isEmpty, !bounds.isEmpty else { return false }
-            let intersection = frame.intersection(bounds)
-            return !intersection.isNull && intersection.height >= min(frame.height, bounds.height) - 1
-                && intersection.width >= min(frame.width, bounds.width) - 1
-        }, object: element)
-        return XCTWaiter.wait(for: [visible], timeout: 8) == .completed
+    private func waitForVisible(_ text: String, in viewport: XCUIElement) -> Bool {
+        // Read the row and viewport from the same accessibility tree, even during bursts.
+        func visible() -> Bool {
+            guard let tree = try? viewport.snapshot() else { return false }
+            let bounds = tree.frame
+            var nodes = tree.children
+            while let node = nodes.popLast() {
+                nodes.append(contentsOf: node.children)
+                guard node.elementType == .staticText, node.label == text || (node.value as? String) == text else { continue }
+                let frame = node.frame
+                guard !frame.isEmpty, !bounds.isEmpty else { return false }
+                let intersection = frame.intersection(bounds)
+                return !intersection.isNull && intersection.height >= min(frame.height, bounds.height) - 1
+                    && intersection.width >= min(frame.width, bounds.width) - 1
+            }
+            return false
+        }
+        if visible() { return true }
+        let check = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in visible() }, object: viewport)
+        return XCTWaiter.wait(for: [check], timeout: 8) == .completed
     }
 
     private func checkColumnResizing(_ app: XCUIApplication) throws {

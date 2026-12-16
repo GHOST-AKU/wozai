@@ -178,11 +178,11 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
         messageOptions = { message ->
             val quote = quotePreview(message.body)
             TextMessageOptions(
-                reply = if (quote.isNotBlank()) ({ composer.reply = quote }) else null,
+                reply = if (quote.isNotBlank()) ({ composer.reply = "$quote 〔↩1m:${message.id}〕" }) else null,
                 forward = { forwarding = message.body },
                 delete = { composer.deleted.add(message.id) },
                 emojiReply = if (quote.isNotBlank() && state.running && composer.pending == null) ({ emoji ->
-                    if (MeshClient.send(context, quotedText(quote, emoji), nickname) == null)
+                    if (MeshClient.send(context, meshReactionText(message.id, message.body, emoji), nickname) == null)
                         Toast.makeText(context, R.string.mesh_send_busy, Toast.LENGTH_SHORT).show()
                 }) else null,
             )

@@ -97,10 +97,10 @@ pub fn locale_language(locale: &str) -> &'static str {
 }
 pub fn system_language() -> &'static str {
     for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-        if let Ok(value) = std::env::var(key) {
-            if !value.trim().is_empty() {
-                return locale_language(&value);
-            }
+        if let Ok(value) = std::env::var(key)
+            && !value.trim().is_empty()
+        {
+            return locale_language(&value);
         }
     }
     #[cfg(windows)]

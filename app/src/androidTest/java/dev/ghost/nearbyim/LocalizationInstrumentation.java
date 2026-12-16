@@ -892,16 +892,14 @@ public final class LocalizationInstrumentation extends Instrumentation {
         }
     }
     private void testLiveAttachmentFeedback(ChatController controller,String peer)throws Exception {
-        Class<?> feedbackType=Class.forName("dev.ghost.nearbyim.ChatController$Feedback");
-        var constructor=feedbackType.getDeclaredConstructor(AttachmentRecord.class,TransferProgress.class);constructor.setAccessible(true);
-        java.util.Map<String,Object> feedback=field(controller,"transferProgress");
+        java.util.Map<String,ChatController.AttachmentProgress> feedback=field(controller,"transferProgress");
         java.util.List<ChatStore.Message> history=onMain(()->controller.messages);
         AttachmentInfo info=AttachmentInfo.v2(java.util.UUID.randomUUID().toString(),"checking.bin","application/octet-stream",4L*1024*1024,null,System.currentTimeMillis());String key=peer+":"+info.id+":false";
         try {onMain(()->{
             android.view.View bubble=null;
             for(int percent:new int[]{25,75}) {
                 AttachmentRecord record=new AttachmentRecord(info,false,"checking",1024*1024);
-                Object value=constructor.newInstance(record,new TransferProgress(0,-1,percent*info.size/100,info.size));
+                var value=new ChatController.AttachmentProgress(record,new TransferProgress(0,-1,percent*info.size/100,info.size));
                 android.view.View previous=bubble;
                 feedback.put(key,value);java.util.ArrayList<ChatStore.Message> messages=new java.util.ArrayList<>(history);messages.add(new ChatStore.Message(info.id,info.name,"received",false,info.time,record));controller.messages=messages;invoke(activity,"renderChat",new Class<?>[0]);
                 android.view.ViewGroup bubbles=field(activity,"bubbles");bubble=bubbles.findViewWithTag("attachment:"+info.id);android.widget.ProgressBar bar=bubble.findViewWithTag("attachmentProgress");

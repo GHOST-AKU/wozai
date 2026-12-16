@@ -12,6 +12,9 @@ pub const MAX_FILE: u64 = 10_737_418_240;
 pub const BLOCK: u64 = 1024 * 1024;
 pub const CHUNK: usize = 32768;
 pub const READY: u8 = 2;
+pub const REPLY: u8 = 21;
+pub const REACTION: u8 = 22;
+pub const REACTIONS: [&str; 6] = ["❤️", "👍", "😂", "😮", "😢", "🙏"];
 pub const TEXT: u8 = 3;
 pub const ACK: u8 = 4;
 pub const BYE: u8 = 5;
@@ -144,6 +147,23 @@ impl Frame {
         );
         ensure!(self.time <= i64::MAX as u64, "invalid timestamp");
         match self.kind {
+            REPLY | REACTION => {
+                ensure!(
+                    uuid(&self.id, false)
+                        && matches!(self.body.get(..1), Some("s" | "p"))
+                        && self.body.get(1..37).is_some_and(|id| uuid(id, false)),
+                    "invalid reference"
+                );
+                let value = &self.body[37..];
+                if self.kind == REPLY {
+                    text_valid_limit(value, limit)?;
+                } else {
+                    ensure!(
+                        self.time > 0 && (value.is_empty() || REACTIONS.contains(&value)),
+                        "invalid reaction"
+                    );
+                }
+            }
             TEXT => {
                 ensure!(uuid(&self.id, false), "invalid message ID");
                 text_valid_limit(&self.body, limit)?;
@@ -207,11 +227,12 @@ impl Frame {
             d.int()? == MAGIC && d.byte()? == 4,
             "unsupported record version"
         );
+        let kind = d.byte()?;
         let mut f = Self {
-            kind: d.byte()?,
+            kind,
             time: d.long()?,
             id: d.str(64)?,
-            body: d.str(limit)?,
+            body: d.str(if kind == REPLY { limit + 37 } else { limit })?,
             data: vec![],
         };
         if matches!(f.kind, FILE | 17) {

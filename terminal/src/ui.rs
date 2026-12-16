@@ -165,6 +165,8 @@ struct App {
     status: String,
     search: String,
     messages: Vec<Message>,
+    viewing_history: bool,
+    expanded: Option<String>,
     history_before: Option<i64>,
     files: BTreeMap<String, Saved>,
     rates: HashMap<String, Rate>,
@@ -248,6 +250,7 @@ impl App {
                 .lock()
                 .unwrap()
                 .history_page(Some(&id), None, 500)?;
+            self.viewing_history = false;
             self.messages = page.0;
             self.history_before = page.1;
         }
@@ -272,7 +275,8 @@ impl App {
         runtime.connect(id, None)
     }
     fn execute(&mut self, runtime: &Runtime, line: &str) -> Result<bool> {
-        let (verb, arg) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
+        let line = line.trim().trim_start_matches(':');
+        let (verb, arg) = line.split_once(' ').unwrap_or((line, ""));
         let arg = arg.trim();
         match verb {
             "quit" | "q" => {
@@ -331,11 +335,33 @@ impl App {
                     tx.try_send(Command::Close)?;
                 }
             }
-            "older" | "latest" => {
+            "react" | "reply" => {
+                let (id, value) = arg
+                    .split_once(' ')
+                    .context("reply ID TEXT | react ID ❤️ 👍 😂 😮 😢 🙏")?;
+                self.command(if verb == "react" {
+                    Command::React(id.into(), value.trim().into())
+                } else {
+                    Command::Reply(id.into(), value.into())
+                })?;
+            }
+            "expand" => {
+                ensure!(self.messages.iter().any(|m| m.id == arg), "unknown message");
+                self.expanded = (self.expanded.as_deref() != Some(arg)).then(|| arg.to_owned());
+            }
+            "older" | "latest" | "jump" => {
                 let id = self.current().context("select a chat")?;
+                let anchor = if verb == "jump" {
+                    Some(self.store.lock().unwrap().anchor(&id, arg)?)
+                } else {
+                    None
+                };
+                self.search.clear();
                 let page = self.store.lock().unwrap().history_page(
                     Some(&id),
-                    if verb == "older" {
+                    if verb == "jump" {
+                        Some(anchor.context("unknown target")?)
+                    } else if verb == "older" {
                         self.history_before
                     } else {
                         None
@@ -343,6 +369,7 @@ impl App {
                     500,
                 )?;
                 if !page.0.is_empty() {
+                    self.viewing_history = verb != "latest";
                     self.messages = page.0;
                     self.history_before = page.1;
                 }
@@ -352,7 +379,7 @@ impl App {
                 return Ok(false);
             }
             "connect" => self.connect(runtime, arg)?,
-            "file" => {
+            "file" | "share" => {
                 ensure!(!arg.is_empty(), "usage: file PATH");
                 let path = std::path::PathBuf::from(arg).canonicalize()?;
                 ensure!(std::fs::metadata(&path)?.is_file(), "choose a regular file");
@@ -583,7 +610,19 @@ impl App {
                 self.ready.insert(id);
                 self.status = self.t("status.ready");
             }
+            Event::Updated(m) => {
+                if let Some(row) = self
+                    .messages
+                    .iter_mut()
+                    .find(|row| row.id == m.id && row.peer == m.peer)
+                {
+                    *row = m;
+                }
+            }
             Event::Message(m) => {
+                if self.viewing_history {
+                    return Ok(());
+                }
                 if self.scroll > 0 && self.current().as_ref() == Some(&m.peer) {
                     let width = self.last_message_width.max(1) as usize;
                     let rows = safe(&m.body)
@@ -1048,15 +1087,55 @@ impl App {
                         ),
                         muted,
                     ));
-                    for line in safe(&m.body).split('\n') {
-                        lines.push(Line::styled(line.to_string(), base));
+                    lines.push(Line::styled(
+                        format!(
+                            "{}{}",
+                            m.id,
+                            m.reference
+                                .as_ref()
+                                .map(|id| format!(" ↩ {id}"))
+                                .unwrap_or_default()
+                        ),
+                        muted,
+                    ));
+                    let width = chatrows[1].width.saturating_sub(2).max(1) as usize;
+                    let expanded = self.expanded.as_ref() == Some(&m.id);
+                    let mut rows = 0;
+                    'body: for line in safe(&m.body).split('\n') {
+                        let mut row = String::new();
+                        let mut used = 0;
+                        for g in line.graphemes(true) {
+                            let n = g.width();
+                            if used + n > width && used > 0 {
+                                lines.push(Line::styled(row, base));
+                                rows += 1;
+                                row = String::new();
+                                used = 0;
+                            }
+                            if rows >= 10 && !expanded {
+                                lines.push(Line::styled(format!("… :expand {}", m.id), muted));
+                                break 'body;
+                            }
+                            row.push_str(g);
+                            used += n;
+                        }
+                        if rows >= 10 && !expanded {
+                            lines.push(Line::styled(format!("… :expand {}", m.id), muted));
+                            break;
+                        }
+                        lines.push(Line::styled(row, base));
+                        rows += 1;
+                    }
+                    let badges = m.badges();
+                    if !badges.is_empty() {
+                        lines.push(Line::styled(badges, base.bold()));
                     }
                     lines.push(Line::raw(""));
                 }
                 for s in self
                     .files
                     .values()
-                    .filter(|s| Some(&s.peer) == selected.as_ref())
+                    .filter(|s| !self.viewing_history && Some(&s.peer) == selected.as_ref())
                 {
                     lines.push(Line::raw(self.fmt(
                         "file.summary",
@@ -1218,7 +1297,10 @@ impl App {
                         }
                     })
                     .unwrap_or_else(|| self.t("qr.none")),
-                _ => self.fmt("help.body", &[("commands", &self.shortcuts())]),
+                _ => format!(
+                    "{}\n:reply ID TEXT · :react ID 👍 · :jump ID · :expand ID · :older · :latest · :share PATH",
+                    self.fmt("help.body", &[("commands", &self.shortcuts())])
+                ),
             };
             f.render_widget(
                 Paragraph::new(safe(&body))
@@ -1590,6 +1672,8 @@ pub fn run(
         ),
         search: String::new(),
         messages,
+        viewing_history: false,
+        expanded: None,
         history_before: None,
         files,
         rates: HashMap::new(),
@@ -2075,8 +2159,12 @@ mod render_tests {
             chat_draft: None,
             status: "你好".into(),
             search: String::new(),
+            viewing_history: false,
+            expanded: None,
             history_before: None,
             messages: vec![Message {
+                reference: None,
+                reactions: Default::default(),
                 id: uuid::Uuid::new_v4().to_string(),
                 peer: peer.id.clone(),
                 outgoing: false,

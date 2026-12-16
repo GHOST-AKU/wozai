@@ -67,4 +67,11 @@
     <string name="next_delete_message">删除消息</string>
     <string name="next_delete_message_local">仅从此设备的聊天中移除这条消息。</string>
     <string name="next_notification_conversations">%1$d 个会话有新消息</string>
+    <string name="next_expand">展开全文</string>
+    <string name="next_collapse">收起</string>
+    <string name="next_older">加载更早的消息</string>
+    <string name="next_missing_original">原消息不可用</string>
+    <string name="next_share_chat">分享到聊天</string>
+    <string name="next_review_shared">检查附件</string>
+    <string name="next_share_invalid">分享内容无效或无法访问</string>
 </resources>

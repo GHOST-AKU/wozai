@@ -15,6 +15,8 @@ data class NextState(
     val trusted: List<ChatStore.TrustedDevice> = emptyList(),
     val peers: List<Peer> = emptyList(),
     val messages: List<ChatStore.Message> = emptyList(),
+    val hasOlder: Boolean = false,
+    val loadingHistory: Boolean = false,
     val selectedId: String? = null,
     val selectedName: String = "",
     val connectedId: String? = null,

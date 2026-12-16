@@ -9,6 +9,8 @@ import android.os.PersistableBundle
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -82,8 +84,12 @@ internal fun TextMessageActions(body: String, shape: Shape, modifier: Modifier =
             options.emojiReply?.let { respond ->
                 Row(Modifier.widthIn(max = 288.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    for (emoji in listOf("❤️", "👍", "😂", "😮", "😢", "🙏")) {
-                        IconButton(onClick = { menu = false; respond(emoji) }) {
+                    for (emoji in quickEmoji) {
+                        IconToggleButton(checked = options.selectedEmoji == emoji, onCheckedChange = {
+                            menu = false
+                            respond(emoji)
+                        }, colors = IconButtonDefaults.iconToggleButtonColors(
+                            checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer)) {
                             Text(emoji, style = MaterialTheme.typography.titleLarge)
                         }
                     }
@@ -127,6 +133,8 @@ internal data class TextMessageOptions(
     val reply: (() -> Unit)? = null,
     val forward: (() -> Unit)? = null,
     val delete: (() -> Unit)? = null,
+    val jump: (() -> Unit)? = null,
+    val selectedEmoji: String? = null,
     val emojiReply: ((String) -> Unit)? = null,
 )
 
@@ -148,16 +156,31 @@ internal fun quotePreview(text: String): String {
 internal fun quotedText(quote: String?, text: String): String =
     if (quote.isNullOrBlank()) text else "> $quote\n\n$text"
 
+private val meshReplySuffix = Regex(""" 〔↩1m:([0-9a-f]{64})〕$""")
+internal fun meshReplyId(header: String) = meshReplySuffix.find(header)?.groupValues?.get(1)
+internal fun meshReplyLabel(header: String) = meshReplySuffix.replace(header, "")
+
 @Composable
-internal fun QuotedMessageText(body: String, modifier: Modifier = Modifier) {
+internal fun QuotedMessageText(body: String, modifier: Modifier = Modifier,
+                               jump: (() -> Unit)? = null, mesh: Boolean = false, onFold: (Boolean) -> Unit = {}) {
     val quoted = remember(body) { splitQuote(body) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        if (quoted != null) Surface(shape = RoundedCornerShape(6.dp),
+        if (quoted != null) Surface(modifier = if (jump != null) Modifier.clickable(onClick = jump) else Modifier,
+            shape = RoundedCornerShape(6.dp),
             color = LocalContentColor.current.copy(alpha = .08f)) {
-            Text(quoted.first, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            Text(if (mesh) meshReplyLabel(quoted.first) else quoted.first, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Text(quoted?.second ?: body, style = MaterialTheme.typography.bodyLarge)
+        var expanded by rememberSaveable(body) { mutableStateOf(false) }
+        var overflow by remember(body) { mutableStateOf(false) }
+        val folded = overflow && !expanded
+        LaunchedEffect(folded) { onFold(folded) }
+        Text(quoted?.second ?: body, style = MaterialTheme.typography.bodyLarge,
+            maxLines = if (expanded) Int.MAX_VALUE else 10, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow })
+        if (overflow || expanded) TextButton(onClick = { expanded = !expanded }) {
+            Text(stringResource(if (expanded) R.string.next_collapse else R.string.next_expand))
+        }
     }
 }
 
@@ -176,8 +199,9 @@ internal fun ReplyPreview(quote: String, onCancel: () -> Unit) {
 
 @Composable
 internal fun ForwardTextDialog(conversations: List<dev.ghost.nearbyim.ChatStore.Conversation>,
-                               onDismiss: () -> Unit, onSelect: (dev.ghost.nearbyim.ChatStore.Conversation) -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.next_forward_message)) },
+                               onDismiss: () -> Unit, title: String = stringResource(R.string.next_forward_message),
+                               onSelect: (dev.ghost.nearbyim.ChatStore.Conversation) -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
         text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                 if (conversations.isEmpty()) Text(t("emptyChat"))

@@ -20,6 +20,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.ghost.nearbyim.*
 import dev.ghost.nearbyim.R
@@ -60,6 +62,12 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
                 R.drawable.outline_wifi_tethering_24) { host.openNotificationSettings(MessageNotifications.NEARBY_CHANNEL) }
             ListItem(headlineContent = { Text(t("readReceipts")) }, supportingContent = { Text(t("readReceiptsSummary")) },
                 trailingContent = { Switch(state.readReceipts, host::setReadReceipts, enabled = state.ready) })
+            var savePhotos by remember(host) { mutableStateOf(host.automaticPhotos()) }
+            ListItem(headlineContent = { Text(t("galleryAutoSave")) }, trailingContent = {
+                Switch(savePhotos == true, { enabled ->
+                    if (host.setAutomaticPhotos(enabled)) savePhotos = enabled
+                }, enabled = savePhotos != null, modifier = Modifier.semantics { contentDescription = host.text("galleryAutoSave") })
+            })
             SettingRow(t("receiveFolder"), state.receiveFolder, R.drawable.outline_file_download_24) { dialog = "folder" }
             SettingRow(t("appPermissions"), t("permissionsSummary"), R.drawable.outline_front_hand_24, host::openAppSettings)
             SectionLabel(t("trustedDevices"))

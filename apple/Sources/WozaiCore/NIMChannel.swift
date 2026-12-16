@@ -24,6 +24,8 @@ public actor NIMChannel {
     private var readEnabled = true
     var readReceiptsActive: Bool { readCapability?.active == true && !ended }
 
+    var acceptsEvents: Bool { textCapability?.acceptsEvents == true }
+    var sendsEvents: Bool { textCapability?.sendsEvents == true }
     public var textLimit: Int { textCapability?.outgoing ?? TextLimits.legacy }
     public private(set) var connectionGeneration: String?
 
@@ -150,7 +152,10 @@ public actor NIMChannel {
     }
 
     func startTextNegotiation() async throws {
-        if let request = textCapability?.start() { try await send(NIMFrame(type: .pong, timestamp: request)) }
+        if let request = textCapability?.start(), let offer = textCapability?.offer {
+            try await send(NIMFrame(type: .pong, timestamp: offer))
+            try await send(NIMFrame(type: .pong, timestamp: request))
+        }
     }
     func handleTextCapability(_ time: UInt64) async throws -> Int {
         if let response = textCapability?.receive(time) { try await send(NIMFrame(type: .pong, timestamp: response)) }

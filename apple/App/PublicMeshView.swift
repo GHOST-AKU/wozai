@@ -25,13 +25,14 @@ struct PublicMeshView: View {
     #endif
     @State private var options = false
     @State private var reply: String?
+    @State private var replyID = ""
     @State private var deletion: PublicMeshModel.Message?
     @State private var messageAction: MessageAction?
     @State private var nearBottom = true
     @State private var userScrolling = false
     @State private var hasUnreadTail = false
 
-    private var composed: String { QuotedText.compose(model.draft, replyingTo: reply) }
+    private var composed: String { QuotedText.compose(model.draft, replyingTo: reply.map { "\($0) 〔↩1m:\(replyID)〕" }) }
     @State private var exporting = false
     @State private var report = MeshReport(text: "")
     @State private var exportFailed = false
@@ -239,7 +240,7 @@ struct PublicMeshView: View {
                         if index == 0 || !Calendar.current.isDate(messages[index - 1].time, inSameDayAs: message.time) {
                             MessageDayLabel(date: message.time)
                         }
-                        publicMessage(message)
+                        publicMessage(message, proxy: proxy).id(message.id)
                     }
                     Color.clear.frame(height: 1).id("nearby-tail")
                         .onGeometryChange(for: Bool.self) { geometry in
@@ -274,7 +275,7 @@ struct PublicMeshView: View {
         }
     }
 
-    private func publicMessage(_ message: PublicMeshModel.Message) -> some View {
+    private func publicMessage(_ message: PublicMeshModel.Message, proxy: ScrollViewProxy) -> some View {
         HStack {
             if message.own { Spacer(minLength: 40) }
             VStack(alignment: .leading, spacing: 3) {
@@ -282,7 +283,9 @@ struct PublicMeshView: View {
                     Text(verbatim: message.author).font(.caption.weight(.semibold)).foregroundStyle(accent)
                         .lineLimit(1)
                 }
-                QuotedMessageBody(bodyText: message.body)
+                QuotedMessageBody(bodyText: message.body, jump: message.replyID.map { target in
+                    { proxy.scrollTo(target, anchor: .center) }
+                })
                 Text(message.time, format: .dateTime.hour().minute())
                     .font(.caption2).foregroundStyle(.secondary)
             }
@@ -291,15 +294,20 @@ struct PublicMeshView: View {
                         in: RoundedRectangle(cornerRadius: 16))
             .modifier(TextMessageMenu(text: message.body, canReply: !model.isSending, canReact: model.running && !model.isSending,
                 reply: { quote in
+                    replyID = message.id
                     reply = quote
                     #if os(iOS)
                     emoji = false; composerFocused = true
                     #endif
                 },
-                react: { quote, emoji in model.send(QuotedText.compose(emoji, replyingTo: quote)) },
+                react: { quote, emoji in
+                    let value = message.reactions["local"] == emoji ? "↩" : emoji
+                    model.send(QuotedText.compose(value, replyingTo: "\(quote) 〔↪1m:\(message.id)〕"))
+                },
                 forward: { messageAction = .forward(message.body) },
                 delete: { deletion = message },
                 select: { messageAction = .select(message.body) }))
+            .modifier(BubbleReactions(values: Array(message.reactions.values), outgoing: message.own))
             .frame(maxWidth: 520, alignment: message.own ? .trailing : .leading)
             if !message.own { Spacer(minLength: 40) }
         }

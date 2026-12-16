@@ -55,7 +55,13 @@ struct RootView: View {
                 }
             } else { ProgressView("Opening NearbyIM…") }
         }
-        .task { await model.bootstrap() }
+        .task { await model.bootstrap(); model.loadShare() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { model.loadShare() }
+        }
+        .sheet(item: Binding(get: { model.shareRecipient == nil ? model.sharedItem : nil }, set: { _ in })) { item in
+            SharedItemPicker(item: item).interactiveDismissDisabled()
+        }
         .onChange(of: model.nickname, initial: true) { _, name in mesh.nickname = name }
         #if os(macOS)
         .sheet(item: $model.consent, onDismiss: { consentPresented = false; model.dismissConsent() }) { peer in

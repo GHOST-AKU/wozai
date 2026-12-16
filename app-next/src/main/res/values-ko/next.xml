@@ -58,4 +58,11 @@
     <string name="next_delete_message">메시지 삭제</string>
     <string name="next_delete_message_local">이 기기의 대화에서만 이 메시지를 삭제합니다.</string>
     <string name="next_notification_conversations">채팅 %1$d개에 새 메시지</string>
+    <string name="next_expand">전체 보기</string>
+    <string name="next_collapse">접기</string>
+    <string name="next_older">이전 메시지 불러오기</string>
+    <string name="next_missing_original">원본 메시지를 찾을 수 없습니다</string>
+    <string name="next_share_chat">채팅으로 공유</string>
+    <string name="next_review_shared">첨부 파일 확인</string>
+    <string name="next_share_invalid">공유한 내용을 열 수 없습니다</string>
 </resources>

@@ -111,7 +111,16 @@ enum Action {
         action: Option<ChatsAction>,
     },
     /// Send and wait for a durable saved receipt, not a read receipt.
+    #[command(visible_alias = "share")]
     Send {
+        #[arg(long)]
+        preview: bool,
+        /// Quote a message in this conversation.
+        #[arg(long,conflicts_with_all=["react","file"])]
+        reply_to: Option<String>,
+        /// React to a message with --text (repeat to remove).
+        #[arg(long, conflicts_with = "file")]
+        react: Option<String>,
         peer: Option<String>,
         #[arg(long,required_unless_present_any=["file","stdin"],conflicts_with_all=["file","stdin"])]
         text: Option<String>,
@@ -174,6 +183,10 @@ enum ChatsAction {
         peer: String,
         #[arg(long)]
         before: Option<i64>,
+        #[arg(long, conflicts_with = "before")]
+        at: Option<String>,
+        #[arg(long)]
+        full: bool,
         #[arg(long,default_value_t=500,value_parser=clap::value_parser!(u16).range(1..=500))]
         limit: u16,
     },
@@ -296,6 +309,9 @@ fn sanitize_json(mut value: Value) -> Value {
             }
         }
         Value::Object(o) => {
+            if o.contains_key("revision") && o.contains_key("value") {
+                o.remove("pending");
+            }
             for v in o.values_mut() {
                 *v = sanitize_json(std::mem::take(v));
             }
@@ -388,7 +404,14 @@ fn run(mut cli: Cli) -> Result<()> {
         ));
     }
     if let Some(Action::Send {
-        text, stdin, file, ..
+        text,
+        stdin,
+        file,
+        preview,
+        peer,
+        react,
+        reply_to,
+        ..
     }) = &mut cli.command
     {
         if *stdin {
@@ -411,6 +434,31 @@ fn run(mut cli: Cli) -> Result<()> {
             if !m.is_file() || m.len() > wire::MAX_FILE {
                 return Err(fail(2, "source must be a regular file of at most 10 GiB"));
             }
+        }
+        if let Some(id) = react.as_ref().or(reply_to.as_ref()) {
+            if !wire::uuid(id, false) {
+                return Err(fail(2, "invalid message ID"));
+            }
+            if react.is_some() && !wire::REACTIONS.contains(&text.as_deref().unwrap_or("").trim()) {
+                return Err(fail(2, "choose ❤️ 👍 😂 😮 😢 🙏"));
+            }
+        }
+        if *preview {
+            let target = peer
+                .as_deref()
+                .or(cli.address.as_deref())
+                .ok_or_else(|| fail(2, "specify a peer or --address HOST:PORT"))?;
+            let body = text.clone().unwrap_or_else(|| {
+                file.iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+            return emit(
+                json!({"status":"preview","target":target,"text":text,"files":file,"react":react,"reply_to":reply_to}),
+                cli.json,
+                format!("→ {target}\n{body}"),
+            );
         }
     }
     let path = cli.profile.clone().unwrap_or_else(i18n::default_profile);
@@ -583,11 +631,19 @@ fn run(mut cli: Cli) -> Result<()> {
             if let Some(ChatsAction::Show {
                 peer,
                 before,
+                at,
+                full,
                 limit,
             }) = action
             {
-                let (messages, next_before, has_more) =
-                    p.history_page(Some(peer), *before, *limit as usize)?;
+                let (messages, next_before, has_more) = p.history_page(
+                    Some(peer),
+                    at.as_ref()
+                        .map(|id| p.anchor(peer, id))
+                        .transpose()?
+                        .or(*before),
+                    *limit as usize,
+                )?;
                 return emit(
                     json!({"status":"ok","peer_id":peer,"messages":messages,"next_before":next_before,"has_more":has_more}),
                     cli.json,
@@ -603,7 +659,27 @@ fn run(mut cli: Cli) -> Result<()> {
                                     "chat.peer"
                                 }),
                                 i18n::current_state(&m.state),
-                                m.body
+                                format_args!(
+                                    "{}{}{}\n{}",
+                                    m.id,
+                                    m.badges(),
+                                    m.reference
+                                        .as_ref()
+                                        .map(|id| format!(" ↩ {id}"))
+                                        .unwrap_or_default(),
+                                    if !full && m.body.split('\n').count() > 10 {
+                                        format!(
+                                            "{}\n… (--full)",
+                                            m.body
+                                                .split('\n')
+                                                .take(10)
+                                                .collect::<Vec<_>>()
+                                                .join("\n")
+                                        )
+                                    } else {
+                                        m.body.clone()
+                                    }
+                                )
                             )
                         })
                         .collect::<Vec<_>>()
@@ -1044,7 +1120,22 @@ fn foreground(
                 let tx = connections.get(id).context("not connected")?;
                 let command = if line == "/quit" {
                     Command::Close
-                } else if let Some(p) = line.strip_prefix("/file ") {
+                } else if let Some(arg) = line
+                    .strip_prefix("/reply ")
+                    .or_else(|| line.strip_prefix("/react "))
+                {
+                    let (id, value) = arg
+                        .split_once(' ')
+                        .context("reply ID TEXT | react ID ❤️ 👍 😂 😮 😢 🙏")?;
+                    if line.starts_with("/react ") {
+                        Command::React(id.into(), value.into())
+                    } else {
+                        Command::Reply(id.into(), value.into())
+                    }
+                } else if let Some(p) = line
+                    .strip_prefix("/file ")
+                    .or_else(|| line.strip_prefix("/share "))
+                {
                     Command::File(p.into())
                 } else if let Some(p) = line.strip_prefix("/pause ") {
                     Command::Pause(p.into())
@@ -1149,9 +1240,21 @@ fn foreground(
                 if selected.as_ref() == Some(&id) && !submitted {
                     let tx = &connections[&id];
                     match cli.command.as_ref().unwrap() {
-                        Action::Send { text, file, .. } => {
+                        Action::Send {
+                            text,
+                            file,
+                            reply_to,
+                            react,
+                            ..
+                        } => {
                             tx.try_send(if let Some(t) = text {
-                                Command::Text(t.clone())
+                                if let Some(id) = react {
+                                    Command::React(id.clone(), t.trim().into())
+                                } else if let Some(id) = reply_to {
+                                    Command::Reply(id.clone(), t.clone())
+                                } else {
+                                    Command::Text(t.clone())
+                                }
                             } else {
                                 Command::Files(file.clone())
                             })?;
@@ -1168,14 +1271,20 @@ fn foreground(
                     }
                 }
             }
+            Event::Updated(m) => emit(
+                json!({"status":"reaction","peer_id":m.peer,"message_id":m.id,"reactions":m.reactions}),
+                cli.json,
+                format!("{} 📌{}", m.id, m.badges()),
+            )?,
             Event::Message(m) => {
                 emit(
-                    json!({"status":if m.outgoing{"sending"}else{"received"},"message_id":m.id,"peer_id":m.peer}),
+                    json!({"status":if m.outgoing{"sending"}else{"received"},"message_id":m.id,"peer_id":m.peer,"reference":m.reference}),
                     cli.json,
                     format!(
-                        "{} [{}] {}",
+                        "{} [{}] {} {}",
                         i18n::current_text(if m.outgoing { "chat.you" } else { "chat.peer" }),
                         i18n::current_state(&m.state),
+                        m.id,
                         m.body
                     ),
                 )?;

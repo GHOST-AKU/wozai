@@ -59,12 +59,26 @@ public final class ProtocolV4 {
         if(!TextLimits.validLimit(textLimit))throw new IOException("Invalid text capacity");
         if(bytes==null||bytes.length<22||bytes.length>MAX_PLAINTEXT_BYTES)throw new IOException("Invalid NIM4 plaintext size");
         DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes));if(in.readInt()!=MAGIC||in.readUnsignedByte()!=4)throw new IOException("Unsupported NIM4 plaintext");
-        int type=in.readUnsignedByte();long timestamp=in.readLong();String id=text(in,64),body=text(in,type==Frame.TEXT?textLimit:Protocol.MAX_TEXT_BYTES);byte[] data=new byte[0];
+        int type=in.readUnsignedByte();long timestamp=in.readLong();String id=text(in,64),body=text(in,type==Frame.REPLY_V1 ? textLimit + 37 : type==Frame.TEXT?textLimit:Protocol.MAX_TEXT_BYTES);byte[] data=new byte[0];
         if(type==Frame.ATTACHMENT_V2||type==Frame.AVATAR||type==Frame.FILE_ROUTE||type==Frame.FILE_LINK||type==Frame.READ_RECEIPT){int size=in.readInt();int maximum=type==Frame.READ_RECEIPT?ReadReceiptPacket.MAX_BYTES:type==Frame.FILE_LINK?FileLinkCodec.MAX_PACKET_BYTES:type==Frame.AVATAR?AvatarCodec.MAX_PACKET_BYTES:type==Frame.FILE_ROUTE?FileRouteCodec.MAX_PACKET_BYTES:TransferCodec.MAX_PACKET_BYTES;if(size<0||size>maximum||size>in.available())throw new IOException("Invalid binary packet size");data=new byte[size];in.readFully(data);}
         if(in.available()!=0)throw new IOException("Trailing NIM4 plaintext");Frame frame=new Frame(type,id,body,timestamp,0,data);validate(frame,textLimit);return frame;
     }
     private static void validate(Frame frame,int textLimit)throws IOException {
         if(frame==null||frame.id==null||frame.body==null||frame.data==null||frame.timestamp<0||frame.offset!=0)throw new IOException("Invalid NIM4 frame");
+        if (frame.type == Frame.REPLY_V1 || frame.type == Frame.REACTION_V1) {
+            // Direction is relative to the authenticated author, never a supplied peer identity.
+            if (frame.data.length != 0 || frame.body.length() < 37 || "sp".indexOf(frame.body.charAt(0)) < 0)
+                throw new IOException("Invalid message reference");
+            Protocol.identity(frame.id);
+            Protocol.identity(frame.body.substring(1, 37));
+            String value = frame.body.substring(37);
+            if (frame.type == Frame.REPLY_V1) {
+                Protocol.validate(new Frame(Frame.TEXT, frame.id, value, frame.timestamp), textLimit);
+            } else if (frame.timestamp == 0 || !java.util.List.of("", "❤️", "👍", "😂", "😮", "😢", "🙏").contains(value)) {
+                throw new IOException("Invalid reaction");
+            }
+            return;
+        }
         if(frame.type==Frame.ATTACHMENT_V2||frame.type==Frame.AVATAR||frame.type==Frame.FILE_ROUTE||frame.type==Frame.FILE_LINK||frame.type==Frame.READ_RECEIPT) {
             int maximum=frame.type==Frame.READ_RECEIPT?ReadReceiptPacket.MAX_BYTES:frame.type==Frame.FILE_LINK?FileLinkCodec.MAX_PACKET_BYTES:frame.type==Frame.AVATAR?AvatarCodec.MAX_PACKET_BYTES:frame.type==Frame.FILE_ROUTE?FileRouteCodec.MAX_PACKET_BYTES:TransferCodec.MAX_PACKET_BYTES;
             if(!frame.id.isEmpty()||!frame.body.isEmpty()||frame.timestamp!=0||frame.data.length>maximum)throw new IOException("Invalid binary frame metadata");

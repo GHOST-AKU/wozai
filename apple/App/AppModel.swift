@@ -20,7 +20,60 @@ final class AppModel {
         let root: Data
         let body: String
         let draft: String
+        let replyRow: String
         let deadline: ContinuousClock.Instant
+    }
+
+    var sharedItem: SharedItem?
+    var shareRecipient: Conversation?
+
+    func loadShare() {
+        guard initialized, sharedItem == nil else { return }
+        do { sharedItem = try SharedItem.next() } catch { show(error) }
+    }
+
+    private(set) var submittingShare = false
+
+    func cancelShare() {
+        guard let item = sharedItem, !submittingShare else { return }
+        do {
+            for file in item.files { try FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+            try FileManager.default.removeItem(at: item.marker)
+            item.removeIfEmpty()
+            sharedItem = nil
+            shareRecipient = nil
+            loadShare()
+        } catch { show(error) }
+    }
+
+    func submitShare(_ item: SharedItem, to recipient: Conversation, generation: UUID) async {
+        guard !submittingShare, sharedItem?.id == item.id, shareRecipient?.id == recipient.id,
+              token == generation, activePeer?.id == recipient.id, activePeer?.root == recipient.root,
+              connectionState == .connected, let session else { return }
+        submittingShare = true
+        fileSubmissionCount += 1
+        defer { submittingShare = false; fileSubmissionCount -= 1; scheduleAutomaticConnection() }
+        do {
+            if !item.text.isEmpty {
+                try await session.sendText(item.text)
+                try Data().write(to: item.marker, options: .atomic)
+            }
+            for url in item.files {
+                guard token == generation, connectionState == .connected else { throw WozaiError.closed }
+                let type = try url.resourceValues(forKeys: [.contentTypeKey]).contentType
+                _ = try await session.sendFile(url, mime: type?.preferredMIMEType ?? "application/octet-stream")
+                // Keep queued sources available for resume but never submit them twice.
+                try Data().write(to: url.deletingLastPathComponent().appendingPathComponent(".queued"), options: .atomic)
+            }
+            try FileManager.default.removeItem(at: item.marker)
+            item.removeIfEmpty()
+            sharedItem = nil
+            shareRecipient = nil
+            loadShare()
+        } catch {
+            if let remaining = try? SharedItem.read(item.id) { sharedItem = remaining }
+            show(error)
+        }
     }
 
     var initialized = false
@@ -266,6 +319,7 @@ final class AppModel {
             #endif
         case .attachmentOffer(let info): fileConsent.replace(info)
         case .transfer(let record):
+            SharedItem.releaseSource(record)
             if connectionPath.kind != .unavailable { transferPaths[record.key] = connectionPath }
             transfers[record.key] = record
             scheduleAutomaticConnection()
@@ -500,10 +554,10 @@ final class AppModel {
 
     func hasDeferredSend(to peerID: String) -> Bool { deferredText?.peerID == peerID }
 
-    func queueText(_ body: String, draft: String, to contact: Conversation) {
+    func queueText(_ body: String, draft: String, to contact: Conversation, replyRow: String = "") {
         guard foreground, viewedConversation?.id == contact.id, hasAutomaticRoute(contact), deferredText == nil,
               TextLimits.canSend(body, limit: TextLimits.legacy) else { return }
-        let request = DeferredText(peerID: contact.id, root: contact.root, body: body, draft: draft,
+        let request = DeferredText(peerID: contact.id, root: contact.root, body: body, draft: draft, replyRow: replyRow,
                                    deadline: ContinuousClock.now.advanced(by: .seconds(60)))
         deferredText = request
         deferredExpiry = Task { [weak self] in
@@ -524,7 +578,7 @@ final class AppModel {
               peer.id == request.peerID, peer.root == request.root, request.deadline > .now,
               draftState(peerID: peer.id).text == request.draft else { return }
         cancelDeferred()
-        if await send(request.body, peerID: peer.id), draftState(peerID: peer.id).text == request.draft {
+        if await send(request.body, peerID: peer.id, replyRow: request.replyRow), draftState(peerID: peer.id).text == request.draft {
             saveDraft(peerID: peer.id, text: "")
             lastDeferredSend = ConversationOpening(peerID: peer.id, generation: UUID())
         }
@@ -668,9 +722,20 @@ final class AppModel {
         return flush
     }
 
-    func send(_ text: String, peerID: String) async -> Bool {
+    func anchor(peerID: String, row: String) async -> MessageCursor? {
+        do { return try await store?.anchor(peerID: peerID, row: row) }
+        catch { show(error); return nil }
+    }
+
+    func react(_ message: ChatMessage, emoji: String, quote: String) async {
+        guard connectionState == .connected, activePeer?.id == message.peerID, let session else { return }
+        do { try await session.react(to: message, emoji: emoji, fallback: QuotedText.compose(emoji, replyingTo: quote)) }
+        catch { show(error) }
+    }
+
+    func send(_ text: String, peerID: String, replyRow: String = "") async -> Bool {
         guard connectionState == .connected, activePeer?.id == peerID, let session else { return false }
-        do { try await session.sendText(text); return true } catch { show(error); return false }
+        do { try await session.sendText(text, replyRow: replyRow); return true } catch { show(error); return false }
     }
 
     #if os(iOS)
@@ -771,4 +836,79 @@ final class AppModel {
     }
 
     func show(_ error: Error) { notice = Notice(message: error.localizedDescription) }
+}
+
+enum QuotedText {
+    static func split(_ text: String) -> (quote: String, body: String)? {
+        guard text.hasPrefix("> "), let separator = text.range(of: "\n\n"),
+              separator.upperBound < text.endIndex else { return nil }
+        let line = text[..<separator.lowerBound]
+        guard (3...242).contains(line.utf16.count), !line.contains(where: \.isNewline) else { return nil }
+        return (String(line.dropFirst(2)), String(text[separator.upperBound...]))
+    }
+
+    static func preview(_ text: String) -> String {
+        let source = split(text)?.body ?? text
+        let line = source.split(whereSeparator: \.isNewline)
+            .lazy.map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+        let prefix = line.unicodeScalars.prefix(64)
+        return String(prefix) + (prefix.count < line.unicodeScalars.count ? "…" : "")
+    }
+
+    static func compose(_ text: String, replyingTo quote: String?) -> String {
+        guard let quote, !quote.isEmpty else { return text }
+        return "> \(quote)\n\n\(text)"
+    }
+}
+
+// Only the share extension writes here. A marker is published after the copies finish.
+struct SharedItem: Identifiable {
+    let id: URL
+    let text: String
+    let files: [URL]
+    var marker: URL { id.appendingPathComponent("ready") }
+
+    static func next() throws -> SharedItem? {
+        let fm = FileManager.default
+        guard let root = fm.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.ghost.wozai.apple") else { return nil }
+        let inbox = root.appendingPathComponent("Inbox")
+        guard fm.fileExists(atPath: inbox.path) else { return nil }
+        let folders = try fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: [.creationDateKey])
+        let ready = folders.filter {
+            UUID(uuidString: $0.lastPathComponent) != nil && fm.fileExists(atPath: $0.appendingPathComponent("ready").path)
+        }
+        guard let folder = ready.min(by: {
+            ((try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast) <
+            ((try? $1.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast)
+        }) else { return nil }
+        return try read(folder)
+    }
+
+    func removeIfEmpty() {
+        let fm = FileManager.default
+        if (try? fm.contentsOfDirectory(atPath: id.path))?.isEmpty == true { try? fm.removeItem(at: id) }
+    }
+
+    static func releaseSource(_ record: AttachmentRecord) {
+        let fm = FileManager.default
+        guard record.outgoing, ["saved", "canceled"].contains(record.state),
+              let root = fm.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.ghost.wozai.apple") else { return }
+        let directory = record.path.deletingLastPathComponent()
+        let folder = directory.deletingLastPathComponent()
+        guard folder.deletingLastPathComponent().resolvingSymlinksInPath().path == root.appendingPathComponent("Inbox").resolvingSymlinksInPath().path,
+              UUID(uuidString: folder.lastPathComponent) != nil, Int(directory.lastPathComponent) != nil,
+              fm.fileExists(atPath: directory.appendingPathComponent(".queued").path) else { return }
+        try? fm.removeItem(at: directory)
+        SharedItem(id: folder, text: "", files: []).removeIfEmpty()
+    }
+
+    static func read(_ folder: URL) throws -> SharedItem {
+        let fm = FileManager.default
+        let text = try String(contentsOf: folder.appendingPathComponent("ready"), encoding: .utf8)
+        let directories = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { Int($0.lastPathComponent) != nil && !fm.fileExists(atPath: $0.appendingPathComponent(".queued").path) }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        let files = try directories.flatMap { try fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }
+        return SharedItem(id: folder, text: text, files: files)
+    }
 }

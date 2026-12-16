@@ -77,7 +77,7 @@ public final class Protocol {
             default: throw new IOException("Unknown frame type");
         }
     }
-    private static void identity(String id) throws IOException { if (!UUID.matcher(id).matches()) throw new IOException("Invalid identity"); }
+    static void identity(String id) throws IOException { if (!UUID.matcher(id).matches()) throw new IOException("Invalid identity"); }
     private static void empty(String text) throws IOException { if (!text.isEmpty()) throw new IOException("Unexpected payload"); }
     private static byte[] utf8(String text) throws IOException {
         try {
