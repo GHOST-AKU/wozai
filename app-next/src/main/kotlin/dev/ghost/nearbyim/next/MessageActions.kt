@@ -100,6 +100,14 @@ internal fun TextMessageActions(body: String, shape: Shape, modifier: Modifier =
                 menu = false
                 reply()
             } }
+            options.edit?.let { edit -> MessageActionItem(stringResource(R.string.next_edit), R.drawable.outline_description_24) {
+                menu = false
+                edit()
+            } }
+            options.recall?.let { recall -> MessageActionItem(stringResource(R.string.next_recall), R.drawable.outline_delete_24) {
+                menu = false
+                recall()
+            } }
             options.forward?.let { forward -> MessageActionItem(stringResource(R.string.next_forward_message), R.drawable.outline_forward_24) {
                 menu = false
                 forward()
@@ -130,6 +138,8 @@ internal fun TextMessageActions(body: String, shape: Shape, modifier: Modifier =
 }
 
 internal data class TextMessageOptions(
+    val edit: (() -> Unit)? = null,
+    val recall: (() -> Unit)? = null,
     val reply: (() -> Unit)? = null,
     val forward: (() -> Unit)? = null,
     val delete: (() -> Unit)? = null,

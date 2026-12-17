@@ -19,6 +19,8 @@ data class NextState(
     val loadingHistory: Boolean = false,
     val selectedId: String? = null,
     val selectedName: String = "",
+    val connectedPeers: Set<String> = emptySet(),
+    val canMutate: Boolean = false,
     val connectedId: String? = null,
     val connected: Boolean = false,
     val connectedMode: Int? = null,

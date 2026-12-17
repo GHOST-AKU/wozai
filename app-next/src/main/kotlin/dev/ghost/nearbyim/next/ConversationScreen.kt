@@ -98,7 +98,7 @@ internal fun ConversationScreen(
                         }
                         items(rows, key = { it.id }) { conversation ->
                             ConversationRow(conversation, host, currentPane, calendar,
-                                connected = state.connected && state.connectedId == conversation.id,
+                                connected = conversation.id in state.connectedPeers,
                                 onClick = { onSelect(conversation) })
                         }
                     }

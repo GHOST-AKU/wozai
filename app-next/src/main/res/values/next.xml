@@ -74,4 +74,13 @@
     <string name="next_share_chat">分享到聊天</string>
     <string name="next_review_shared">检查附件</string>
     <string name="next_share_invalid">分享内容无效或无法访问</string>
+    <string name="next_edit">编辑消息</string>
+    <string name="next_recall">撤回消息</string>
+    <string name="next_recall_prompt">撤回后，双方聊天中的原文将被移除。已保存的副本和通知仍可能保留。</string>
+    <string name="next_recalled">消息已撤回</string>
+    <string name="next_edited">已编辑</string>
+    <string name="next_queued">待确认</string>
+    <string name="next_transfer_details">传输详情</string>
+    <string name="next_outbound">发送</string>
+    <string name="next_inbound">接收</string>
 </resources>

@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
     internal var accent by mutableStateOf(NextAccent.PURPLE)
         private set
     private var controller by mutableStateOf<ChatController?>(null)
-    internal val chatController: ChatController? get() = controller
+    internal val chatController: ChatController? get() = controller?.focused()
     private var bound = false
     private var resumed = false
     internal var notificationDestination by mutableStateOf<String?>(null)
@@ -451,33 +451,35 @@ class MainActivity : ComponentActivity() {
         val folderName = try { AttachmentLocations.get(this).directory()?.name() ?: text("receiveFolderPrivate") }
             catch (_: Exception) { text("receiveFolderPrivate") }
         val selected = c.selectedId
-        val connectingHere = selected != null && c.connecting && c.connectionPeer() == selected
+        val lane = c.focused()
+        val approval = c.approvalSession()
+        val connectingHere = selected != null && lane.connecting && lane.connectionPeer() == selected
         val reconnectPossible = selected != null && c.rememberedRoot(selected) != null && automaticModes(c, selected).isNotEmpty()
         state = NextState(
             ready = true, nickname = c.nickname,
             conversations = c.conversations.toList(), trusted = c.trustedDevices.toList(), peers = c.peers.values.toList(),
             hasOlder = c.hasOlderMessages, loadingHistory = c.loadingHistory,
             messages = c.messages.toList(), selectedId = c.selectedId, selectedName = c.selectedName ?: "",
-            connectedId = c.connectedPeerId, connected = c.connected, connecting = c.connecting,
-            connectedMode = c.sessionMode.takeIf { c.connected && c.connectedPeerId != null },
-            status = AndroidText.get(this, c.status), error = AndroidText.get(this, c.error),
+            connectedPeers = c.connectedPeers(), canMutate = lane.canMutate(),
+            connectedId = lane.connectedPeerId, connected = lane.connected, connecting = lane.connecting,
+            connectedMode = lane.sessionMode.takeIf { lane.connected && lane.connectedPeerId != null },
+            status = AndroidText.get(this, lane.status), error = AndroidText.get(this, lane.error),
             lanRunning = c.lanRunning, bluetoothRunning = c.bluetoothRunning,
             lanSearching = c.lanSearching, bluetoothSearching = c.bluetoothSearching,
             lanInfo = AndroidText.get(this, c.lanInfo), bluetoothInfo = AndroidText.get(this, c.bluetoothInfo),
-            bluetoothAvailable = c.bluetoothAvailable(), approvalId = c.approvalId, approvalName = c.approvalName ?: "",
-            canSend = c.canSend(), canAttach = c.canSendAttachment(), saving = c.savingMessage,
-            textLimit = if (c.connectedPeerId == selected) c.textLimit() else TextLimits.LEGACY_BYTES,
+            bluetoothAvailable = c.bluetoothAvailable(), approvalId = approval.approvalId, approvalName = approval.approvalName ?: "",
+            canSend = lane.canSend(), canAttach = lane.canSendAttachment(), saving = lane.savingMessage,
+            textLimit = if (lane.connectedPeerId == selected) lane.textLimit() else TextLimits.LEGACY_BYTES,
             openedPrivateChat = c.openedPrivateChat, connectingSelected = connectingHere,
             lanListening = c.lanListening, bluetoothListening = c.bluetoothListening,
-            canConnectOnSend = selected != null && selected == autoLink.peer && !c.savingMessage &&
-                (reconnectPossible || connectingHere && c.privateProof(selected) != null),
+            canConnectOnSend = selected != null && selected == autoLink.peer && !lane.savingMessage &&
+                (c.rememberedRoot(selected) != null || connectingHere && lane.privateProof(selected) != null),
             sendingAfterConnect = queuedText?.peer != null && queuedText?.peer == selected,
-            waitingForIdleSession = reconnectPossible && !connectingHere && c.hasSession() &&
-                c.connectedPeerId != selected && !c.canYieldPrivateSession(),
-            canSwitchPrivateSession = !c.hasSession() && !c.connecting || c.canYieldPrivateSession(),
+            waitingForIdleSession = reconnectPossible && !connectingHere && selected !in c.connectedPeers() && !c.canAddSession(),
+            canSwitchPrivateSession = c.canAddSession(),
             privateRetryPaused = autoLink.paused || autoLink.exhausted,
             draft = draft, draftLoading = draftLoading, notice = notice, readReceipts = c.readReceiptsEnabled(),
-            encrypted = c.endToEndEncrypted(c.selectedId), verification = c.verification(c.selectedId),
+            encrypted = lane.endToEndEncrypted(selected), verification = lane.verification(selected),
             identityBusy = identityRequest != null || identityWorking,
             receiveFolder = folderName, revision = ++revision,
         )
@@ -512,7 +514,7 @@ class MainActivity : ComponentActivity() {
     }
     fun retryDraft() { loadDraft(draftPeer); refresh() }
     fun sendText(quote: String? = null, reference: String? = null): Boolean {
-        val c = controller ?: return false
+        val c = chatController ?: return false
         val peer = c.selectedId ?: return false
         if (!draftSelectionCurrent(state.selectedId, draftPeer, peer, draftLoading) || queuedText != null) return false
         val body = quotedText(quote, draft)
@@ -521,10 +523,14 @@ class MainActivity : ComponentActivity() {
         if (!resumed || autoLink.peer != peer || !state.canConnectOnSend ||
             !TextLimits.canSend(body, TextLimits.LEGACY_BYTES)) return false
         val savedRoot = c.rememberedRoot(peer)
+        if (savedRoot != null) {
+            autoLink.requestNow(SystemClock.uptimeMillis())
+            return c.queueOffline(peer, body, draft, reference)
+        }
         val proof = c.privateProof(peer)
-        val root = savedRoot ?: proof?.root() ?: return false
+        val root = proof?.root() ?: return false
         val now = SystemClock.uptimeMillis()
-        queuedText = ConnectAndSend(peer, root, proof?.generation().takeIf { savedRoot == null }, draft, now + 60_000, body, reference)
+        queuedText = ConnectAndSend(peer, root, proof.generation(), draft, now + 60_000, body, reference)
         if (!c.connecting) autoLink.requestNow(now)
         refresh()
         return true
@@ -532,7 +538,7 @@ class MainActivity : ComponentActivity() {
 
     internal fun sendEmojiReply(peer: String, message: ChatStore.Message, emoji: String) {
         val fallback = quotedText(quotePreview(message.text), emoji)
-        if (controller?.react(peer, message.id, message.outgoing, emoji, fallback) != true) showNotice(text("notConnected"))
+        if (chatController?.react(peer, message.id, message.outgoing, emoji, fallback) != true) showNotice(text("notConnected"))
     }
 
     internal fun deleteText(peer: String, message: ChatStore.Message) {
@@ -589,26 +595,27 @@ class MainActivity : ComponentActivity() {
         main.removeCallbacks(privateWork)
         val peer = autoLink.peer ?: return
         if (!resumed || c.selectedId != peer) return
+        val lane = c.focused()
         val now = SystemClock.uptimeMillis()
         val modes = automaticModes(c, peer)
         autoLink.observeRoutes(modes.toSet(), hasLiveLanEndpoint(c, peer), now)
-        val here = c.connectionPeer() == peer
-        val ready = here && c.connected
+        val here = lane.connectionPeer() == peer
+        val ready = here && lane.connected
         autoLink.observeReady(ready, now)
-        if (here && (c.connecting || ready)) {
+        if (here && (lane.connecting || ready)) {
             observedPrivatePeer = peer
-            observedPrivateStatus = c.status.key
-        } else if (observedPrivatePeer == peer && !c.connecting) {
+            observedPrivateStatus = lane.status.key
+        } else if (observedPrivatePeer == peer && !lane.connecting) {
             // Older receivers can reject by closing while we wait for their approval.
-            if (stopsAutomaticReconnect(c.status.key, c.error.key) ||
-                (c.status.key == "disconnected" && observedPrivateStatus == "waitingPeerConsent")) autoLink.pause()
+            if (stopsAutomaticReconnect(lane.status.key, lane.error.key) ||
+                (lane.status.key == "disconnected" && observedPrivateStatus == "waitingPeerConsent")) autoLink.pause()
             observedPrivatePeer = null
             observedPrivateStatus = ""
         }
 
         val request = queuedText
         var whenToRun = request?.let {
-            if (!stillPending(c, it, now) || autoLink.paused || c.canSend()) now else it.expiresAt
+            if (!stillPending(lane, it, now) || autoLink.paused || lane.canSend()) now else it.expiresAt
         } ?: Long.MAX_VALUE
         if (!ready && !autoLink.paused && !autoLink.exhausted && pending == null &&
             modes.any { c.canReconnectAutomatically(peer, it) }) {
@@ -621,19 +628,20 @@ class MainActivity : ComponentActivity() {
         val c = controller ?: return
         val peer = autoLink.peer ?: return
         if (!resumed || c.selectedId != peer) return
+        val lane = c.focused()
         val now = SystemClock.uptimeMillis()
         val request = queuedText
         if (request != null) {
-            if (!stillPending(c, request, now) || autoLink.paused) {
+            if (!stillPending(lane, request, now) || autoLink.paused) {
                 queuedText = null
                 if (draft == request.body && draftPeer == request.peer)
                     showNotice(getString(R.string.next_private_draft_kept))
                 refresh()
-            } else if (c.canSend()) {
+            } else if (lane.canSend()) {
                 queuedText = null
-                val proof = c.privateProof(peer)
-                if (request.matches(proof?.root(), proof?.generation()) && TextLimits.canSend(request.wireBody, c.textLimit()))
-                    c.sendReply(request.wireBody, request.body, request.reference)
+                val proof = lane.privateProof(peer)
+                if (request.matches(proof?.root(), proof?.generation()) && TextLimits.canSend(request.wireBody, lane.textLimit()))
+                    lane.sendReply(request.wireBody, request.body, request.reference)
                 else showNotice(getString(R.string.next_private_draft_kept))
                 refresh()
                 return
@@ -692,11 +700,10 @@ class MainActivity : ComponentActivity() {
     }
     internal fun isCurrentPrivateDevice(peer: Peer): Boolean {
         val c = controller ?: return false
-        if (!c.connected) return false
         val id = peer.peerId ?: c.trustedDevices.firstOrNull { peer.bluetoothAddress != null && it.bluetoothAddress == peer.bluetoothAddress }?.id
-        return id != null && id == c.connectedPeerId
+        return id != null && id in c.connectedPeers()
     }
-    fun attachmentRoute(record: AttachmentRecord): String = controller?.let { c ->
+    fun attachmentRoute(record: AttachmentRecord): String = chatController?.let { c ->
         if (c.selectedId != state.selectedId) return@let ""
         c.attachmentRoute(state.selectedId, record).key().takeIf { it.isNotEmpty() }?.let { text(it) }
     } ?: ""
@@ -705,7 +712,7 @@ class MainActivity : ComponentActivity() {
         pendingStage = null
         queuedText = null
         autoLink.pause()
-        controller?.disconnectPrivately()
+        chatController?.disconnectPrivately()
         refresh()
     }
     fun select(conversation: ChatStore.Conversation) {
@@ -775,11 +782,10 @@ class MainActivity : ComponentActivity() {
                     c.requestPrivateChat(action.peer, action.remember)
                     return
                 }
-                if (!c.canYieldPrivateSession()) {
+                if (!c.canAddSession()) {
                     showNotice(getString(R.string.next_private_request_busy))
                     return
                 }
-                c.disconnectPrivately()
             }
             ensureListening(c, action.mode)
             when (action.kind) {
@@ -816,7 +822,7 @@ class MainActivity : ComponentActivity() {
 
     internal fun reviewShare(peer: String) {
         val content = shared ?: return
-        val c = controller ?: return
+        val c = chatController ?: return
         if (content.recipient != peer || selection != null || !c.canSendAttachment()) return
         val identity = c.attachmentSelectionSession(peer) ?: return
         selection = AttachmentSelectionSession(peer, c.attachmentSessionToken(), identity)
@@ -832,7 +838,7 @@ class MainActivity : ComponentActivity() {
     }
 
     fun pickAttachments(photos: Boolean) {
-        val c = controller ?: return
+        val c = chatController ?: return
         val peer = c.selectedId ?: return
         if (!draftSelectionCurrent(state.selectedId, draftPeer, peer, draftLoading) || routePermissionPending) return
         val identity = c.attachmentSelectionSession(peer) ?: return
@@ -844,7 +850,7 @@ class MainActivity : ComponentActivity() {
 
     private fun resumeAttachmentPicker() {
         val photos = pickAfterRoute ?: return
-        if (controller == null || routePermissionPending) return
+        if (chatController == null || routePermissionPending) return
         pickAfterRoute = null
         launchAttachmentPicker(photos)
     }
@@ -871,12 +877,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun selectionCurrent(): Boolean {
-        val c = controller ?: return false
+        val c = chatController ?: return false
         return selection?.accepts(c.selectedId, c.attachmentSessionToken(),
             c.attachmentSelectionSession(c.selectedId), c.canSendAttachment()) == true
     }
     private fun resumeAttachmentResult() {
-        val c = controller ?: return
+        val c = chatController ?: return
         val uris = selectionUris ?: return
         val captured = selection
         selectionUris = null
@@ -915,7 +921,7 @@ class MainActivity : ComponentActivity() {
     }
 
     fun saveToGallery(peer: String, record: AttachmentRecord) {
-        if (galleryRecord != null || controller?.selectedId != peer) return
+        if (galleryRecord != null || chatController?.selectedId != peer) return
         galleryPeer = peer
         galleryRecord = record
         if (needsGalleryPermission()) galleryPermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -926,7 +932,7 @@ class MainActivity : ComponentActivity() {
         checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
 
     private fun resumeGallerySave() {
-        val c = controller ?: return
+        val c = chatController ?: return
         val peer = galleryPeer ?: return
         val record = galleryRecord ?: return
         if (needsGalleryPermission()) return
@@ -940,7 +946,7 @@ class MainActivity : ComponentActivity() {
     }
 
     fun attachmentAction(record: AttachmentRecord, action: String) {
-        val c = controller ?: return
+        val c = chatController ?: return
         val peer = c.selectedId ?: return
         if (state.selectedId != peer) return
         if (action != "retry" && action != "retryBatch" && action != "reselect") {
@@ -979,7 +985,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun retryCurrent(c: ChatController, captured: AttachmentSelectionSession) =
-        !isDestroyed && controller === c && state.selectedId == captured.peer &&
+        !isDestroyed && chatController === c && state.selectedId == captured.peer &&
             captured.accepts(c.selectedId, c.attachmentSessionToken(), c.attachmentSelectionSession(captured.peer), c.canSendAttachment())
 
     private fun retryFeedback(failure: Throwable?) {
@@ -1002,16 +1008,16 @@ class MainActivity : ComponentActivity() {
         .scheme("content").authority("$packageName.attachments").appendPath(peer).appendPath(name).build()
 
     internal fun bindAttachmentThumbnail(peer: String, record: AttachmentRecord, receive: (Bitmap?) -> Unit): AutoCloseable {
-        val c = controller ?: return AutoCloseable {}
+        val c = chatController ?: return AutoCloseable {}
         if (c.selectedId != peer) return AutoCloseable {}
         var canceled = false
         var subscription: AutoCloseable? = null
         val pathLookup = c.attachmentPath(peer, record)
         pathLookup.whenComplete { path, error -> runOnUiThread {
-            if (canceled || isDestroyed || controller !== c || c.selectedId != peer) return@runOnUiThread
+            if (canceled || isDestroyed || chatController !== c || c.selectedId != peer) return@runOnUiThread
             if (error != null || path == null) receive(null)
             else subscription = attachmentThumbnails.value.bind(attachmentUri(peer, path.fileName.toString())) {
-                if (!canceled && !isDestroyed && controller === c && c.selectedId == peer) receive(it)
+                if (!canceled && !isDestroyed && chatController === c && c.selectedId == peer) receive(it)
             }
         } }
         return AutoCloseable {
@@ -1025,11 +1031,11 @@ class MainActivity : ComponentActivity() {
         if (!record.info.isPreviewablePhoto() && !record.info.canOpenExternally()) {
             saveAttachment(record); return
         }
-        val c = controller ?: return
+        val c = chatController ?: return
         val peer = c.selectedId ?: return
         if (state.selectedId != peer) return
         c.attachmentPath(peer, record).whenComplete { path, error -> runOnUiThread {
-            if (isDestroyed || controller !== c || c.selectedId != peer || state.selectedId != peer) return@runOnUiThread
+            if (isDestroyed || chatController !== c || c.selectedId != peer || state.selectedId != peer) return@runOnUiThread
             if (error != null) { showNotice(text("attachmentUnavailable")); return@runOnUiThread }
             val uri = attachmentUri(peer, path.fileName.toString()).buildUpon().appendQueryParameter("name", record.info.name)
                 .appendQueryParameter("mime", record.info.mime).build()
@@ -1044,7 +1050,7 @@ class MainActivity : ComponentActivity() {
         } }
     }
     fun saveAttachment(record: AttachmentRecord) {
-        if (state.selectedId == null || state.selectedId != controller?.selectedId) return
+        if (state.selectedId == null || state.selectedId != chatController?.selectedId) return
         exportPeer = state.selectedId; exportRecord = record
         try {
             export.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).setType(record.info.mime)
@@ -1063,7 +1069,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun resumeExport() {
-        val c = controller ?: return
+        val c = chatController ?: return
         val peer = exportPeer ?: return
         val record = exportRecord ?: return
         val uri = exportUri ?: return
@@ -1074,7 +1080,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     fun copyTransferDiagnostics(snapshot: IdentityVerification?) {
-        val c = controller
+        val c = chatController
         if (c == null) { showNotice(text("notConnected")); return }
         if (snapshot == null || state.selectedId != snapshot.peerId || c.selectedId != snapshot.peerId ||
             !c.verificationCurrent(snapshot)) { showNotice(text("verificationConnectionChanged")); return }
@@ -1085,7 +1091,7 @@ class MainActivity : ComponentActivity() {
     }
     fun verifyIdentity(snapshot: IdentityVerification) = verifyIdentityCode(snapshot, null)
     internal fun copyIdentityCode(snapshot: IdentityVerification) {
-        if (controller?.verificationCurrent(snapshot) != true || controller?.selectedId != snapshot.peerId) {
+        if (chatController?.verificationCurrent(snapshot) != true || chatController?.selectedId != snapshot.peerId) {
             showNotice(text("verificationConnectionChanged"))
             return
         }
@@ -1093,7 +1099,7 @@ class MainActivity : ComponentActivity() {
         showNotice(text("verificationCopyDone"))
     }
     private fun verifyIdentityCode(snapshot: IdentityVerification, code: String?) {
-        val c = controller
+        val c = chatController
         if (c == null || c.selectedId != snapshot.peerId || !c.verificationCurrent(snapshot)) {
             showNotice(text("verificationConnectionChanged")); return
         }
@@ -1104,7 +1110,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun beginIdentity(snapshot: IdentityVerification): Boolean {
         if (identityRequest != null || identityWorking) return false
-        if (controller?.selectedId != snapshot.peerId || controller?.verificationCurrent(snapshot) != true) {
+        if (chatController?.selectedId != snapshot.peerId || chatController?.verificationCurrent(snapshot) != true) {
             showNotice(text("verificationConnectionChanged")); return false
         }
         identityRequest = snapshot
@@ -1128,7 +1134,7 @@ class MainActivity : ComponentActivity() {
         state = state.copy(identityBusy = false)
     }
     private fun resumeIdentityResult() {
-        val c = controller ?: return // Pickers may return before service rebind.
+        val c = chatController ?: return // Pickers may return before service rebind.
         val expected = identityRequest ?: return
         if (identityWorking) return
         if (c.selectedId != expected.peerId || !c.verificationCurrent(expected)) {
@@ -1183,14 +1189,14 @@ class MainActivity : ComponentActivity() {
     }
     fun stopFolder() { try { AttachmentLocations.get(this).stopDirectory(); refresh() } catch (_: Exception) { showNotice(text("receiveFolderUnavailable")) } }
     fun openAvatar() { startActivity(Intent(this, AvatarActivity::class.java)) }
-    fun avatarRoot(peer: String?): String? = if (peer == null) controller?.localAvatarRoot() else controller?.avatarRoot(peer)
+    fun avatarRoot(peer: String?): String? = if (peer == null) chatController?.localAvatarRoot() else chatController?.avatarRoot(peer)
     fun openAppSettings() { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
     fun text(key: String, vararg args: Any): String = AndroidText.get(this, key, *args)
     fun clearNotice() { notice = ""; state = state.copy(notice = "") }
     internal fun showNotice(value: String) { if (!isDestroyed) { notice = value; state = state.copy(notice = value) } }
 
     private fun requestFileRoutePermissions(photos: Boolean): Boolean {
-        val c = controller ?: return false
+        val c = chatController ?: return false
         if (!resumed || !c.canSendAttachment() || !c.directAvailable() || pending != null || routePermissionPending) return false
         val prefs = getSharedPreferences("ui", MODE_PRIVATE)
         if (prefs.getBoolean("fileRoutePermissionsAsked", false)) return false
@@ -1218,7 +1224,7 @@ class MainActivity : ComponentActivity() {
     private val readTick = object : Runnable {
         override fun run() {
             if (!resumed) return
-            val c = controller
+            val c = chatController
             val eligible = hasWindowFocus() && !getSystemService(KeyguardManager::class.java).isKeyguardLocked &&
                 c != null && visiblePeer == c.selectedId && c.canObserveMessages(visiblePeer)
             val ready = visibility.update(visiblePeer, visibleIds, eligible, System.nanoTime())

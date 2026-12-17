@@ -14,6 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +62,28 @@ fun ChatScreen(
     onForward: (ChatStore.Conversation, String) -> Unit = host::forwardText,
 ) {
     val peer = state.selectedId ?: return
+    var changing by remember(peer) { mutableStateOf<ChatStore.Message?>(null) }
+    var recalling by remember(peer) { mutableStateOf(false) }
+    changing?.let { original ->
+        val quote = splitQuote(original.text)
+        var replacement by remember(original.id) { mutableStateOf(quote?.second ?: original.text) }
+        val body = quotedText(quote?.first, replacement)
+        val action = stringResource(if (recalling) R.string.next_recall else R.string.next_edit)
+        AlertDialog(onDismissRequest = { changing = null }, title = { Text(action) },
+            text = {
+                if (recalling) Text(stringResource(R.string.next_recall_prompt))
+                else OutlinedTextField(replacement, { replacement = it }, maxLines = 8,
+                    isError = !TextLimits.canSend(body, state.textLimit))
+            },
+            confirmButton = {
+                TextButton(enabled = state.canMutate && (recalling || replacement.isNotBlank() &&
+                    body != original.text && TextLimits.canSend(body, state.textLimit)), onClick = {
+                    if (host.chatController?.changeText(peer, original.id, if (recalling) null else body) == true)
+                        changing = null
+                }) { Text(action) }
+            },
+            dismissButton = { TextButton(onClick = { changing = null }) { Text(t("cancel")) } })
+    }
     var attachments by remember { mutableStateOf(false) }
     var reply by rememberSaveable(peer) { mutableStateOf<String?>(null) }
     var submittedReply by rememberSaveable(peer) { mutableStateOf<String?>(null) }
@@ -210,7 +234,11 @@ fun ChatScreen(
                                 ChatDayHeading(message.time, day, calendar.today)
                             }
                             val preview = if (message.attachment == null) quotePreview(message.text) else ""
+                            val mutable = state.canMutate && message.outgoing && message.attachment == null &&
+                                !message.queued && !message.recalled && message.state in listOf("delivered", "read")
                             val actions = TextMessageOptions(
+                                edit = if (mutable) ({ recalling = false; changing = message }) else null,
+                                recall = if (mutable) ({ recalling = true; changing = message }) else null,
                                 reply = if (preview.isNotBlank()) ({
                                     reference = (if (message.outgoing) "s" else "p") + message.id
                                     reply = preview
@@ -360,7 +388,9 @@ private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: 
                         color = if (message.outgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = bubble,
                     ) {
-                        if (record == null) TextMessageActions(message.text, shape, options = actions) {
+                        if (message.recalled) Text(stringResource(R.string.next_recalled),
+                            trackBody.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
+                        else if (record == null) TextMessageActions(message.text, shape, options = actions) {
                             QuotedMessageText(message.text, trackBody.padding(horizontal = 16.dp, vertical = 12.dp),
                                 actions.jump) { folded = it }
                         } else Column(Modifier.width(bubbleCap).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -372,7 +402,10 @@ private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: 
                 Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(timestamp, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (message.outgoing && record == null) ReceiptMark(message.state)
+                    if (message.edited && !message.recalled)
+                        Text(stringResource(R.string.next_edited), style = MaterialTheme.typography.labelSmall)
+                    if (message.queued) Text(stringResource(R.string.next_queued), style = MaterialTheme.typography.labelSmall)
+                    else if (message.outgoing && record == null && !message.edited) ReceiptMark(message.state)
                     if (message.outgoing && record?.info?.isPreviewablePhoto() == true && finished) ReceiptMark(message.state)
                 }
             }
@@ -526,11 +559,37 @@ private fun AttachmentActionsMenu(expanded: Boolean, onDismiss: () -> Unit, reco
     val name = AttachmentInfo.displayName(record.info.name)
     val label = stringResource(R.string.next_copy_filename)
     val route = host.attachmentRoute(record)
+    var details by remember(peer, record.info.id) { mutableStateOf(false) }
+    if (details) AlertDialog(onDismissRequest = { details = false },
+        title = { Text(stringResource(R.string.next_transfer_details)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(name, style = MaterialTheme.typography.titleMedium)
+                val direction = stringResource(if (record.outgoing) R.string.next_outbound else R.string.next_inbound)
+                Text("$direction · " + t(record.stateKey()), color = MaterialTheme.colorScheme.primary)
+                LiveTransferMeasurements(record, peer, host.chatController)
+                if (route.isNotBlank()) Text(route)
+                HorizontalDivider()
+                Text(record.info.mime)
+                Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.info.time)))
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Column {
+                        Text("ID  " + record.info.id, style = MaterialTheme.typography.bodySmall)
+                        record.info.hash?.let { Text("SHA-256  $it", style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { details = false }) { Text(stringResource(android.R.string.ok)) } })
     var showLocation by remember(peer, record.info.id) { mutableStateOf(false) }
     if (showLocation) SavedLocationDialog(host, peer, record) { showLocation = false }
     MessageActionMenu(expanded, onDismiss) {
         Text(t(record.stateKey()), Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelMedium)
+        MessageActionItem(stringResource(R.string.next_transfer_details), R.drawable.outline_info_24) {
+            onDismiss()
+            details = true
+        }
         if (complete && record.info.mime.startsWith("image/")) {
             MessageActionItem(t("gallerySave"), R.drawable.outline_photo_24) {
                 onDismiss()

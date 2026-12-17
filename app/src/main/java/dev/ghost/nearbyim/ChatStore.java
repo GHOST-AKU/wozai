@@ -32,6 +32,7 @@ public final class ChatStore extends SQLiteOpenHelper {
     }
     public static final class Message {
         public final AttachmentRecord attachment;
+        public boolean edited, recalled, queued;
         public String replyKey, myReaction, theirReaction;
         private long received, rowId;
         public final String id, text, state;
@@ -48,6 +49,12 @@ public final class ChatStore extends SQLiteOpenHelper {
     public ChatStore(Context context) { super(context, "nearby-im.db", null, StoreSchema.VERSION); attachments=context.getFilesDir().toPath().resolve("attachments"); }
     @Override public void onOpen(SQLiteDatabase db) {
         super.onOpen(db);
+        db.execSQL("CREATE TABLE IF NOT EXISTS outbox(peer TEXT, root TEXT, event TEXT, target TEXT, kind INTEGER, body TEXT, stamp INTEGER, PRIMARY KEY(peer,event))");
+        db.execSQL("CREATE INDEX IF NOT EXISTS outbox_target ON outbox(peer,target)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS revisions(peer TEXT,id TEXT,own INTEGER,version INTEGER,recalled INTEGER,PRIMARY KEY(peer,id,own))");
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS remove_outbox AFTER DELETE ON messages BEGIN " +
+            "DELETE FROM revisions WHERE peer=OLD.peer_id AND id=OLD.id AND own=OLD.outgoing; " +
+            "DELETE FROM outbox WHERE OLD.outgoing=1 AND peer=OLD.peer_id AND target=OLD.id; END");
         // Additive Android-only metadata also works with existing shared schema versions.
         db.execSQL("CREATE TABLE IF NOT EXISTS reply_links(peer TEXT, id TEXT, own INTEGER, target TEXT, target_own INTEGER, PRIMARY KEY(peer,id,own))");
         db.execSQL("CREATE TABLE IF NOT EXISTS reactions(peer TEXT, target TEXT, target_own INTEGER, actor_own INTEGER, version INTEGER, event TEXT, emoji TEXT, pending_root TEXT, PRIMARY KEY(peer,target,target_own,actor_own))");
@@ -72,7 +79,67 @@ public final class ChatStore extends SQLiteOpenHelper {
         db.execSQL(StoreSchema.TOUCH_INSERT, new Object[]{peerId, name});
         db.execSQL(StoreSchema.TOUCH_UPDATE, new Object[]{name, peerId});
     }
+    // Persist the outgoing operation and its visible row in one transaction.
+    boolean enqueue(String peer, String name, String root, Frame frame) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            if (!save(peer, name, frame, true)) return false;
+            String target = frame.mutation() ? frame.body.substring(0,36) : frame.id;
+            db.execSQL("INSERT INTO outbox VALUES(?,?,?,?,?,?,?)",
+                new Object[]{peer,root,frame.id,target,frame.type,frame.body,frame.timestamp});
+            db.setTransactionSuccessful();
+            return true;
+        } finally { db.endTransaction(); }
+    }
+
+    Frame nextQueued(String peer, String root, boolean mutations) {
+        String sql = "SELECT kind,event,body,stamp FROM outbox WHERE peer=? AND root=?" +
+            (mutations ? "" : " AND event=target") + " ORDER BY rowid LIMIT 1";
+        try (Cursor c = getReadableDatabase().rawQuery(sql, new String[]{peer,root})) {
+            return c.moveToFirst() ? new Frame(c.getInt(0),c.getString(1),c.getString(2),c.getLong(3)) : null;
+        }
+    }
+
+    void acknowledge(String peer, String event) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.delete("outbox","peer=? AND event=?",new String[]{peer,event});
+            delivered(peer,event);
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+    }
+
+    private boolean mutate(String peer, Frame frame, boolean outgoing) {
+        String id = frame.body.substring(0,36);
+        boolean recall = frame.type == Frame.RECALL_V1;
+        int own = outgoing ? 1 : 0;
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            String sql = "SELECT r.version,r.recalled,m.state FROM messages m LEFT JOIN revisions r " +
+                "ON r.peer=m.peer_id AND r.id=m.id AND r.own=m.outgoing " +
+                "WHERE m.peer_id=? AND m.id=? AND m.outgoing=? AND m.attachment IS NULL";
+            try (Cursor c = db.rawQuery(sql,new String[]{peer,id,String.valueOf(own)})) {
+                if (!c.moveToFirst() || c.getLong(0)>=frame.timestamp || c.getInt(1)!=0 ||
+                    outgoing && !List.of("delivered","read").contains(c.getString(2))) return false;
+            }
+            db.execSQL("UPDATE messages SET body=? WHERE peer_id=? AND id=? AND outgoing=?",
+                new Object[]{frame.body.substring(36),peer,id,own});
+            db.execSQL("INSERT OR REPLACE INTO revisions VALUES(?,?,?,?,?)",
+                new Object[]{peer,id,own,frame.timestamp,recall?1:0});
+            if (recall) {
+                db.execSQL("DELETE FROM reactions WHERE peer=? AND target=? AND target_own=?",new Object[]{peer,id,own});
+                db.execSQL("DELETE FROM reply_links WHERE peer=? AND id=? AND own=?",new Object[]{peer,id,own});
+            }
+            db.setTransactionSuccessful();
+            return true;
+        } finally { db.endTransaction(); }
+    }
+
     public boolean save(String peerId, String name, Frame frame, boolean outgoing) {
+        if (frame.mutation()) return mutate(peerId,frame,outgoing);
         if (frame.type == Frame.REACTION_V1) return applyReaction(peerId, frame, outgoing, null);
         boolean reply = frame.type == Frame.REPLY_V1;
         String body = reply ? frame.body.substring(37) : frame.body;
@@ -279,8 +346,9 @@ public final class ChatStore extends SQLiteOpenHelper {
 
     List<Message> messagesBefore(String peerId, Message before, int limit) {
         List<Message> list = new ArrayList<>();
-        String sql = "SELECT m.id,m.body,m.state,m.outgoing,m.time,m.attachment,l.target,l.target_own,a.emoji,b.emoji,original.id,m.received,m.rowid " +
-            "FROM messages m LEFT JOIN reply_links l ON l.peer=m.peer_id AND l.id=m.id AND l.own=m.outgoing " +
+        String sql = "SELECT m.id,m.body,m.state,m.outgoing,m.time,m.attachment,l.target,l.target_own,a.emoji,b.emoji,original.id,m.received,m.rowid,r.version,r.recalled," +
+            "m.outgoing AND EXISTS(SELECT 1 FROM outbox q WHERE q.peer=m.peer_id AND q.target=m.id) " +
+            "FROM messages m LEFT JOIN revisions r ON r.peer=m.peer_id AND r.id=m.id AND r.own=m.outgoing LEFT JOIN reply_links l ON l.peer=m.peer_id AND l.id=m.id AND l.own=m.outgoing " +
             "LEFT JOIN messages original ON original.peer_id=m.peer_id AND original.id=l.target AND original.outgoing=l.target_own " +
             "LEFT JOIN reactions a ON a.peer=m.peer_id AND a.target=m.id AND a.target_own=m.outgoing AND a.actor_own=1 " +
             "LEFT JOIN reactions b ON b.peer=m.peer_id AND b.target=m.id AND b.target_own=m.outgoing AND b.actor_own=0 " +
@@ -305,6 +373,9 @@ public final class ChatStore extends SQLiteOpenHelper {
                 message.theirReaction = cursor.getString(9);
                 message.received = cursor.getLong(11);
                 message.rowId = cursor.getLong(12);
+                message.edited = !cursor.isNull(13);
+                message.recalled = cursor.getInt(14)!=0;
+                message.queued = cursor.getInt(15)!=0;
                 list.add(message);
             }
         }
@@ -357,7 +428,7 @@ public final class ChatStore extends SQLiteOpenHelper {
         } finally { db.endTransaction(); }
     }
     public void revokeTrust(String peerId) {
-        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{clearVerification(peerId);db.execSQL(StoreSchema.REVOKE_TRUST,new Object[]{peerId});db.setTransactionSuccessful();}finally{db.endTransaction();}
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{db.delete("outbox","peer=?",new String[]{peerId});clearVerification(peerId);db.execSQL(StoreSchema.REVOKE_TRUST,new Object[]{peerId});db.setTransactionSuccessful();}finally{db.endTransaction();}
     }
     public boolean isVerified(String peerId,String localRoot,String remoteRoot){
         TrustedDevice pin=trusted(peerId);if(pin==null||!remoteRoot.equals(pin.publicKey))return false;

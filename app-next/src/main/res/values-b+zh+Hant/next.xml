@@ -65,4 +65,13 @@
     <string name="next_share_chat">分享到聊天</string>
     <string name="next_review_shared">檢查附件</string>
     <string name="next_share_invalid">分享內容無效或無法存取</string>
+    <string name="next_edit">編輯訊息</string>
+    <string name="next_recall">收回訊息</string>
+    <string name="next_recall_prompt">將移除雙方聊天中的原文。已儲存的副本和通知仍可能保留。</string>
+    <string name="next_recalled">訊息已收回</string>
+    <string name="next_edited">已編輯</string>
+    <string name="next_queued">待確認</string>
+    <string name="next_transfer_details">傳輸詳情</string>
+    <string name="next_outbound">傳送</string>
+    <string name="next_inbound">接收</string>
 </resources>

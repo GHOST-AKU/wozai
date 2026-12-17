@@ -65,4 +65,13 @@
     <string name="next_share_chat">Share to chat</string>
     <string name="next_review_shared">Review attachments</string>
     <string name="next_share_invalid">Invalid or inaccessible shared content</string>
+    <string name="next_edit">Edit message</string>
+    <string name="next_recall">Recall message</string>
+    <string name="next_recall_prompt">Remove the text from both chats? Saved copies and notifications may remain.</string>
+    <string name="next_recalled">Message recalled</string>
+    <string name="next_edited">Edited</string>
+    <string name="next_queued">Pending</string>
+    <string name="next_transfer_details">Transfer details</string>
+    <string name="next_outbound">Sending</string>
+    <string name="next_inbound">Receiving</string>
 </resources>

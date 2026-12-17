@@ -65,4 +65,13 @@
     <string name="next_share_chat">チャットで共有</string>
     <string name="next_review_shared">添付を確認</string>
     <string name="next_share_invalid">共有内容を開けません</string>
+    <string name="next_edit">メッセージを編集</string>
+    <string name="next_recall">送信取消</string>
+    <string name="next_recall_prompt">双方のチャットから本文を削除しますか？保存済みのコピーや通知は残る場合があります。</string>
+    <string name="next_recalled">送信を取り消しました</string>
+    <string name="next_edited">編集済み</string>
+    <string name="next_queued">確認待ち</string>
+    <string name="next_transfer_details">転送の詳細</string>
+    <string name="next_outbound">送信</string>
+    <string name="next_inbound">受信</string>
 </resources>

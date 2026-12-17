@@ -61,7 +61,7 @@ public final class ChatService extends Service {
             syncNotification();
             if (!foreground) stopSelf(startId);
         }
-        else if(intent!=null&&(PAUSE.equals(intent.getAction())||CANCEL.equals(intent.getAction()))){if(PAUSE.equals(intent.getAction()))controller.pauseAttachments();else controller.cancelAttachments();syncNotification();}
+        else if(intent!=null&&(PAUSE.equals(intent.getAction())||CANCEL.equals(intent.getAction()))){controller.controlAllAttachments(PAUSE.equals(intent.getAction()));syncNotification();}
         else {
             NotificationState state=notificationState();
             Notification notification = notification(state);
@@ -89,12 +89,12 @@ public final class ChatService extends Service {
         }
     }
     private NotificationState notificationState() {
-        String text=controller!=null&&controller.approvalName!=null?AndroidText.get(this,"notificationRequest",controller.approvalName)
+        String text=controller!=null&&controller.approvalSession().approvalName!=null?AndroidText.get(this,"notificationRequest",controller.approvalSession().approvalName)
                 :controller!=null&&controller.connected?AndroidText.get(this,controller.status):AndroidText.get(this,"notificationReceiving");
-        boolean active=controller!=null&&controller.hasActiveAttachments();
+        boolean active=controller!=null&&controller.anyActiveAttachments();
         return new NotificationState(AndroidText.get(this,"notificationTitle"),text,nextReception ? "" : AndroidText.get(this,"stopAll"),
                 active?AndroidText.get(this,"attachmentPause"):"",active?AndroidText.get(this,"cancel"):"",active,
-                nextReception && controller!=null ? controller.approvalId : null, AndroidText.get(this,"reject"));
+                nextReception && controller!=null ? controller.approvalSession().approvalId : null, AndroidText.get(this,"reject"));
     }
     private Notification notification(NotificationState state) {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
