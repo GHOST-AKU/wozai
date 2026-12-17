@@ -1,6 +1,7 @@
 # Wozai · NearbyIM
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Q0V82CLC7G)
+[![Liberapay](https://img.shields.io/badge/Liberapay-Donate-F6C915?logo=liberapay&logoColor=black)](https://liberapay.com/GHOST_AKU/)
 
 > Development: [dated status](../status.md) · [documentation index](../README.md) · [repository map](../repository-map.md). Release descriptions below retain their original version scope; main and draft work are tracked separately.
 
