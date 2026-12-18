@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -35,41 +37,43 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         item {
             MainPageTitle(t("settings"))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(32.dp))
+                .padding(horizontal = 18.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 val avatarLabel = t("avatar")
                 DeviceAvatar(host.avatarRoot(null), state.nickname,
                     Modifier.clip(CircleShape).clickable(onClickLabel = avatarLabel, role = Role.Button, onClick = host::openAvatar),
                     large = true)
                 Column(Modifier.weight(1f).clickable { dialog = "nickname" }.padding(vertical = 12.dp)) {
-                    Text(state.nickname, style = MaterialTheme.typography.titleLarge)
-                    Text(t("nickname"), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    Text(state.nickname, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.titleLarge)
+                    Text(t("nickname"), color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .75f), style = MaterialTheme.typography.bodyMedium)
                 }
-                TextButton(onClick = host::openAvatar) { Text(avatarLabel) }
+                Button(onClick = host::openAvatar) { Text(avatarLabel) }
             }
             SectionLabel(t("appearanceSection"))
             SettingRow(t("theme"), t(when (AppAppearance.selection(host)) {
                 "dark" -> "darkTheme"; "light" -> "lightTheme"; else -> "systemTheme"
-            }), R.drawable.outline_lightbulb_24) { dialog = "theme" }
+            }), R.drawable.outline_lightbulb_24, first = true) { dialog = "theme" }
             SettingRow(t("language"), LanguageRegistry.languages().find { it.tag == AppLanguage.selection(host) }?.nativeName
-                ?: t("systemLanguage"), R.drawable.outline_chat_bubble_24) { dialog = "language" }
+                ?: t("systemLanguage"), R.drawable.setting_language) { dialog = "language" }
             SettingRow(stringResource(R.string.next_accent), stringResource(host.accent.label),
-                R.drawable.outline_lightbulb_24) { dialog = "accent" }
+                R.drawable.setting_palette, last = true) { dialog = "accent" }
             SectionLabel(t("connectionsSection"))
             SettingRow(stringResource(R.string.next_private_notifications), stringResource(R.string.next_notification_settings_hint),
-                R.drawable.outline_chat_bubble_24) { host.openNotificationSettings(MessageNotifications.PRIVATE_CHANNEL) }
+                R.drawable.setting_bell, first = true) { host.openNotificationSettings(MessageNotifications.PRIVATE_CHANNEL) }
             SettingRow(stringResource(R.string.next_nearby_notifications), stringResource(R.string.next_notification_settings_hint),
                 R.drawable.outline_wifi_tethering_24) { host.openNotificationSettings(MessageNotifications.NEARBY_CHANNEL) }
-            ListItem(headlineContent = { Text(t("readReceipts")) }, supportingContent = { Text(t("readReceiptsSummary")) },
-                trailingContent = { Switch(state.readReceipts, host::setReadReceipts, enabled = state.ready) })
+            SettingRow(t("readReceipts"), t("readReceiptsSummary"), R.drawable.setting_receipts,
+                checked = state.readReceipts, enabled = state.ready) { host.setReadReceipts(!state.readReceipts) }
             var savePhotos by remember(host) { mutableStateOf(host.automaticPhotos()) }
-            ListItem(headlineContent = { Text(t("galleryAutoSave")) }, trailingContent = {
-                Switch(savePhotos == true, { enabled ->
-                    if (host.setAutomaticPhotos(enabled)) savePhotos = enabled
-                }, enabled = savePhotos != null, modifier = Modifier.semantics { contentDescription = host.text("galleryAutoSave") })
-            })
+            SettingRow(t("galleryAutoSave"), "", R.drawable.outline_photo_24,
+                checked = savePhotos == true, enabled = savePhotos != null) {
+                val enabled = savePhotos != true
+                if (host.setAutomaticPhotos(enabled)) savePhotos = enabled
+            }
             SettingRow(t("receiveFolder"), state.receiveFolder, R.drawable.outline_file_download_24) { dialog = "folder" }
-            SettingRow(t("appPermissions"), t("permissionsSummary"), R.drawable.outline_front_hand_24, host::openAppSettings)
+            SettingRow(t("appPermissions"), t("permissionsSummary"), R.drawable.outline_front_hand_24, last = true, onClick = host::openAppSettings)
             SectionLabel(t("trustedDevices"))
         }
         if (state.trusted.isEmpty()) item {
@@ -77,15 +81,17 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         items(state.trusted, key = { it.id }) { device ->
-            ListItem(headlineContent = { Text(device.name) }, supportingContent = { Text(t("trustedConnect")) },
+            ListItem(modifier = Modifier.settingCard(true, true).clickable { revoke = device },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                headlineContent = { Text(device.name) }, supportingContent = { Text(t("trustedConnect")) },
                 leadingContent = { DeviceAvatar(device.publicKey, device.name) }, trailingContent = {
-                    IconButton(onClick = { revoke = device }) { AppIcon(R.drawable.outline_more_vert_24, t("deviceInfo")) }
+                    Text(t("deviceInfo"), color = MaterialTheme.colorScheme.primary)
                 })
         }
         item {
             SectionLabel(t("appSection"))
-            SettingRow(t("about"), LanguageRegistry.VERSION, R.drawable.outline_info_24) { dialog = "about" }
-            SettingRow(stringResource(R.string.next_licenses), "AGPL-3.0-only", R.drawable.outline_description_24) {
+            SettingRow(t("about"), LanguageRegistry.VERSION, R.drawable.outline_info_24, first = true) { dialog = "about" }
+            SettingRow(stringResource(R.string.next_licenses), "AGPL-3.0-only", R.drawable.outline_description_24, last = true) {
                 dialog = "licenses"
             }
             Text(t("privacy"), Modifier.padding(24.dp), style = MaterialTheme.typography.bodySmall,
@@ -124,10 +130,34 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
 }
 
 @Composable
-private fun SettingRow(title: String, subtitle: String, icon: Int, onClick: () -> Unit) {
-    ListItem(modifier = Modifier.clickable(onClick = onClick), headlineContent = { Text(title) },
-        supportingContent = { Text(subtitle) }, leadingContent = { AppIcon(icon) },
-        trailingContent = { AppIcon(R.drawable.outline_keyboard_arrow_down_24) })
+private fun Modifier.settingCard(first: Boolean, last: Boolean): Modifier {
+    val top = if (first) 24.dp else 5.dp
+    val bottom = if (last) 24.dp else 5.dp
+    return padding(horizontal = 16.dp, vertical = 1.dp)
+        .clip(RoundedCornerShape(top, top, bottom, bottom))
+        .background(MaterialTheme.colorScheme.surfaceContainer)
+}
+
+@Composable
+private fun SettingRow(title: String, subtitle: String, icon: Int, first: Boolean = false,
+                       last: Boolean = false, checked: Boolean? = null, enabled: Boolean = true,
+                       onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val action = if (checked == null) Modifier.clickable(enabled = enabled, onClick = onClick)
+        else Modifier.toggleable(checked, enabled, Role.Switch) { onClick() }
+    Row(Modifier.fillMaxWidth().settingCard(first, last).then(action)
+        .heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Surface(shape = CircleShape, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { AppIcon(icon) }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
+            if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant)
+        }
+        if (checked != null) Switch(checked, onCheckedChange = null, enabled = enabled)
+    }
 }
 
 @Composable

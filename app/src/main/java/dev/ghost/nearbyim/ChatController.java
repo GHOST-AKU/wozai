@@ -1297,10 +1297,11 @@ public final class ChatController implements TransportListener {
         if (!Objects.equals(peer, selectedId) || !canSend()) return false;
         return sendOnCurrentSession(body, null);
     }
-    public boolean react(String peer, String id, boolean own, String emoji, String fallback) {
-        if (!Objects.equals(selectedId, peer) || !canSend()) return false;
+    public boolean canReact() { return canSend() && active.messageEventsActive(); }
+
+    public boolean react(String peer, String id, boolean own, String emoji) {
+        if (!Objects.equals(selectedId, peer) || !canReact()) return false;
         FramedSession wire = active;
-        if (!wire.messageEventsActive()) return sendTextAction(peer, fallback);
         String root = wire.remotePublicKey();
         db(() -> store.toggleReaction(peer, id, own, emoji, root), () -> {
             refresh();

@@ -461,7 +461,7 @@ class MainActivity : ComponentActivity() {
             conversations = c.conversations.toList(), trusted = c.trustedDevices.toList(), peers = c.peers.values.toList(),
             hasOlder = c.hasOlderMessages, loadingHistory = c.loadingHistory,
             messages = c.messages.toList(), selectedId = c.selectedId, selectedName = c.selectedName ?: "",
-            connectedPeers = c.connectedPeers(), canMutate = lane.canMutate(),
+            connectedPeers = c.connectedPeers(), canMutate = lane.canMutate(), canReact = lane.canReact(),
             connectedId = lane.connectedPeerId, connected = lane.connected, connecting = lane.connecting,
             connectedMode = lane.sessionMode.takeIf { lane.connected && lane.connectedPeerId != null },
             status = AndroidText.get(this, lane.status), error = AndroidText.get(this, lane.error),
@@ -538,8 +538,7 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun sendEmojiReply(peer: String, message: ChatStore.Message, emoji: String) {
-        val fallback = quotedText(quotePreview(message.text), emoji)
-        if (chatController?.react(peer, message.id, message.outgoing, emoji, fallback) != true) showNotice(text("notConnected"))
+        if (chatController?.react(peer, message.id, message.outgoing, emoji) != true) showNotice(text("notConnected"))
     }
 
     internal fun deleteText(peer: String, message: ChatStore.Message) {

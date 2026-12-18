@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -82,7 +84,7 @@ internal fun TextMessageActions(body: String, shape: Shape, modifier: Modifier =
         content()
         MessageActionMenu(menu, onDismiss = { menu = false }) {
             options.emojiReply?.let { respond ->
-                Row(Modifier.widthIn(max = 288.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+                Row(Modifier.widthIn(max = 310.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     for (emoji in quickEmoji) {
                         IconToggleButton(checked = options.selectedEmoji == emoji, onCheckedChange = {
@@ -194,11 +196,27 @@ internal fun QuotedMessageText(body: String, modifier: Modifier = Modifier,
         var overflow by remember(body) { mutableStateOf(false) }
         val folded = overflow && !expanded
         LaunchedEffect(folded) { onFold(folded) }
-        Text(quoted?.second ?: body, style = MaterialTheme.typography.bodyLarge,
-            maxLines = if (expanded) Int.MAX_VALUE else 10, overflow = TextOverflow.Ellipsis,
-            onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow })
-        if (overflow || expanded) TextButton(onClick = { expanded = !expanded }) {
-            Text(stringResource(if (expanded) R.string.next_collapse else R.string.next_expand))
+        val text = quoted?.second ?: body
+        val style = MaterialTheme.typography.bodyLarge
+        if (expanded) {
+            // Keep the surface, press target and popup anchor within the viewport.
+            // Split only at line boundaries so wrapping and grapheme clusters survive.
+            val blocks = remember(text) {
+                text.lineSequence().chunked(24).map { it.joinToString("\n") }.toList()
+            }
+            val limit = minOf(400.dp, LocalConfiguration.current.screenHeightDp.dp * .46f)
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = limit)) {
+                items(blocks.size) { index -> Text(blocks[index], style = style) }
+            }
+        } else {
+            Text(text, style = style, maxLines = 10, overflow = TextOverflow.Ellipsis,
+                onTextLayout = { overflow = it.hasVisualOverflow })
+        }
+        if (overflow || expanded) {
+            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)) {
+                Text(stringResource(if (expanded) R.string.next_collapse else R.string.next_expand))
+            }
         }
     }
 }

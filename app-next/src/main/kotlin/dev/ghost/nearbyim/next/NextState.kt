@@ -21,6 +21,7 @@ data class NextState(
     val selectedName: String = "",
     val connectedPeers: Set<String> = emptySet(),
     val canMutate: Boolean = false,
+    val canReact: Boolean = false,
     val connectedId: String? = null,
     val connected: Boolean = false,
     val connectedMode: Int? = null,

@@ -260,7 +260,8 @@ fun ChatScreen(
                                 selectedEmoji = message.myReaction,
                                 forward = { forwarding = message.text },
                                 delete = if (state.ready) ({ host.deleteText(peer, message) }) else null,
-                                emojiReply = if (preview.isNotBlank() && state.canSend && !state.sendingAfterConnect)
+                                emojiReply = if (preview.isNotBlank() && state.canReact && !message.queued &&
+                                    (!message.outgoing || message.state in listOf("delivered", "read")) && !state.sendingAfterConnect)
                                     ({ emoji -> host.sendEmojiReply(peer, message, emoji) }) else null,
                             )
                             val stamps = timeline.stamps(key)
