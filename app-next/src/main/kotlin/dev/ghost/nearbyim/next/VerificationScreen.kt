@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.ghost.nearbyim.next
 
 import androidx.activity.compose.BackHandler
@@ -60,7 +62,7 @@ internal fun VerificationScreen(state: NextState, host: MainActivity, modifier: 
                 if (snapshot == null) {
                     Text(t("verificationConnectFirst"), style = MaterialTheme.typography.bodyLarge)
                 } else {
-                    if (state.identityBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (state.identityBusy) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
                     if (columns) {
                         Row(Modifier.fillMaxWidth().testTag("verification-columns"), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                             VerificationScan(snapshot, state.identityBusy, host, Modifier.weight(1f))

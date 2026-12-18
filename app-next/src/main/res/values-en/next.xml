@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="next_dynamic_color">Wallpaper colors</string>
     <string name="next_experiment">Experimental Android client</string>
     <string name="next_independent_profile">This version stores its own device identity, trust and chat history.</string>
     <string name="next_measurement_pending">Speed and remaining time: awaiting measurement</string>
@@ -8,11 +7,6 @@
     <string name="next_recognized">Recognized</string>
     <string name="next_not_recognized">Not recognized</string>
     <string name="next_qr_saved">QR code saved</string>
-    <string name="next_accent">Accent color</string>
-    <string name="next_accent_purple">Purple</string>
-    <string name="next_accent_blue">Blue</string>
-    <string name="next_accent_teal">Teal</string>
-    <string name="next_accent_orange">Orange</string>
     <string name="next_emoji_default">Default</string>
     <string name="next_emoji_resize">Emoji panel height</string>
     <string name="next_emoji_expand">Expand emoji panel</string>
@@ -74,9 +68,6 @@
     <string name="next_transfer_details">Transfer details</string>
     <string name="next_outbound">Sending</string>
     <string name="next_inbound">Receiving</string>
-    <string name="next_favorites">Favorites</string>
-    <string name="next_star">Add to favorites</string>
-    <string name="next_unstar">Remove from favorites</string>
     <string name="next_search_all">Search chats, messages and files</string>
     <string name="next_voice">Voice message</string>
     <string name="next_folder">Send folder</string>
@@ -87,4 +78,14 @@
     <string name="next_stop_recording">Stop recording</string>
     <string name="next_play_audio">Play</string>
     <string name="next_pause_audio">Pause</string>
+    <string name="next_search_chat">Search this chat</string>
+    <string name="next_dynamic_color">Dynamic color</string>
+    <string name="next_wallpaper_hint">Use colors from your wallpaper</string>
+    <string name="next_accent">Color palette</string>
+    <string name="next_accent_purple">Wisteria</string>
+    <string name="next_accent_blue">Lagoon</string>
+    <string name="next_accent_teal">Mint</string>
+    <string name="next_accent_orange">Apricot</string>
+    <string name="next_accent_green">Moss</string>
+    <string name="next_accent_rose">Rose</string>
 </resources>

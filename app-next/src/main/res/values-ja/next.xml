@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="next_dynamic_color">壁紙の色</string>
     <string name="next_experiment">Android 実験版クライアント</string>
     <string name="next_independent_profile">このバージョンの端末 ID、信頼設定、チャット履歴は個別に保存されます。</string>
     <string name="next_measurement_pending">速度と残り時間：計測待ち</string>
@@ -8,11 +7,6 @@
     <string name="next_recognized">承認済み</string>
     <string name="next_not_recognized">未承認</string>
     <string name="next_qr_saved">QR コードを保存しました</string>
-    <string name="next_accent">アクセントカラー</string>
-    <string name="next_accent_purple">紫</string>
-    <string name="next_accent_blue">青</string>
-    <string name="next_accent_teal">青緑</string>
-    <string name="next_accent_orange">オレンジ</string>
     <string name="next_emoji_default">既定</string>
     <string name="next_emoji_resize">絵文字パネルの高さ</string>
     <string name="next_emoji_expand">絵文字パネルを広げる</string>
@@ -74,9 +68,6 @@
     <string name="next_transfer_details">転送の詳細</string>
     <string name="next_outbound">送信</string>
     <string name="next_inbound">受信</string>
-    <string name="next_favorites">お気に入り</string>
-    <string name="next_star">お気に入りに追加</string>
-    <string name="next_unstar">お気に入りから削除</string>
     <string name="next_search_all">チャット、メッセージ、ファイルを検索</string>
     <string name="next_voice">音声メッセージ</string>
     <string name="next_folder">フォルダを送信</string>
@@ -87,4 +78,14 @@
     <string name="next_stop_recording">録音を停止</string>
     <string name="next_play_audio">再生</string>
     <string name="next_pause_audio">一時停止</string>
+    <string name="next_search_chat">この会話を検索</string>
+    <string name="next_dynamic_color">ダイナミックカラー</string>
+    <string name="next_wallpaper_hint">壁紙に合わせて配色</string>
+    <string name="next_accent">カラーパレット</string>
+    <string name="next_accent_purple">藤色</string>
+    <string name="next_accent_blue">海色</string>
+    <string name="next_accent_teal">ミント</string>
+    <string name="next_accent_orange">杏色</string>
+    <string name="next_accent_green">苔色</string>
+    <string name="next_accent_rose">ローズ</string>
 </resources>

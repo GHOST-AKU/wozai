@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="next_app_name" translatable="false">我在next</string>
-    <string name="next_dynamic_color">壁纸配色</string>
     <string name="next_experiment">Android 实验客户端</string>
     <string name="next_independent_profile">此版本的设备身份、信任和聊天记录独立保存。</string>
     <style name="NextTheme" parent="android:style/Theme.Material.Light.NoActionBar">
@@ -17,11 +16,6 @@
     <string name="next_recognized">已认可</string>
     <string name="next_not_recognized">未认可</string>
     <string name="next_qr_saved">二维码已保存</string>
-    <string name="next_accent">强调色</string>
-    <string name="next_accent_purple">紫色</string>
-    <string name="next_accent_blue">蓝色</string>
-    <string name="next_accent_teal">青绿</string>
-    <string name="next_accent_orange">橙色</string>
     <string name="next_emoji_default">默认</string>
     <string name="next_emoji_resize">调整表情面板高度</string>
     <string name="next_emoji_expand">展开表情面板</string>
@@ -83,9 +77,6 @@
     <string name="next_transfer_details">传输详情</string>
     <string name="next_outbound">发送</string>
     <string name="next_inbound">接收</string>
-    <string name="next_favorites">收藏</string>
-    <string name="next_star">收藏消息</string>
-    <string name="next_unstar">取消收藏</string>
     <string name="next_search_all">搜索会话、消息和文件</string>
     <string name="next_voice">语音消息</string>
     <string name="next_folder">发送文件夹</string>
@@ -96,4 +87,14 @@
     <string name="next_stop_recording">结束录音</string>
     <string name="next_play_audio">播放</string>
     <string name="next_pause_audio">暂停</string>
+    <string name="next_search_chat">搜索此对话</string>
+    <string name="next_dynamic_color">动态取色</string>
+    <string name="next_wallpaper_hint">跟随系统壁纸配色</string>
+    <string name="next_accent">主题配色</string>
+    <string name="next_accent_purple">云藤紫</string>
+    <string name="next_accent_blue">海湾蓝</string>
+    <string name="next_accent_teal">薄荷青</string>
+    <string name="next_accent_orange">陶杏橙</string>
+    <string name="next_accent_green">苔藓绿</string>
+    <string name="next_accent_rose">蔷薇粉</string>
 </resources>

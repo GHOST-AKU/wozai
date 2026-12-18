@@ -38,6 +38,7 @@ import dev.ghost.nearbyim.verification.QrCodes
 class MainActivity : ComponentActivity() {
     var state by mutableStateOf(NextState())
         private set
+    internal var dynamicColors by mutableStateOf(false)
     internal var accent by mutableStateOf(NextAccent.PURPLE)
         private set
     private var controller by mutableStateOf<ChatController?>(null)
@@ -315,7 +316,8 @@ class MainActivity : ComponentActivity() {
         identityImage = savedInstanceState?.getString("identityImage")?.let(Uri::parse)
         identityExport = savedInstanceState?.getString("identityExport")?.let(Uri::parse)
         accent = NextAccent.read(this)
-        setContent { NextTheme(accent) { NextApp(state, this) } }
+        dynamicColors = NextAccent.dynamic(this)
+        setContent { NextTheme(accent, dynamicColors) { NextApp(state, this) } }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 val radios = MeshAndroidPlatform.radioChanges(this@MainActivity).shareIn(this, SharingStarted.Eagerly, replay = 1)
@@ -1179,6 +1181,10 @@ class MainActivity : ComponentActivity() {
     }
     fun setTheme(value: String) { AppAppearance.select(this, value); recreate() }
     fun setLanguage(value: String) { AppLanguage.select(this, value); if (Build.VERSION.SDK_INT < 33) recreate() }
+    internal fun useDynamicColors(enabled: Boolean) {
+        dynamicColors = enabled && Build.VERSION.SDK_INT >= 31
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("nextDynamicColor", dynamicColors).apply()
+    }
     internal fun setAccent(value: NextAccent) {
         accent = value
         getSharedPreferences("ui", MODE_PRIVATE).edit().putString("nextAccent", value.name).apply()

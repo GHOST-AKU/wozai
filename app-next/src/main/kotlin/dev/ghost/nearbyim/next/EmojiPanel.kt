@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.ghost.nearbyim.next
 
 import android.content.Context
@@ -180,7 +182,7 @@ internal fun EmojiPanel(
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     when {
                         failed -> Text(t("emojiLoadFailed"), Modifier.padding(horizontal = 16.dp))
-                        data == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        data == null -> LinearWavyProgressIndicator(Modifier.fillMaxWidth())
                         else -> {
                             val activeQuery = query.takeIf { searching }.orEmpty()
                             val results by produceState<Pair<String, List<EmojiCatalog.Entry>>?>(null, data, activeQuery, locale) {

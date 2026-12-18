@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.ghost.nearbyim.next
 
 import android.Manifest
@@ -115,10 +117,10 @@ internal fun GeneratedAttachment(host: MainActivity, peer: String, kind: String,
                 if (info == null && voice) {
                     Text("●  " + clockText(elapsed) + " / 05:00",style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.error)
-                    LinearProgressIndicator(progress = { elapsed/300f }, modifier = Modifier.fillMaxWidth())
+                    LinearWavyProgressIndicator(progress = { elapsed/300f }, modifier = Modifier.fillMaxWidth())
                 } else if (info == null) {
                     Text(stringResource(R.string.next_packing))
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    LinearWavyProgressIndicator(Modifier.fillMaxWidth())
                 } else {
                     if (voice) AudioControl(pending?.absolutePath, host)
                     else {
@@ -213,7 +215,7 @@ private fun AudioControl(path: String?, host: MainActivity) {
                 }
             } catch (_: Exception) { release(); host.showNotice(host.text("attachmentFailed")) }
         }) { Text(stringResource(if (playing) R.string.next_pause_audio else R.string.next_play_audio)) }
-        LinearProgressIndicator(progress = { position.toFloat()/duration.coerceAtLeast(1) },modifier = Modifier.weight(1f))
+        LinearWavyProgressIndicator(progress = { position.toFloat()/duration.coerceAtLeast(1) },modifier = Modifier.weight(1f))
         Text(clockText((if (playing) position else duration)/1000),Modifier.padding(start = 8.dp))
     }
 }

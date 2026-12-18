@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.ghost.nearbyim.next
 
 import android.graphics.Bitmap
@@ -118,6 +120,22 @@ fun ChatScreen(
             host.searchTarget = null
         }
     }
+    var searching by rememberSaveable(peer) { mutableStateOf(false) }
+    if (searching) {
+        var query by rememberSaveable(peer) { mutableStateOf("") }
+        ModalBottomSheet(onDismissRequest = { searching = false }) {
+            Column(Modifier.fillMaxWidth().fillMaxHeight(.85f).imePadding()) {
+                OutlinedTextField(query, { query = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    label = { Text(stringResource(R.string.next_search_chat)) },
+                    leadingIcon = { AppIcon(R.drawable.outline_search_24) })
+                if (query.isNotBlank()) HistoryResults(host, query.trim(), peer, state) { _, key ->
+                    searching = false
+                    jump = key
+                }
+            }
+        }
+    }
     var highlight by remember(peer) { mutableStateOf<String?>(null) }
     var reference by rememberSaveable(peer) { mutableStateOf<String?>(null) }
     val timeline = remember(state.messages) { privateTimeline(state.messages) }
@@ -153,8 +171,8 @@ fun ChatScreen(
         knownNewest = newest
     }
     DisposableEffect(peer) { onDispose { host.visibleMessages(null, emptyList()) } }
-    LaunchedEffect(peer, state.ready, timeline) {
-        if (!state.ready) {
+    LaunchedEffect(peer, state.ready, timeline, searching) {
+        if (!state.ready || searching) {
             host.visibleMessages(null, emptyList())
             return@LaunchedEffect
         }
@@ -197,11 +215,9 @@ fun ChatScreen(
                     if (onOpenPrivateDevices != null) {
                         NetworkStatusButton(state, meshDeviceCount, onOpenPrivateDevices, peerId = peer)
                     }
-                    IconButton(onClick = {
-                        dock.dismiss()
-                        onVerifyIdentity()
-                    }) { AppIcon(R.drawable.outline_lock_24, t("verificationTitle")) }
-                    ConversationMenu(host, state, peer) {
+                    ConversationMenu(host, state, peer,
+                        onVerify = { dock.dismiss(); onVerifyIdentity() },
+                        onSearch = { dock.dismiss(); searching = true }) {
                         reply = null
                         forwarding = null
                         host.cancelDeferredSend()
@@ -248,8 +264,6 @@ fun ChatScreen(
                             val mutable = state.canMutate && message.outgoing && message.attachment == null &&
                                 !message.queued && !message.recalled && message.state in listOf("delivered", "read")
                             val actions = TextMessageOptions(
-                                starred = message.favorite,
-                                favorite = { host.chatController?.favorite(peer, message.id, message.outgoing, !message.favorite) },
                                 edit = if (mutable) ({ recalling = false; changing = message }) else null,
                                 recall = if (mutable) ({ recalling = true; changing = message }) else null,
                                 reply = if (preview.isNotBlank()) ({
@@ -345,7 +359,7 @@ fun ChatScreen(
                     modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
                     enabled = state.draft.isNotBlank() && !state.sendingAfterConnect && canSubmitText(body, state.textLimit,
                         state.canSend || state.canConnectOnSend, state.draftLoading)) {
-                    if (state.saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    if (state.saving) LoadingIndicator(Modifier.size(20.dp))
                     else AppIcon(R.drawable.outline_send_24, t("send"))
                 }
             }
@@ -422,7 +436,6 @@ private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: 
                 Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(timestamp, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (message.favorite) AppIcon(R.drawable.star_on, stringResource(R.string.next_star), Modifier.size(14.dp))
                     if (message.edited && !message.recalled)
                         Text(stringResource(R.string.next_edited), style = MaterialTheme.typography.labelSmall)
                     if (message.queued) Text(stringResource(R.string.next_queued), style = MaterialTheme.typography.labelSmall)
@@ -610,12 +623,6 @@ private fun AttachmentActionsMenu(expanded: Boolean, onDismiss: () -> Unit, reco
     MessageActionMenu(expanded, onDismiss) {
         Text(t(record.stateKey()), Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelMedium)
-        val starred = host.state.messages.firstOrNull { it.id == record.info.id && it.outgoing == record.outgoing }?.favorite == true
-        MessageActionItem(stringResource(if (starred) R.string.next_unstar else R.string.next_star),
-            if (starred) R.drawable.star_on else R.drawable.star_off) {
-            onDismiss()
-            host.chatController?.favorite(peer, record.info.id, record.outgoing, !starred)
-        }
         MessageActionItem(stringResource(R.string.next_transfer_details), R.drawable.outline_info_24) {
             onDismiss()
             details = true

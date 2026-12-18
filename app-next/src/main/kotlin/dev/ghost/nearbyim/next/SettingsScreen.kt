@@ -1,6 +1,9 @@
 package dev.ghost.nearbyim.next
 
 import android.os.Build
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -57,7 +60,10 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
             }), R.drawable.outline_lightbulb_24, first = true) { dialog = "theme" }
             SettingRow(t("language"), LanguageRegistry.languages().find { it.tag == AppLanguage.selection(host) }?.nativeName
                 ?: t("systemLanguage"), R.drawable.setting_language) { dialog = "language" }
-            SettingRow(stringResource(R.string.next_accent), stringResource(host.accent.label),
+            if (Build.VERSION.SDK_INT >= 31) SettingRow(stringResource(R.string.next_dynamic_color),
+                stringResource(R.string.next_wallpaper_hint), R.drawable.setting_dynamic,
+                last = host.dynamicColors, checked = host.dynamicColors) { host.useDynamicColors(!host.dynamicColors) }
+            if (!host.dynamicColors) SettingRow(stringResource(R.string.next_accent), stringResource(host.accent.label),
                 R.drawable.setting_palette, last = true) { dialog = "accent" }
             SectionLabel(t("connectionsSection"))
             SettingRow(stringResource(R.string.next_private_notifications), stringResource(R.string.next_notification_settings_hint),
@@ -174,22 +180,56 @@ private fun ChoiceDialog(title: String, choices: List<Pair<String, String>>, sel
     }, confirmButton = { TextButton(onClick = dismiss) { Text(t("cancel")) } })
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AccentDialog(selected: NextAccent, dismiss: () -> Unit, select: (NextAccent) -> Unit) {
     val dark = isSystemInDarkTheme()
-    AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.next_accent)) }, text = {
-        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-            NextAccent.entries.filter { it != NextAccent.WALLPAPER || Build.VERSION.SDK_INT >= 31 }.forEach { accent ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .selectable(selected == accent, role = Role.RadioButton, onClick = { select(accent) }),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    RadioButton(selected == accent, onClick = null)
-                    Box(Modifier.size(20.dp).background(
-                        if (accent == NextAccent.WALLPAPER && selected == accent) MaterialTheme.colorScheme.primary
-                        else Color(if (dark) accent.dark else accent.light), CircleShape))
-                    Text(stringResource(accent.label), Modifier.weight(1f))
+    var candidate by rememberSaveable(selected) { mutableStateOf(selected) }
+    val preview = nextColors(dark, candidate)
+    AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.next_accent)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.fillMaxWidth().background(preview.surface, RoundedCornerShape(24.dp)).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(t("app"), color = preview.onSurface, style = MaterialTheme.typography.titleMedium)
+                    Box(Modifier.fillMaxWidth(.56f).height(26.dp).background(preview.secondaryContainer,
+                        RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)))
+                    Text(stringResource(candidate.label), color = preview.onPrimaryContainer,
+                        modifier = Modifier.align(Alignment.End).background(preview.primaryContainer,
+                            RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)).padding(horizontal = 18.dp, vertical = 8.dp))
+                    LinearWavyProgressIndicator(progress = { .54f }, color = preview.primary,
+                        trackColor = preview.tertiaryContainer, modifier = Modifier.fillMaxWidth())
+                }
+                NextAccent.entries.chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { accent ->
+                            val colors = remember(accent, dark) { nextColors(dark, accent) }
+                            val active = candidate == accent
+                            val scale by animateFloatAsState(if (active) 1f else .87f,
+                                MaterialTheme.motionScheme.fastSpatialSpec(), label = "Palette selection")
+                            val shape = RoundedCornerShape(22.dp)
+                            Column(Modifier.weight(1f).clip(shape).background(colors.surfaceContainerHigh)
+                                .border(2.dp, if (active) colors.primary else Color.Transparent, shape)
+                                .selectable(active, role = Role.RadioButton) { candidate = accent }.padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                Column(Modifier.scale(scale).size(46.dp).clip(CircleShape)) {
+                                    Box(Modifier.fillMaxWidth().weight(1f).background(colors.primary),
+                                        contentAlignment = Alignment.Center) {
+                                        if (active) Text("✓", color = colors.onPrimary, style = MaterialTheme.typography.labelLarge)
+                                    }
+                                    Row(Modifier.weight(1f)) {
+                                        Box(Modifier.weight(1f).fillMaxHeight().background(colors.primaryContainer))
+                                        Box(Modifier.weight(1f).fillMaxHeight().background(colors.tertiary))
+                                    }
+                                }
+                                Text(stringResource(accent.label), color = colors.onSurface,
+                                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+                            }
+                        }
+                    }
                 }
             }
-        }
-    }, confirmButton = { TextButton(onClick = dismiss) { Text(t("cancel")) } })
+        },
+        confirmButton = { Button(onClick = { select(candidate) }) { Text(t("save")) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(t("cancel")) } })
 }

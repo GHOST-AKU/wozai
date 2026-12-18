@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="next_dynamic_color">배경화면 색상</string>
     <string name="next_experiment">Android 실험용 클라이언트</string>
     <string name="next_independent_profile">이 버전의 기기 ID, 신뢰 설정 및 채팅 기록은 별도로 저장됩니다.</string>
     <string name="next_measurement_pending">속도 및 남은 시간: 측정 대기 중</string>
@@ -8,11 +7,6 @@
     <string name="next_recognized">승인됨</string>
     <string name="next_not_recognized">승인되지 않음</string>
     <string name="next_qr_saved">QR 코드가 저장되었습니다</string>
-    <string name="next_accent">강조 색상</string>
-    <string name="next_accent_purple">보라색</string>
-    <string name="next_accent_blue">파란색</string>
-    <string name="next_accent_teal">청록색</string>
-    <string name="next_accent_orange">주황색</string>
     <string name="next_emoji_default">기본</string>
     <string name="next_emoji_resize">이모지 패널 높이</string>
     <string name="next_emoji_expand">이모지 패널 펼치기</string>
@@ -74,9 +68,6 @@
     <string name="next_transfer_details">전송 세부 정보</string>
     <string name="next_outbound">보내기</string>
     <string name="next_inbound">받기</string>
-    <string name="next_favorites">즐겨찾기</string>
-    <string name="next_star">즐겨찾기에 추가</string>
-    <string name="next_unstar">즐겨찾기에서 삭제</string>
     <string name="next_search_all">채팅, 메시지 및 파일 검색</string>
     <string name="next_voice">음성 메시지</string>
     <string name="next_folder">폴더 전송</string>
@@ -87,4 +78,14 @@
     <string name="next_stop_recording">녹음 중지</string>
     <string name="next_play_audio">재생</string>
     <string name="next_pause_audio">일시 정지</string>
+    <string name="next_search_chat">이 대화 검색</string>
+    <string name="next_dynamic_color">동적 색상</string>
+    <string name="next_wallpaper_hint">배경화면 색상 사용</string>
+    <string name="next_accent">색상 팔레트</string>
+    <string name="next_accent_purple">등나무</string>
+    <string name="next_accent_blue">바다</string>
+    <string name="next_accent_teal">민트</string>
+    <string name="next_accent_orange">살구</string>
+    <string name="next_accent_green">이끼</string>
+    <string name="next_accent_rose">장미</string>
 </resources>

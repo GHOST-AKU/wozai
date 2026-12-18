@@ -1317,12 +1317,8 @@ public final class ChatController implements TransportListener {
             reference + body, System.currentTimeMillis()), draftBody);
     }
 
-    public CompletableFuture<List<ChatStore.Hit>> search(String query, boolean favorites, int offset) {
-        return CompletableFuture.supplyAsync(() -> store.search(query,favorites,offset),storage);
-    }
-
-    public void favorite(String peer,String id,boolean own,boolean add) {
-        if (Objects.equals(peer,selectedId)) db(() -> store.favorite(peer,id,own,add),this::refresh);
+    public CompletableFuture<List<ChatStore.Hit>> search(String query, String peer, int offset) {
+        return CompletableFuture.supplyAsync(() -> store.search(query,peer,offset),storage);
     }
 
     public void deleteText(String peer, String id, boolean outgoing) {

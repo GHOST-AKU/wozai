@@ -1,9 +1,11 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.ghost.nearbyim.next
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -54,7 +56,7 @@ internal fun NetworkStatusButton(
             }
         }) {
             if (connecting && connectedMode == null) {
-                CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
+                LoadingIndicator(Modifier.size(20.dp).clearAndSetSemantics {})
             } else {
                 CompositionLocalProvider(LocalContentColor provides if (connectedMode == null) scheme.onSurfaceVariant else scheme.primary) {
                     AppIcon(when (connectedMode) {
