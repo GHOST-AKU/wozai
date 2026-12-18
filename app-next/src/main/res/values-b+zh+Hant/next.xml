@@ -74,4 +74,17 @@
     <string name="next_transfer_details">傳輸詳情</string>
     <string name="next_outbound">傳送</string>
     <string name="next_inbound">接收</string>
+    <string name="next_favorites">收藏</string>
+    <string name="next_star">收藏訊息</string>
+    <string name="next_unstar">取消收藏</string>
+    <string name="next_search_all">搜尋對話、訊息和檔案</string>
+    <string name="next_voice">語音訊息</string>
+    <string name="next_folder">傳送資料夾</string>
+    <string name="next_voice_error">錄音失敗，請檢查麥克風權限</string>
+    <string name="next_folder_error">無法打包，請檢查目錄權限和可用空間</string>
+    <string name="next_packing">正在壓縮資料夾…</string>
+    <string name="next_file_count">%1$d 個檔案 · 保留目錄結構</string>
+    <string name="next_stop_recording">結束錄音</string>
+    <string name="next_play_audio">播放</string>
+    <string name="next_pause_audio">暫停</string>
 </resources>

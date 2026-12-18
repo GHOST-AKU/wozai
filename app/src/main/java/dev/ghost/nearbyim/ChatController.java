@@ -1090,6 +1090,52 @@ public final class ChatController implements TransportListener {
     public void pauseSendQueue(){ClientAttachmentTransfers selected=transfers;if(selected!=null)selected.pauseBatch().whenComplete((value,error)->{if(error!=null)main.post(()->fail(attachmentError(error)));});}
     public void cancelSendQueue(){attachmentToken++;ClientAttachmentTransfers selected=transfers;if(selected!=null)selected.cancelBatch().whenComplete((value,error)->{if(error!=null)main.post(()->fail(attachmentError(error)));});changed();}
     public void resumeAttachments(){ClientAttachmentTransfers selected=transfers;if(selected!=null)fileReady(selected,attachmentToken).thenCompose(route->selected.resumeBatch()).whenComplete((value,error)->{if(error!=null)main.post(()->fail(attachmentError(error)));});}
+    // Transfer a locally recorded clip or user-approved archive through the same persistent batch queue.
+    public void sendGenerated(String peer,long token,String identity,File file,String name,String mime) {
+        ClientAttachmentTransfers selected = transfers;
+        if (!canSendAttachment() || token != attachmentToken || !Objects.equals(peer,connectedPeerId)
+                || identity == null || !identity.equals(attachmentSelectionSession(peer))) {
+            file.delete(); fail(UiText.of("notConnected")); return;
+        }
+        try {
+            fileSelection.execute(() -> {
+                Path snapshot = null;
+                try {
+                    if (!file.getCanonicalFile().getParentFile().equals(applicationContext.getCacheDir().getCanonicalFile())
+                            || !file.getName().startsWith("outgoing-")) throw new IOException("Invalid generated source");
+                    attachmentStorage.snapshotAllowance(file.length());
+                    Path dir = Files.createDirectories(store.attachmentDirectory(peer).resolve(".sources-v2"));
+                    snapshot = Files.move(file.toPath(),dir.resolve("source-"+UUID.randomUUID()+".snapshot"),StandardCopyOption.ATOMIC_MOVE);
+                    AttachmentBatchQueue.Selection item;
+                    try (OwnedSnapshotSource source = new OwnedSnapshotSource(new FileAttachmentSource(snapshot),dir)) {
+                        item = new AttachmentBatchQueue.Selection(source.persistentReference(),source.generation(),name,mime,source.size(),true);
+                    }
+                    main.post(() -> {
+                        if (destroyed || selected != transfers || !canSendAttachment() || token != attachmentToken ||
+                                !identity.equals(attachmentSelectionSession(peer))) {
+                            discardGenerated(dir,item);
+                            if (!destroyed) fail(UiText.of("notConnected"));
+                            return;
+                        }
+                        selected.enqueue(List.of(item),fileReady(selected,token,true)).whenComplete((batch,error) -> {
+                            if (error != null) {
+                                discardGenerated(dir,item);
+                                main.post(() -> { if (!destroyed) fail(attachmentError(error)); });
+                            }
+                        });
+                    });
+                } catch (Exception error) {
+                    if (snapshot != null) try { Files.deleteIfExists(snapshot); } catch (IOException ignored) {}
+                    main.post(() -> { if (!destroyed) fail(attachmentError(error)); });
+                } finally { file.delete(); }
+            });
+        } catch (RejectedExecutionException error) { file.delete(); fail(UiText.of("attachmentFailed")); }
+    }
+
+    private void discardGenerated(Path dir, AttachmentBatchQueue.Selection item) {
+        try { OwnedSnapshotSource.discardSaved(dir,item.reference()); } catch (IOException ignored) {}
+    }
+
     public void sendAttachments(String peer,long token,List<Uri> selectedUris){
         List<Uri> uris=List.copyOf(selectedUris);if(uris.isEmpty()||uris.size()>AttachmentBatchQueue.MAX_PENDING){fail(UiText.of("attachmentBatchLimit",AttachmentBatchQueue.MAX_PENDING));return;}
         if(!canSendAttachment()||token!=attachmentToken||!Objects.equals(peer,connectedPeerId)){fail(UiText.of("notConnected"));return;}ClientAttachmentTransfers selected=transfers;
@@ -1268,6 +1314,14 @@ public final class ChatController implements TransportListener {
         if (reference == null || !active.messageEventsActive()) return send(body, draftBody);
         return sendFrame(new Frame(Frame.REPLY_V1, UUID.randomUUID().toString(),
             reference + body, System.currentTimeMillis()), draftBody);
+    }
+
+    public CompletableFuture<List<ChatStore.Hit>> search(String query, boolean favorites, int offset) {
+        return CompletableFuture.supplyAsync(() -> store.search(query,favorites,offset),storage);
+    }
+
+    public void favorite(String peer,String id,boolean own,boolean add) {
+        if (Objects.equals(peer,selectedId)) db(() -> store.favorite(peer,id,own,add),this::refresh);
     }
 
     public void deleteText(String peer, String id, boolean outgoing) {

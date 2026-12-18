@@ -74,4 +74,17 @@
     <string name="next_transfer_details">전송 세부 정보</string>
     <string name="next_outbound">보내기</string>
     <string name="next_inbound">받기</string>
+    <string name="next_favorites">즐겨찾기</string>
+    <string name="next_star">즐겨찾기에 추가</string>
+    <string name="next_unstar">즐겨찾기에서 삭제</string>
+    <string name="next_search_all">채팅, 메시지 및 파일 검색</string>
+    <string name="next_voice">음성 메시지</string>
+    <string name="next_folder">폴더 전송</string>
+    <string name="next_voice_error">마이크 권한을 확인하세요</string>
+    <string name="next_folder_error">폴더 권한과 여유 공간을 확인하세요</string>
+    <string name="next_packing">ZIP 생성 중…</string>
+    <string name="next_file_count">파일 %1$d개 · 폴더 구조 유지</string>
+    <string name="next_stop_recording">녹음 중지</string>
+    <string name="next_play_audio">재생</string>
+    <string name="next_pause_audio">일시 정지</string>
 </resources>

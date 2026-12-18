@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
     internal val chatController: ChatController? get() = controller?.focused()
     private var bound = false
     private var resumed = false
+    internal var searchTarget by mutableStateOf<Pair<String,String>?>(null)
     internal var notificationDestination by mutableStateOf<String?>(null)
         private set
     private var viewingDestination: String? = null

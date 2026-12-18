@@ -83,4 +83,17 @@
     <string name="next_transfer_details">传输详情</string>
     <string name="next_outbound">发送</string>
     <string name="next_inbound">接收</string>
+    <string name="next_favorites">收藏</string>
+    <string name="next_star">收藏消息</string>
+    <string name="next_unstar">取消收藏</string>
+    <string name="next_search_all">搜索会话、消息和文件</string>
+    <string name="next_voice">语音消息</string>
+    <string name="next_folder">发送文件夹</string>
+    <string name="next_voice_error">录音失败，请检查麦克风权限</string>
+    <string name="next_folder_error">无法打包，请检查目录权限和可用空间</string>
+    <string name="next_packing">正在打包文件夹…</string>
+    <string name="next_file_count">%1$d 个文件 · 保留目录结构</string>
+    <string name="next_stop_recording">结束录音</string>
+    <string name="next_play_audio">播放</string>
+    <string name="next_pause_audio">暂停</string>
 </resources>

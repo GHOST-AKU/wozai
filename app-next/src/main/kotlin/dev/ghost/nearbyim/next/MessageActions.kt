@@ -100,6 +100,13 @@ internal fun TextMessageActions(body: String, shape: Shape, modifier: Modifier =
                 menu = false
                 reply()
             } }
+            options.favorite?.let { toggle ->
+                MessageActionItem(stringResource(if (options.starred) R.string.next_unstar else R.string.next_star),
+                    if (options.starred) R.drawable.star_on else R.drawable.star_off) {
+                    menu = false
+                    toggle()
+                }
+            }
             options.edit?.let { edit -> MessageActionItem(stringResource(R.string.next_edit), R.drawable.outline_description_24) {
                 menu = false
                 edit()
@@ -138,6 +145,8 @@ internal fun TextMessageActions(body: String, shape: Shape, modifier: Modifier =
 }
 
 internal data class TextMessageOptions(
+    val favorite: (() -> Unit)? = null,
+    val starred: Boolean = false,
     val edit: (() -> Unit)? = null,
     val recall: (() -> Unit)? = null,
     val reply: (() -> Unit)? = null,

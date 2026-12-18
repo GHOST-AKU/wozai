@@ -32,7 +32,7 @@ public final class ChatStore extends SQLiteOpenHelper {
     }
     public static final class Message {
         public final AttachmentRecord attachment;
-        public boolean edited, recalled, queued;
+        public boolean edited, recalled, queued, favorite;
         public String replyKey, myReaction, theirReaction;
         private long received, rowId;
         public final String id, text, state;
@@ -55,6 +55,9 @@ public final class ChatStore extends SQLiteOpenHelper {
         db.execSQL("CREATE TRIGGER IF NOT EXISTS remove_outbox AFTER DELETE ON messages BEGIN " +
             "DELETE FROM revisions WHERE peer=OLD.peer_id AND id=OLD.id AND own=OLD.outgoing; " +
             "DELETE FROM outbox WHERE OLD.outgoing=1 AND peer=OLD.peer_id AND target=OLD.id; END");
+        db.execSQL("CREATE TABLE IF NOT EXISTS favorites(peer TEXT,id TEXT,own INTEGER,PRIMARY KEY(peer,id,own))");
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS delete_favorite AFTER DELETE ON messages BEGIN " +
+            "DELETE FROM favorites WHERE peer=OLD.peer_id AND id=OLD.id AND own=OLD.outgoing; END");
         // Additive Android-only metadata also works with existing shared schema versions.
         db.execSQL("CREATE TABLE IF NOT EXISTS reply_links(peer TEXT, id TEXT, own INTEGER, target TEXT, target_own INTEGER, PRIMARY KEY(peer,id,own))");
         db.execSQL("CREATE TABLE IF NOT EXISTS reactions(peer TEXT, target TEXT, target_own INTEGER, actor_own INTEGER, version INTEGER, event TEXT, emoji TEXT, pending_root TEXT, PRIMARY KEY(peer,target,target_own,actor_own))");
@@ -130,6 +133,7 @@ public final class ChatStore extends SQLiteOpenHelper {
             db.execSQL("INSERT OR REPLACE INTO revisions VALUES(?,?,?,?,?)",
                 new Object[]{peer,id,own,frame.timestamp,recall?1:0});
             if (recall) {
+                db.execSQL("DELETE FROM favorites WHERE peer=? AND id=? AND own=?",new Object[]{peer,id,own});
                 db.execSQL("DELETE FROM reactions WHERE peer=? AND target=? AND target_own=?",new Object[]{peer,id,own});
                 db.execSQL("DELETE FROM reply_links WHERE peer=? AND id=? AND own=?",new Object[]{peer,id,own});
             }
@@ -234,7 +238,7 @@ public final class ChatStore extends SQLiteOpenHelper {
                 String peer=cursor.getString(0);AttachmentRecord record=decodeAttachment(cursor.getString(3));AttachmentRecord recovered;
                 try{recovered=record.recovered();}catch(IOException e){throw new IllegalStateException(e);}
                 if(!recovered.equals(record)){ContentValues values=new ContentValues();values.put("attachment",encodeAttachment(recovered));db.update("messages",values,"peer_id=? AND id=? AND outgoing=?",new String[]{peer,record.info.id,record.outgoing?"1":"0"});}
-                if(!recovered.outgoing&&recovered.state.equals("received")||recovered.outgoing&&recovered.state.equals("delivered")&&recovered.info.mime.startsWith("image/"))complete.computeIfAbsent(peer,k->new HashSet<>()).add(record.info.id);
+                if(!recovered.outgoing&&recovered.state.equals("received")||recovered.outgoing&&recovered.state.equals("delivered")&&(recovered.info.mime.startsWith("image/")||recovered.info.isVoiceMessage()))complete.computeIfAbsent(peer,k->new HashSet<>()).add(record.info.id);
             }
         }
         try{if(Files.exists(attachments))try(java.util.stream.Stream<Path> dirs=Files.list(attachments)){for(Path dir:(Iterable<Path>)dirs::iterator){String peer=dir.getFileName().toString();AttachmentTransfer.clean(attachmentDirectory(peer),complete.getOrDefault(peer,Collections.emptySet()));}}}
@@ -347,7 +351,8 @@ public final class ChatStore extends SQLiteOpenHelper {
     List<Message> messagesBefore(String peerId, Message before, int limit) {
         List<Message> list = new ArrayList<>();
         String sql = "SELECT m.id,m.body,m.state,m.outgoing,m.time,m.attachment,l.target,l.target_own,a.emoji,b.emoji,original.id,m.received,m.rowid,r.version,r.recalled," +
-            "m.outgoing AND EXISTS(SELECT 1 FROM outbox q WHERE q.peer=m.peer_id AND q.target=m.id) " +
+            "m.outgoing AND EXISTS(SELECT 1 FROM outbox q WHERE q.peer=m.peer_id AND q.target=m.id)," +
+            "EXISTS(SELECT 1 FROM favorites f WHERE f.peer=m.peer_id AND f.id=m.id AND f.own=m.outgoing) " +
             "FROM messages m LEFT JOIN revisions r ON r.peer=m.peer_id AND r.id=m.id AND r.own=m.outgoing LEFT JOIN reply_links l ON l.peer=m.peer_id AND l.id=m.id AND l.own=m.outgoing " +
             "LEFT JOIN messages original ON original.peer_id=m.peer_id AND original.id=l.target AND original.outgoing=l.target_own " +
             "LEFT JOIN reactions a ON a.peer=m.peer_id AND a.target=m.id AND a.target_own=m.outgoing AND a.actor_own=1 " +
@@ -376,6 +381,7 @@ public final class ChatStore extends SQLiteOpenHelper {
                 message.edited = !cursor.isNull(13);
                 message.recalled = cursor.getInt(14)!=0;
                 message.queued = cursor.getInt(15)!=0;
+                message.favorite = cursor.getInt(16)!=0;
                 list.add(message);
             }
         }
@@ -386,6 +392,33 @@ public final class ChatStore extends SQLiteOpenHelper {
         getWritableDatabase().delete("messages", "peer_id=? AND id=? AND outgoing=? AND attachment IS NULL",
                 new String[]{peerId, id, outgoing ? "1" : "0"});
     }
+    public record Hit(Conversation conversation, String key, String excerpt, boolean favorite) {}
+
+    void favorite(String peer, String id, boolean own, boolean add) {
+        Object[] key = {peer, id, own ? 1 : 0};
+        String sql = add ? "INSERT OR IGNORE INTO favorites SELECT peer_id,id,outgoing FROM messages " +
+            "WHERE peer_id=? AND id=? AND outgoing=? AND body<>''" :
+            "DELETE FROM favorites WHERE peer=? AND id=? AND own=?";
+        getWritableDatabase().execSQL(sql, key);
+    }
+
+    List<Hit> search(String query, boolean favorites, int offset) {
+        String sql = "SELECT m.peer_id,c.name,m.time,m.id,m.outgoing,f.id," +
+            "substr(m.body,max(1,instr(lower(m.body),lower(?1))-32),160) " +
+            "FROM messages m JOIN conversations c ON c.peer_id=m.peer_id " +
+            (favorites ? "JOIN " : "LEFT JOIN ") +
+            "favorites f ON f.peer=m.peer_id AND f.id=m.id AND f.own=m.outgoing " +
+            "WHERE m.body<>'' AND instr(lower(m.body),lower(?1))>0 ORDER BY m.rowid DESC LIMIT 51 OFFSET ?2";
+        List<Hit> hits = new ArrayList<>();
+        try (Cursor rows = getReadableDatabase().rawQuery(sql, new String[]{query,Integer.toString(offset)})) {
+            while (rows.moveToNext()) {
+                Conversation chat = new Conversation(rows.getString(0),rows.getString(1),rows.getLong(2));
+                hits.add(new Hit(chat,rows.getString(3)+":"+(rows.getInt(4)==1),rows.getString(6),!rows.isNull(5)));
+            }
+        }
+        return hits;
+    }
+
     public List<Conversation> conversations() {
         List<Conversation> list = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().rawQuery(StoreSchema.CONVERSATIONS, null)) {

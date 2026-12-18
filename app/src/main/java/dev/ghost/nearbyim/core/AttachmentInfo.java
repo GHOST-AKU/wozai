@@ -11,6 +11,9 @@ public final class AttachmentInfo {
     public final String id, name, mime, hash;
     public final long size, time;
     public final int version;
+    public boolean isVoiceMessage() {
+        return mime.equals("audio/mp4") && name.startsWith("Voice-") && name.endsWith(".m4a");
+    }
     public AttachmentInfo(String id, String name, String mime, long size, String hash, long time) throws IOException {
         this(id,name,mime,size,hash,time,1);
     }

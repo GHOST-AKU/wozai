@@ -85,6 +85,10 @@ fun ChatScreen(
             dismissButton = { TextButton(onClick = { changing = null }) { Text(t("cancel")) } })
     }
     var attachments by remember { mutableStateOf(false) }
+    var media by remember(peer) { mutableStateOf<String?>(null) }
+    media?.let { kind ->
+        GeneratedAttachment(host, peer, kind) { media = null }
+    }
     var reply by rememberSaveable(peer) { mutableStateOf<String?>(null) }
     var submittedReply by rememberSaveable(peer) { mutableStateOf<String?>(null) }
     var forwarding by rememberSaveable(peer) { mutableStateOf<String?>(null) }
@@ -107,6 +111,13 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val showLatest by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
     var jump by remember(peer) { mutableStateOf<String?>(null) }
+    LaunchedEffect(host.searchTarget, peer, state.messages.isEmpty()) {
+        val target = host.searchTarget ?: return@LaunchedEffect
+        if (target.first == peer && !state.loadingHistory && state.messages.isNotEmpty()) {
+            jump = target.second
+            host.searchTarget = null
+        }
+    }
     var highlight by remember(peer) { mutableStateOf<String?>(null) }
     var reference by rememberSaveable(peer) { mutableStateOf<String?>(null) }
     val timeline = remember(state.messages) { privateTimeline(state.messages) }
@@ -237,6 +248,8 @@ fun ChatScreen(
                             val mutable = state.canMutate && message.outgoing && message.attachment == null &&
                                 !message.queued && !message.recalled && message.state in listOf("delivered", "read")
                             val actions = TextMessageOptions(
+                                starred = message.favorite,
+                                favorite = { host.chatController?.favorite(peer, message.id, message.outgoing, !message.favorite) },
                                 edit = if (mutable) ({ recalling = false; changing = message }) else null,
                                 recall = if (mutable) ({ recalling = true; changing = message }) else null,
                                 reply = if (preview.isNotBlank()) ({
@@ -312,6 +325,12 @@ fun ChatScreen(
                                 AppIcon(R.drawable.outline_attach_file_24, t("attachments"))
                             }
                             DropdownMenu(expanded = attachments, onDismissRequest = { attachments = false }) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.next_voice)) },
+                                    leadingIcon = { AppIcon(R.drawable.voice_mic) },
+                                    onClick = { attachments = false; media = "voice" })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.next_folder)) },
+                                    leadingIcon = { AppIcon(R.drawable.send_folder) },
+                                    onClick = { attachments = false; media = "folder" })
                                 DropdownMenuItem(text = { Text(t("sendPhoto")) }, leadingIcon = { AppIcon(R.drawable.outline_photo_24) },
                                     onClick = { attachments = false; host.pickAttachments(true) })
                                 DropdownMenuItem(text = { Text(t("sendFile")) }, leadingIcon = { AppIcon(R.drawable.outline_attach_file_24) },
@@ -402,6 +421,7 @@ private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: 
                 Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(timestamp, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (message.favorite) AppIcon(R.drawable.star_on, stringResource(R.string.next_star), Modifier.size(14.dp))
                     if (message.edited && !message.recalled)
                         Text(stringResource(R.string.next_edited), style = MaterialTheme.typography.labelSmall)
                     if (message.queued) Text(stringResource(R.string.next_queued), style = MaterialTheme.typography.labelSmall)
@@ -445,6 +465,9 @@ private fun ReceiptMark(state: String, onPhoto: Boolean = false) {
 @Composable
 private fun AttachmentContent(record: AttachmentRecord, host: MainActivity, peer: String, canAttach: Boolean) {
     val finished = record.state == "received" || record.state == "delivered"
+    if (record.info.isVoiceMessage && finished) {
+        VoicePlayer(host, peer, record)
+    }
     val photo = record.info.isPreviewablePhoto()
     var expanded by remember(record.info.id) { mutableStateOf(false) }
     val openMenu = remember { { expanded = true } }
@@ -586,6 +609,12 @@ private fun AttachmentActionsMenu(expanded: Boolean, onDismiss: () -> Unit, reco
     MessageActionMenu(expanded, onDismiss) {
         Text(t(record.stateKey()), Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelMedium)
+        val starred = host.state.messages.firstOrNull { it.id == record.info.id && it.outgoing == record.outgoing }?.favorite == true
+        MessageActionItem(stringResource(if (starred) R.string.next_unstar else R.string.next_star),
+            if (starred) R.drawable.star_on else R.drawable.star_off) {
+            onDismiss()
+            host.chatController?.favorite(peer, record.info.id, record.outgoing, !starred)
+        }
         MessageActionItem(stringResource(R.string.next_transfer_details), R.drawable.outline_info_24) {
             onDismiss()
             details = true

@@ -74,4 +74,17 @@
     <string name="next_transfer_details">Transfer details</string>
     <string name="next_outbound">Sending</string>
     <string name="next_inbound">Receiving</string>
+    <string name="next_favorites">Favorites</string>
+    <string name="next_star">Add to favorites</string>
+    <string name="next_unstar">Remove from favorites</string>
+    <string name="next_search_all">Search chats, messages and files</string>
+    <string name="next_voice">Voice message</string>
+    <string name="next_folder">Send folder</string>
+    <string name="next_voice_error">Cannot record. Check microphone access.</string>
+    <string name="next_folder_error">Cannot pack folder. Check access and free space.</string>
+    <string name="next_packing">Creating ZIP…</string>
+    <string name="next_file_count">%1$d files · Folder structure preserved</string>
+    <string name="next_stop_recording">Stop recording</string>
+    <string name="next_play_audio">Play</string>
+    <string name="next_pause_audio">Pause</string>
 </resources>

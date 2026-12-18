@@ -37,6 +37,7 @@ internal fun ConversationScreen(
     onOpenPrivateDevices: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var favorites by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val calendar = rememberChatCalendar()
     val conversations = remember(state.conversations, query, calendar) {
@@ -55,6 +56,9 @@ internal fun ConversationScreen(
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             MainPageTitle(t("app"), Modifier.weight(1f).align(Alignment.Top))
+            IconToggleButton(checked = favorites, onCheckedChange = { favorites = it }) {
+                AppIcon(if (favorites) R.drawable.star_on else R.drawable.star_off, stringResource(R.string.next_favorites))
+            }
             NetworkStatusButton(state, meshDeviceCount, onOpenPrivateDevices)
         }
         DockedSearchBar(
@@ -63,7 +67,7 @@ internal fun ConversationScreen(
                 SearchBarDefaults.InputField(
                     query = query, onQueryChange = { query = it }, onSearch = { focus.clearFocus() },
                     expanded = false, onExpandedChange = {},
-                    placeholder = { Text(t("searchChats")) },
+                    placeholder = { Text(stringResource(if (favorites) R.string.next_favorites else R.string.next_search_all)) },
                     leadingIcon = { AppIcon(R.drawable.outline_search_24) },
                     trailingIcon = {
                         if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
@@ -78,7 +82,13 @@ internal fun ConversationScreen(
         Spacer(Modifier.height(8.dp))
         if (!state.ready) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (conversations.isEmpty()) {
+            if (favorites || query.isNotBlank()) {
+                HistoryResults(host, query.trim(), favorites, state) { chat, key ->
+                    focus.clearFocus()
+                    host.searchTarget = key?.let { chat.id to it }
+                    onSelect(chat)
+                }
+            } else if (conversations.isEmpty()) {
                 EmptyState(R.drawable.outline_chat_bubble_24,
                     t(if (query.isEmpty()) "noChatsTitle" else "noSearchResultsTitle"),
                     t(if (query.isEmpty()) "noChatsBody" else "noSearchResultsBody"),
@@ -159,4 +169,57 @@ private fun ConversationRow(
             }
         },
     )
+}
+
+@Composable
+private fun HistoryResults(
+    host: MainActivity, query: String, favorites: Boolean, state: NextState,
+    open: (ChatStore.Conversation, String?) -> Unit
+) {
+    var page by remember(query, favorites) { mutableIntStateOf(0) }
+    var hits by remember(query, favorites, page) { mutableStateOf<List<ChatStore.Hit>?>(null) }
+    val source = host.chatController
+    LaunchedEffect(query, favorites, page, source, state.messages, state.conversations.firstOrNull()?.time) {
+        if (source == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(200)
+        try {
+            val rows = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                source.search(query, favorites, page * 50).get()
+            }
+            if (page > 0 && rows.isEmpty()) page-- else hits = rows
+        } catch (error: java.util.concurrent.ExecutionException) {
+            host.showNotice(host.text("androidStorageFailure"))
+            hits = emptyList()
+        }
+    }
+    val direct = if (favorites || page > 0) emptyList() else state.conversations.filter { it.name.contains(query,true) }
+    val results = hits
+    if (results == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    else if (results.isEmpty() && direct.isEmpty()) {
+        Text(t("noSearchResultsTitle"), Modifier.padding(24.dp))
+    } else key(query, favorites, page) {
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(direct) { chat ->
+                ListItem(headlineContent = { Text(chat.name) },
+                    leadingContent = { AppIcon(R.drawable.outline_chat_bubble_24) },
+                    modifier = Modifier.clickable { open(chat,null) })
+            }
+            items(results.take(50)) { hit ->
+                val chat = hit.conversation()
+                ListItem(
+                    headlineContent = { Text(chat.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(hit.excerpt(), maxLines = 3, overflow = TextOverflow.Ellipsis) },
+                    overlineContent = { Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(chat.time))) },
+                    leadingContent = { AppIcon(if (hit.favorite()) R.drawable.star_on else R.drawable.outline_search_24) },
+                    modifier = Modifier.clickable { open(chat, hit.key()) })
+            }
+            if (page > 0 || results.size > 50) item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(enabled = page > 0, onClick = { page-- }) { Text("←") }
+                    Text((page+1).toString())
+                    TextButton(enabled = results.size > 50, onClick = { page++ }) { Text("→") }
+                }
+            }
+        }
+    }
 }

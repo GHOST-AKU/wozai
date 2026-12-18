@@ -74,4 +74,17 @@
     <string name="next_transfer_details">転送の詳細</string>
     <string name="next_outbound">送信</string>
     <string name="next_inbound">受信</string>
+    <string name="next_favorites">お気に入り</string>
+    <string name="next_star">お気に入りに追加</string>
+    <string name="next_unstar">お気に入りから削除</string>
+    <string name="next_search_all">チャット、メッセージ、ファイルを検索</string>
+    <string name="next_voice">音声メッセージ</string>
+    <string name="next_folder">フォルダを送信</string>
+    <string name="next_voice_error">録音できません。マイクの権限を確認してください。</string>
+    <string name="next_folder_error">フォルダの権限と空き容量を確認してください。</string>
+    <string name="next_packing">ZIP を作成中…</string>
+    <string name="next_file_count">%1$d 件 · フォルダ構成を保持</string>
+    <string name="next_stop_recording">録音を停止</string>
+    <string name="next_play_audio">再生</string>
+    <string name="next_pause_audio">一時停止</string>
 </resources>
