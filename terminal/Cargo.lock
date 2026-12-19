@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "nearbyim-terminal"
-version = "0.4.0-preview.26"
+version = "0.4.0-preview.27"
 dependencies = [
  "aes-gcm",
  "anyhow",

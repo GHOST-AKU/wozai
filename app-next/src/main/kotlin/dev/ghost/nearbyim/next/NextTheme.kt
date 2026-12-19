@@ -7,12 +7,16 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import dev.ghost.nearbyim.R
+
+internal val LocalVivid = staticCompositionLocalOf { false }
 
 internal enum class NextAccent(@get:StringRes val label: Int, val ink: Long, val pastel: Long,
                                val companionInk: Long, val companionPastel: Long) {
@@ -24,11 +28,11 @@ internal enum class NextAccent(@get:StringRes val label: Int, val ink: Long, val
     ROSE(R.string.next_accent_rose, 0xFF934062, 0xFFFFB1CA, 0xFF6D528F, 0xFFD8BBFF);
 
     fun vivid(dark: Boolean): Color = when (this) {
-        PURPLE -> if (dark) Color(0xFFBD97FF) else Color(0xFF7625ED)
+        PURPLE -> if (dark) Color(0xFFB58AFF) else Color(0xFF7341DD)
         BLUE -> if (dark) Color(0xFF65B6FF) else Color(0xFF005BEA)
-        TEAL -> if (dark) Color(0xFF00ECD1) else Color(0xFF007568)
-        GREEN -> if (dark) Color(0xFFACF34A) else Color(0xFF437400)
-        ORANGE -> if (dark) Color(0xFFFFA24D) else Color(0xFFBA4200)
+        TEAL -> if (dark) Color(0xFF39D9C5) else Color(0xFF007568)
+        GREEN -> if (dark) Color(0xFF64DA80) else Color(0xFF147840)
+        ORANGE -> if (dark) Color(0xFFFFA24D) else Color(0xFFC24600)
         ROSE -> if (dark) Color(0xFFFF80BB) else Color(0xFFD20064)
     }
 
@@ -54,7 +58,9 @@ internal fun nextColors(dark: Boolean, accent: NextAccent, vivid: Boolean = fals
     val base = if (dark) darkColorScheme() else expressiveLightColorScheme()
     if (vivid) {
         val paper = if (dark) Color.Black else Color.White
-        val text = if (dark) Color(0xFFF6F6F6) else Color(0xFF181818)
+        val text = if (dark) Color(0xFFF7F7FA) else Color(0xFF19191C)
+        val muted = if (dark) Color(0xFFACACB4) else Color(0xFF65656E)
+        val inset = if (dark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)
         val primary = accent.vivid(dark)
         val onAccent = if (dark) Color.Black else Color.White
         fun gray(amount: Float): Color {
@@ -64,14 +70,14 @@ internal fun nextColors(dark: Boolean, accent: NextAccent, vivid: Boolean = fals
         val bubble = lerp(paper, primary, if (dark) .40f else .18f)
         return base.copy(
             background = paper, surface = paper, onBackground = text, onSurface = text, surfaceTint = paper,
-            surfaceContainerLowest = paper, surfaceContainerLow = gray(.046f), surfaceContainer = gray(.085f),
-            surfaceContainerHigh = gray(.13f), surfaceContainerHighest = gray(.18f),
-            surfaceVariant = gray(.15f), onSurfaceVariant = gray(.74f),
+            surfaceContainerLowest = paper, surfaceContainerLow = if (dark) Color(0xFF101012) else Color(0xFFFAFAFC), surfaceContainer = inset,
+            surfaceContainerHigh = if (dark) Color(0xFF242426) else Color(0xFFEFEFF3), surfaceContainerHighest = if (dark) Color(0xFF333336) else Color(0xFFE6E6EB),
+            surfaceVariant = inset, onSurfaceVariant = muted,
             surfaceBright = if (dark) gray(.25f) else paper, surfaceDim = if (dark) paper else gray(.21f),
             inverseSurface = text, inverseOnSurface = paper, inversePrimary = accent.vivid(!dark),
-            outline = gray(.54f), outlineVariant = gray(.24f),
+            outline = gray(.54f), outlineVariant = if (dark) Color(0xFF39393D) else Color(0xFFDADADF),
             primary = primary, onPrimary = onAccent, primaryContainer = bubble, onPrimaryContainer = text,
-            secondary = primary, onSecondary = onAccent, secondaryContainer = gray(.19f), onSecondaryContainer = text,
+            secondary = primary, onSecondary = onAccent, secondaryContainer = if (dark) Color(0xFF303034) else Color(0xFFE9E9EE), onSecondaryContainer = text,
             tertiary = primary, onTertiary = onAccent, tertiaryContainer = gray(.28f), onTertiaryContainer = text,
         )
     }
@@ -126,6 +132,8 @@ internal fun NextTheme(accent: NextAccent = NextAccent.PURPLE,
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         } else nextColors(dark, accent, vivid)
     }
-    MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive(),
-        typography = appType, content = content)
+    CompositionLocalProvider(LocalVivid provides (vivid && !dynamic)) {
+        MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive(),
+            typography = appType, content = content)
+    }
 }
