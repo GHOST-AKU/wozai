@@ -88,4 +88,6 @@
     <string name="next_accent_orange">陶杏橙</string>
     <string name="next_accent_green">苔蘚綠</string>
     <string name="next_accent_rose">薔薇粉</string>
+    <string name="next_soft">柔和</string>
+    <string name="next_vivid">亮彩</string>
 </resources>

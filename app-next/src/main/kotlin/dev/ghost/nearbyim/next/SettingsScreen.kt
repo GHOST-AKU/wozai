@@ -63,7 +63,8 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
             if (Build.VERSION.SDK_INT >= 31) SettingRow(stringResource(R.string.next_dynamic_color),
                 stringResource(R.string.next_wallpaper_hint), R.drawable.setting_dynamic,
                 last = host.dynamicColors, checked = host.dynamicColors) { host.useDynamicColors(!host.dynamicColors) }
-            if (!host.dynamicColors) SettingRow(stringResource(R.string.next_accent), stringResource(host.accent.label),
+            if (!host.dynamicColors) SettingRow(stringResource(R.string.next_accent),
+                stringResource(if (host.vividAccent) R.string.next_vivid else R.string.next_soft) + " · " + stringResource(host.accent.label),
                 R.drawable.setting_palette, last = true) { dialog = "accent" }
             SectionLabel(t("connectionsSection"))
             SettingRow(stringResource(R.string.next_private_notifications), stringResource(R.string.next_notification_settings_hint),
@@ -113,7 +114,7 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
         "theme" -> ChoiceDialog(t("theme"), listOf("system", "light", "dark").map {
             it to t(when(it) { "dark" -> "darkTheme"; "light" -> "lightTheme"; else -> "systemTheme" })
         }, AppAppearance.selection(host), { dialog = null }) { dialog = null; host.setTheme(it) }
-        "accent" -> AccentDialog(host.accent, { dialog = null }) { host.setAccent(it); dialog = null }
+        "accent" -> AccentDialog(host.accent, host.vividAccent, { dialog = null }) { color, vivid -> host.setAccent(color, vivid); dialog = null }
         "language" -> ChoiceDialog(t("language"), listOf("system" to t("systemLanguage")) +
             LanguageRegistry.languages().map { it.tag to it.nativeName }, AppLanguage.selection(host),
             { dialog = null }) { dialog = null; host.setLanguage(it) }
@@ -182,13 +183,20 @@ private fun ChoiceDialog(title: String, choices: List<Pair<String, String>>, sel
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AccentDialog(selected: NextAccent, dismiss: () -> Unit, select: (NextAccent) -> Unit) {
+private fun AccentDialog(selected: NextAccent, initialVivid: Boolean, dismiss: () -> Unit, select: (NextAccent, Boolean) -> Unit) {
     val dark = isSystemInDarkTheme()
     var candidate by rememberSaveable(selected) { mutableStateOf(selected) }
-    val preview = nextColors(dark, candidate)
+    var vivid by rememberSaveable(initialVivid) { mutableStateOf(initialVivid) }
+    val preview = remember(dark, candidate, vivid) { nextColors(dark, candidate, vivid) }
     AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.next_accent)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    listOf(R.string.next_soft, R.string.next_vivid).forEachIndexed { index, label ->
+                        SegmentedButton(selected = vivid == (index == 1), onClick = { vivid = index == 1 },
+                            shape = SegmentedButtonDefaults.itemShape(index, 2)) { Text(stringResource(label)) }
+                    }
+                }
                 Column(Modifier.fillMaxWidth().background(preview.surface, RoundedCornerShape(24.dp)).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(t("app"), color = preview.onSurface, style = MaterialTheme.typography.titleMedium)
@@ -203,7 +211,7 @@ private fun AccentDialog(selected: NextAccent, dismiss: () -> Unit, select: (Nex
                 NextAccent.entries.chunked(2).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         pair.forEach { accent ->
-                            val colors = remember(accent, dark) { nextColors(dark, accent) }
+                            val colors = remember(accent, dark, vivid) { nextColors(dark, accent, vivid) }
                             val active = candidate == accent
                             val scale by animateFloatAsState(if (active) 1f else .87f,
                                 MaterialTheme.motionScheme.fastSpatialSpec(), label = "Palette selection")
@@ -230,6 +238,6 @@ private fun AccentDialog(selected: NextAccent, dismiss: () -> Unit, select: (Nex
                 }
             }
         },
-        confirmButton = { Button(onClick = { select(candidate) }) { Text(t("save")) } },
+        confirmButton = { Button(onClick = { select(candidate, vivid) }) { Text(t("save")) } },
         dismissButton = { TextButton(onClick = dismiss) { Text(t("cancel")) } })
 }

@@ -88,4 +88,6 @@
     <string name="next_accent_orange">살구</string>
     <string name="next_accent_green">이끼</string>
     <string name="next_accent_rose">장미</string>
+    <string name="next_soft">부드럽게</string>
+    <string name="next_vivid">선명하게</string>
 </resources>

@@ -38,6 +38,8 @@ import dev.ghost.nearbyim.verification.QrCodes
 class MainActivity : ComponentActivity() {
     var state by mutableStateOf(NextState())
         private set
+    internal var vividAccent by mutableStateOf(false)
+        private set
     internal var dynamicColors by mutableStateOf(false)
     internal var accent by mutableStateOf(NextAccent.PURPLE)
         private set
@@ -316,8 +318,9 @@ class MainActivity : ComponentActivity() {
         identityImage = savedInstanceState?.getString("identityImage")?.let(Uri::parse)
         identityExport = savedInstanceState?.getString("identityExport")?.let(Uri::parse)
         accent = NextAccent.read(this)
+        vividAccent = NextAccent.vividEnabled(this)
         dynamicColors = NextAccent.dynamic(this)
-        setContent { NextTheme(accent, dynamicColors) { NextApp(state, this) } }
+        setContent { NextTheme(accent, dynamicColors, vividAccent) { NextApp(state, this) } }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 val radios = MeshAndroidPlatform.radioChanges(this@MainActivity).shareIn(this, SharingStarted.Eagerly, replay = 1)
@@ -1185,9 +1188,10 @@ class MainActivity : ComponentActivity() {
         dynamicColors = enabled && Build.VERSION.SDK_INT >= 31
         getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("nextDynamicColor", dynamicColors).apply()
     }
-    internal fun setAccent(value: NextAccent) {
+    internal fun setAccent(value: NextAccent, vivid: Boolean) {
+        vividAccent = vivid
         accent = value
-        getSharedPreferences("ui", MODE_PRIVATE).edit().putString("nextAccent", value.name).apply()
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putString("nextAccent", value.name).putBoolean("vividAccent", vivid).apply()
     }
     fun chooseFolder() {
         try { folder.launch(AttachmentLocations.directoryPicker(AttachmentLocations.get(this).directory())) }

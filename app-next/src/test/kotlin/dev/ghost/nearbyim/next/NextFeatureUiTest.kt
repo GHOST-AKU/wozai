@@ -398,7 +398,7 @@ class NextFeatureUiTest {
         compose.onNodeWithText("主题配色").performScrollTo().performClick()
         compose.onNodeWithText("薄荷青").performScrollTo().performClick()
         compose.onNodeWithText(compose.activity.text("save")).performClick()
-        compose.onNodeWithText("薄荷青").assertIsDisplayed()
+        compose.onNodeWithText("柔和 · 薄荷青").assertIsDisplayed()
         compose.runOnIdle { assertEquals(NextAccent.TEAL, compose.activity.accent) }
         compose.activityRule.scenario.recreate()
         compose.runOnIdle { assertEquals(NextAccent.TEAL, compose.activity.accent) }

@@ -44,12 +44,17 @@ fi
 cd -- "$mesh_root"
 # Build caller-supplied relative target directories from mesh/ as well.
 target_dir="${CARGO_TARGET_DIR:-$mesh_root/target}"
+# Only the standalone Android process uses this profile. Keep host and embedded
+# builds (including the embedded panic boundary) on their existing settings.
+CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
+CARGO_PROFILE_RELEASE_LTO=fat \
+CARGO_PROFILE_RELEASE_PANIC=abort \
 CARGO_TARGET_DIR="$target_dir" \
 CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$linker" \
 CC_aarch64_linux_android="$linker" \
 AR_aarch64_linux_android="$llvm_bin/llvm-ar" \
     "$cargo_bin" rustc --manifest-path "$mesh_root/Cargo.toml" --locked \
     --release --bin mesh-lab --target aarch64-linux-android \
-    -- -C link-arg=-Wl,-z,max-page-size=16384
+    -- -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--icf=safe
 
 printf 'Android arm64 core: %s/aarch64-linux-android/release/mesh-lab\n' "$target_dir"

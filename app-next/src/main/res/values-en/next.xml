@@ -88,4 +88,6 @@
     <string name="next_accent_orange">Apricot</string>
     <string name="next_accent_green">Moss</string>
     <string name="next_accent_rose">Rose</string>
+    <string name="next_soft">Soft</string>
+    <string name="next_vivid">Vivid</string>
 </resources>

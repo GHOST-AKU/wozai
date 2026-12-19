@@ -23,7 +23,19 @@ internal enum class NextAccent(@get:StringRes val label: Int, val ink: Long, val
     ORANGE(R.string.next_accent_orange, 0xFF934916, 0xFFFFB68A, 0xFF6B5F10, 0xFFD9CC78),
     ROSE(R.string.next_accent_rose, 0xFF934062, 0xFFFFB1CA, 0xFF6D528F, 0xFFD8BBFF);
 
+    fun vivid(dark: Boolean): Color = when (this) {
+        PURPLE -> if (dark) Color(0xFFBD97FF) else Color(0xFF7625ED)
+        BLUE -> if (dark) Color(0xFF65B6FF) else Color(0xFF005BEA)
+        TEAL -> if (dark) Color(0xFF00ECD1) else Color(0xFF007568)
+        GREEN -> if (dark) Color(0xFFACF34A) else Color(0xFF437400)
+        ORANGE -> if (dark) Color(0xFFFFA24D) else Color(0xFFBA4200)
+        ROSE -> if (dark) Color(0xFFFF80BB) else Color(0xFFD20064)
+    }
+
     companion object {
+        fun vividEnabled(context: Context) =
+            context.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("vividAccent", false)
+
         fun read(context: Context): NextAccent {
             val value = context.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("nextAccent", null)
             return entries.firstOrNull { it.name == value } ?: PURPLE
@@ -38,8 +50,31 @@ internal enum class NextAccent(@get:StringRes val label: Int, val ink: Long, val
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-internal fun nextColors(dark: Boolean, accent: NextAccent): ColorScheme {
+internal fun nextColors(dark: Boolean, accent: NextAccent, vivid: Boolean = false): ColorScheme {
     val base = if (dark) darkColorScheme() else expressiveLightColorScheme()
+    if (vivid) {
+        val paper = if (dark) Color.Black else Color.White
+        val text = if (dark) Color(0xFFF6F6F6) else Color(0xFF181818)
+        val primary = accent.vivid(dark)
+        val onAccent = if (dark) Color.Black else Color.White
+        fun gray(amount: Float): Color {
+            val level = if (dark) amount else 1f - amount
+            return Color(level, level, level)
+        }
+        val bubble = lerp(paper, primary, if (dark) .40f else .18f)
+        return base.copy(
+            background = paper, surface = paper, onBackground = text, onSurface = text, surfaceTint = paper,
+            surfaceContainerLowest = paper, surfaceContainerLow = gray(.046f), surfaceContainer = gray(.085f),
+            surfaceContainerHigh = gray(.13f), surfaceContainerHighest = gray(.18f),
+            surfaceVariant = gray(.15f), onSurfaceVariant = gray(.74f),
+            surfaceBright = if (dark) gray(.25f) else paper, surfaceDim = if (dark) paper else gray(.21f),
+            inverseSurface = text, inverseOnSurface = paper, inversePrimary = accent.vivid(!dark),
+            outline = gray(.54f), outlineVariant = gray(.24f),
+            primary = primary, onPrimary = onAccent, primaryContainer = bubble, onPrimaryContainer = text,
+            secondary = primary, onSecondary = onAccent, secondaryContainer = gray(.19f), onSecondaryContainer = text,
+            tertiary = primary, onTertiary = onAccent, tertiaryContainer = gray(.28f), onTertiaryContainer = text,
+        )
+    }
     val ink = Color(accent.ink)
     val pastel = Color(accent.pastel)
     val primary = if (dark) pastel else ink
@@ -82,13 +117,14 @@ private val appType = Typography().let { type ->
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun NextTheme(accent: NextAccent = NextAccent.PURPLE,
-                       dynamic: Boolean = NextAccent.dynamic(LocalContext.current), content: @Composable () -> Unit) {
+                       dynamic: Boolean = NextAccent.dynamic(LocalContext.current),
+                       vivid: Boolean = NextAccent.vividEnabled(LocalContext.current), content: @Composable () -> Unit) {
     val context = LocalContext.current
     val dark = isSystemInDarkTheme()
-    val colors = remember(context, accent, dark, dynamic) {
+    val colors = remember(context, accent, dark, dynamic, vivid) {
         if (dynamic && Build.VERSION.SDK_INT >= 31) {
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else nextColors(dark, accent)
+        } else nextColors(dark, accent, vivid)
     }
     MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive(),
         typography = appType, content = content)

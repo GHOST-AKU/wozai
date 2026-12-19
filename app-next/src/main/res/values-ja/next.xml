@@ -88,4 +88,6 @@
     <string name="next_accent_orange">杏色</string>
     <string name="next_accent_green">苔色</string>
     <string name="next_accent_rose">ローズ</string>
+    <string name="next_soft">ソフト</string>
+    <string name="next_vivid">ビビッド</string>
 </resources>
