@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" fill="#0c0c0c" role="img" aria-labelledby="title">
+  <title id="title">我在 · NearbyIM · 接通</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      :root { fill: #f6f8fc; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      #trace, #return { stroke-dasharray: 1 2; animation: lead 4.2s linear infinite; }
+      #return { animation-name: loop; }
+      #cord { mask: url(#reveal); animation: ink 4.2s infinite; }
+      #cup { transform-origin: 343px 539px; animation: unfold 4.2s infinite; }
+      #high, #middle, #low { animation: sound 4.2s infinite; }
+      #high { transform-origin: 776px 348px; }
+      #middle { transform-origin: 808px 433px; animation-delay: .09s; }
+      #low { transform-origin: 819px 523px; animation-delay: .18s; }
+      @keyframes lead {
+        0% { stroke-dashoffset: .75; }
+        11%, 100% { stroke-dashoffset: 0; }
+      }
+      @keyframes loop {
+        0%, 11% { stroke-dashoffset: 1; }
+        32%, 100% { stroke-dashoffset: 0; }
+      }
+      @keyframes ink {
+        0%, 100% { opacity: 0; }
+        2%, 90% { opacity: 1; }
+      }
+      @keyframes unfold {
+        0%, 31% { transform: scale(0); opacity: 0; }
+        36% { opacity: 1; }
+        43% { transform: scale(1.045); }
+        52%, 90% { transform: none; opacity: 1; }
+        100% { transform: none; opacity: 0; }
+      }
+      @keyframes sound {
+        0%, 42% { transform: scale(0); }
+        50% { transform: scale(1.18); }
+        55%, 86% { transform: none; }
+        98%, 100% { transform: scale(0); }
+      }
+    }
+  </style>
+  <defs>
+    <!-- Keep the two passes through the crossing independent until the nib rounds the loop. -->
+    <clipPath id="rising">
+      <path d="M-430 622 L55 676 L100 699 C116 697 131 694 140 689 C172 666 202 623 202 585 L202 555 L246 555 L236 582 C237 634 213 695 165 726 L148 780 L-430 810 Z"/>
+    </clipPath>
+    <clipPath id="returning">
+      <path d="M53 462 L390 462 L390 642 L245 660 C217 677 184 681 148 674 L48 659 Z"/>
+    </clipPath>
+    <mask id="reveal" maskUnits="userSpaceOnUse" x="-430" y="430" width="820" height="400">
+      <g clip-path="url(#rising)">
+        <path id="trace" d="M-116 737 C-31 703 8 691 60 714 C94 731 127 726 153 708 C190 682 219 628 219 584" fill="none" stroke="white" stroke-width="60" stroke-linecap="round" pathLength="1"/>
+      </g>
+      <g clip-path="url(#returning)">
+        <path id="return" d="M219 584 C219 544 186 518 148 527 C110 536 79 577 95 615 C110 651 151 657 172 657 C202 657 226 649 241 636.5 C280 605.5 279 551.8 343 539" fill="none" stroke="white" stroke-width="60" stroke-linecap="round" pathLength="1"/>
+      </g>
+    </mask>
+  </defs>
+  <path id="cord" d="M-430 697 C-309 711 -168 741 -89 709 C-25 680 12 670 68 696 C95 709 116 706 140 689 C172 666 202 623 202 585 C202 556 178 540 153 546 C126 552 102 581 115 607 C123 623 141 636 163 638 C194 641 221 633 237 613 C261 583 267 533.4 339 519 L347 559 C291 570.2 299 628 245 660 C217 677 184 681 148 674 C108 666 84 654 74 622 C59 570 93 521 143 509 C194 496 235 532 236 582 C237 634 213 695 165 726 C135 746 94 753 52 732 C12 712 -25 723 -77 746 C-161 778 -320 753 -430 737 Z"/>
+  <g id="cup">
+    <path id="body" d="M621 276 C607 287 581 300 549 318 C521 334 500 343 476 356 C456 367 445 371 429 380 C405 392 382 402 363 418 C332 438 317 466 319 508 C319 541 327 577 343 606 C355 627 369 645 387 644 C397 644 404 650 418 650 C429 650 443 652 452 653 C497 657 540 665 566 666 C595 668 615 672 650 673 C675 675 698 678 720 674 L718 634 C688 636 655 632 628 628 C585 623 556 622 523 617 C491 613 463 608 440 609 C420 607 395 612 386 599 C374 582 365 548 362 532 C360 509 358 471 370 459 C383 446 396 443 411 439 C431 434 474 410 507 393 C558 367 598 344 603 339 Z"/>
+    <path id="rim" d="M627 270 C654 266 671 282 686 299 C692 306 695 310 700 317 C721 347 735 381 747 422 C757 455 761 481 766 508 C771 538 776 573 771 600 C769 636 757 670 726 676 C687 683 665 655 645 627 C633 610 623 590 613 566 C602 540 596 518 588 490 C577 448 569 390 575 343 C580 304 595 274 627 270 Z M631 313 C620 315 619 346 618 361 C615 426 632 503 658 560 C672 590 700 635 715 633 C724 632 725 620 726 611 C727 604 727 593 727 584 C728 525 711 445 686 389 C673 358 643 310 631 313 Z"/>
+    <path id="high" d="M767 352 C759 342 767 328 774 318 C784 302 794 279 810 270 C821 262 834 264 842 272 C850 281 848 293 840 304 C825 321 813 346 801 355 C789 364 775 363 767 352 Z"/>
+    <path id="middle" d="M795 438 C791 425 797 414 808 408 C829 397 861 380 876 377 C891 374 903 378 908 390 C913 403 905 416 894 420 C869 427 846 442 825 449 C811 455 799 449 795 438 Z"/>
+    <path id="low" d="M805 517 C810 506 822 500 834 505 C851 512 879 526 893 534 C908 542 908 553 903 562 C897 574 886 576 871 570 C851 563 828 553 813 545 C804 540 800 528 805 517 Z"/>
+  </g>
+</svg>

@@ -1,28 +1,61 @@
-# 我在 · NearbyIM
+<p align="center">
+  <a href="brand/nearbyim-connect.svg"><img src="docs/readme/nearbyim.svg" width="440" alt="我在 · NearbyIM"></a>
+</p>
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Q0V82CLC7G)
-[![Liberapay](https://img.shields.io/badge/Liberapay-Donate-F6C915?logo=liberapay&logoColor=black)](https://liberapay.com/GHOST_AKU/)
+<h3 align="center">没有互联网，也能聊天、传文件。</h3>
 
-[![XERJ Corpus Hub](https://img.shields.io/badge/XERJ%20Corpus%20Hub-Featured-5865F2)](https://hub.xerj.org/contributors/GHOST-AKU)
+<p align="center">
+  <a href="https://github.com/GHOST-AKU/wozai/releases/tag/v0.3.3"><strong>下载 0.3.3</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/GHOST-AKU/wozai/releases/tag/v0.4.0-preview.22">试用 0.4</a> &nbsp;·&nbsp;
+  <a href="#-开始聊天">快速上手</a>
+</p>
 
-> 开发入口：[当前进度](docs/status.md) · [文档导航](docs/README.md) · [源码结构](docs/repository-map.md)。下文功能以 0.4 主线为准，公开安装包和历史说明会标出对应版本。
+<p align="center">
+  <a href="#界面与安装包"><img src="docs/readme/nearbyim-preview.png" width="100%" alt="左侧是 Windows Next 实验版的文件传输会话，右侧是 iPhone 预览版的聊天列表"></a>
+  <br>
+  <sub><a href="docs/screenshots/windows-next/README.md">Windows Next 实验版</a>　·　<a href="https://github.com/GHOST-AKU/wozai/releases/download/v0.4.0-preview.22/iphone-portrait.png">iPhone 预览版</a></sub>
+</p>
 
-**简体中文** | [English](docs/readme/README.en.md) | [日本語](docs/readme/README.ja.md) | [한국어](docs/readme/README.ko.md)
+<p align="center">
+  <strong>我在</strong> 是一款开源的近距离聊天应用。连上同一个 Wi-Fi 或热点，就能直接收发消息和文件。<br>
+  无需注册，私聊端到端加密，记录留在本机。
+</p>
 
-**不经过远程服务器，也能好好聊天。**
+<p align="center">
+  <a href="#-平台状态">平台支持</a> &nbsp;·&nbsp;
+  <a href="#-安全与隐私">安全与隐私</a> &nbsp;·&nbsp;
+  <a href="docs/README.md">开发文档</a> &nbsp;·&nbsp;
+  <a href="https://github.com/GHOST-AKU/wozai/issues">反馈问题</a>
+  <br>
+  <strong>简体中文</strong> &nbsp;·&nbsp;
+  <a href="docs/readme/README.en.md">English</a> &nbsp;·&nbsp;
+  <a href="docs/readme/README.ja.md">日本語</a> &nbsp;·&nbsp;
+  <a href="docs/readme/README.ko.md">한국어</a>
+</p>
 
-我在（NearbyIM）是一款面向近距离通信的开源聊天应用。想单独聊天或传文件，可以走 **局域网** 或受支持的蓝牙连接。想和附近的人打招呼，可以打开新版客户端的 **「附近」公共聊天**。Android、Windows、Linux 有正式版，iPhone、iPad、macOS 和 Terminal（TUI/CLI）也有各自的预览包。无需注册账号，也不依赖云端聊天服务器。
+<p align="center">
+  <a href="https://ko-fi.com/Q0V82CLC7G"><img src="https://ko-fi.com/img/githubbutton_sm.svg" height="20" alt="在 Ko-fi 支持项目"></a>
+  <a href="https://liberapay.com/GHOST_AKU/"><img src="https://img.shields.io/badge/Liberapay-Donate-F6C915?logo=liberapay&amp;logoColor=black" height="20" alt="在 Liberapay 支持项目"></a>
+  <a href="https://hub.xerj.org/contributors/GHOST-AKU"><img src="https://img.shields.io/badge/XERJ%20Corpus%20Hub-Featured-5865F2" height="20" alt="XERJ Corpus Hub"></a>
+</p>
 
-> 最新正式版：**0.3.3** · Android / Windows / Linux
-> [下载正式版](https://github.com/GHOST-AKU/wozai/releases/tag/v0.3.3) · [查看 Issues](https://github.com/GHOST-AKU/wozai/issues)
->
-> 最新预发布：**0.4.0-preview.22** · Android Next（ARM64）/ macOS / iPhone / iPad
-> [下载预览版](https://github.com/GHOST-AKU/wozai/releases/tag/v0.4.0-preview.22) · [安装与签名说明](docs/releases/native-preview-install.md)
-> 公开预览包早于当前 `main`，请以发行页的源码提交和校验值区分构建。
+## 界面与安装包
 
-**本次正式发行 `v0.3.3` 直接采用已完成的 `0.3.3-preview.4` / build15 安装包，没有重新编译。** 软件内、文件名和包管理器版本仍保留 preview 标识，原签名、源码与 SHA-256 不变。[下载 0.3.3](https://github.com/GHOST-AKU/wozai/releases/tag/v0.3.3) · [发行说明](docs/releases/0.3.3.md)。Apple / Terminal 仍保留各自的预览能力与签名限制。
+| 选择版本 | 支持平台 | 下载与安装 |
+| --- | --- | --- |
+| **正式版 0.3.3** | Android、Windows、Linux | [下载安装包](https://github.com/GHOST-AKU/wozai/releases/tag/v0.3.3) · [各平台截图和校验值](docs/screenshots/0.3.3-preview.4/README.md) |
+| **预览版 0.4.0-preview.22** | Android Next（ARM64）、macOS、iPhone、iPad | [下载预览版](https://github.com/GHOST-AKU/wozai/releases/tag/v0.4.0-preview.22) · [Apple 安装与签名](docs/releases/native-preview-install.md) |
 
-**0.3.2 的基础功能**，Android、Windows、Linux 同步更新协议与界面，Linux 提供 AppImage / deb / tar.gz。新增 Noise 端到端加密、最大 10 GiB 的流式附件与持久续传、自动文件选路、Android 接收文件夹及平板/折叠基础适配。完整变化与验收范围见 [0.3.2 发布说明](docs/releases/0.3.2.md)；P2P 稳定性、真实速度/距离恢复、长期内存及正式性能继续在 [#23](https://github.com/GHOST-AKU/wozai/issues/23)、[#9](https://github.com/GHOST-AKU/wozai/issues/9) 跟进。
+支持经典蓝牙的设备也可以直接私聊。想和周围的人打招呼，可以试试预览版的「附近」公共聊天。**公共消息对参与者和中继设备可见。**
+
+<details>
+<summary>版本号、实验客户端与开发进度</summary>
+
+- 正式版 0.3.3 沿用 `0.3.3-preview.4` / build15 安装包，未重新编译。文件名和应用内仍显示 preview，签名、源码与 SHA-256 均未改变。详见 [0.3.3 发行说明](docs/releases/0.3.3.md)。
+- 图中的 [Windows Next](docs/windows-next.md) 是独立的 WinUI 3 实验客户端，使用单独的设备身份和数据目录，可与 Windows 正式版并行安装。Apple 和 [Terminal](terminal/README.zh-CN.md) 仍处于预览阶段。
+- 下文介绍 0.4 主线，公开预览包可能尚未包含后续改动。构建来源和校验值以发行页为准。[当前进度](docs/status.md) · [文档导航](docs/README.md) · [源码结构](docs/repository-map.md)
+
+</details>
 
 ## 0.4 本轮更新（开发中）
 
@@ -32,20 +65,7 @@
 - **私聊连接**。首次连接仍由接收方确认。Android Next 和 iPhone/iPad 可以在打开已记住的会话时尝试自动重连，并保留尚未发出的草稿。文字和照片的送达、已读各按实际回执显示。
 - **桌面与终端**。Windows 还有独立的 WinUI 3 实验界面。Rust Terminal 保留键盘聊天、局域网收发文件、JSON 输出与退出码，可配合本地脚本使用。
 
-以上描述当前主线，公开预览包可能尚未包含后续改动。0.3.3 的更新与安装包见[发行说明](docs/releases/0.3.3.md)。三机无共享接入点的多跳验收见 [#91](https://github.com/GHOST-AKU/wozai/issues/91)。
-
-## 界面与安装包
-
-<p align="center">
-  <img src="docs/screenshots/0.3.3-preview.4/android-portrait.png" width="220" alt="Android portrait startup screen">
-  <img src="docs/screenshots/0.3.3-preview.4/iphone-portrait.png" width="220" alt="iPhone portrait startup screen">
-</p>
-
-[各平台真实运行截图与安装包下载](docs/screenshots/0.3.3-preview.4/README.md)。上方两张是 0.3.3 的历史启动截图，保留了当时的 Android 和 iPhone 竖屏界面。0.4 的 iPhone 和 iPad 截图可在预发布页查看。Apple 签名限制、包的源码和校验值在各发行页列出。安装包通过正式 Release 下载，Actions 链接仅用于构建来源追溯。
-
-## 我在next · Windows 桌面实验
-
-新增独立安装的 **WinUI 3 原生桌面实验客户端**，保留现有通信内核，重建聊天、附近设备、附件、身份核验和设置界面。使用独立身份与数据目录，可与现有桌面版并行使用。[构建、功能与验收说明](docs/windows-next.md)。
+「附近」的三设备多跳验证进展见 [#91](https://github.com/GHOST-AKU/wozai/issues/91)。
 
 ## 🌱 为什么做「我在」
 
@@ -171,7 +191,7 @@ NIM 是「我在 / NearbyIM」在设备之间交换消息与附件的应用层�
 - 预发布附件附有 `SHA256SUMS.txt`、构建来源与许可文件。
 
 - [GitHub Release v0.3.2](https://github.com/GHOST-AKU/wozai/releases/tag/v0.3.2)
-- [0.3.2 发布说明](docs/releases/0.3.2.md)
+- [0.3.2 发布说明](docs/releases/0.3.2.md) · [P2P 稳定性与恢复测试 #23](https://github.com/GHOST-AKU/wozai/issues/23) · [长期内存与性能测试 #9](https://github.com/GHOST-AKU/wozai/issues/9)
 - [Android 签名与升级](docs/android-signing.md)
 - [Android 真机测试](docs/device-test.md)
 - [验证记录](docs/verification.md)
