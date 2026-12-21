@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -38,6 +39,7 @@ import dev.ghost.nearbyim.i18n.LanguageRegistry
 
 @Composable
 fun SettingsScreen(state: NextState, host: MainActivity) {
+    var iconChoice by remember(host) { mutableStateOf(LauncherIcon.read(host)) }
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
     var nickname by rememberSaveable(state.nickname) { mutableStateOf(state.nickname) }
     var revoke by remember { mutableStateOf<ChatStore.TrustedDevice?>(null) }
@@ -74,10 +76,12 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
                 ?: t("systemLanguage"), R.drawable.setting_language) { dialog = "language" }
             if (Build.VERSION.SDK_INT >= 31) SettingRow(stringResource(R.string.next_dynamic_color),
                 stringResource(R.string.next_wallpaper_hint), R.drawable.setting_dynamic,
-                last = host.dynamicColors, checked = host.dynamicColors) { host.useDynamicColors(!host.dynamicColors) }
+                checked = host.dynamicColors) { host.useDynamicColors(!host.dynamicColors) }
             if (!host.dynamicColors) SettingRow(stringResource(R.string.next_accent),
                 stringResource(if (host.vividAccent) R.string.next_vivid else R.string.next_soft) + " · " + stringResource(host.accent.label),
-                R.drawable.setting_palette, last = true) { dialog = "accent" }
+                R.drawable.setting_palette) { dialog = "accent" }
+            SettingRow(stringResource(R.string.next_icon), stringResource(LauncherIcon.label(iconChoice)),
+                R.drawable.paper_mono, last = true) { dialog = "icon" }
             SectionLabel(t("connectionsSection"))
             SettingRow(stringResource(R.string.next_private_notifications), stringResource(R.string.next_notification_settings_hint),
                 R.drawable.setting_bell, first = true) { host.openNotificationSettings(MessageNotifications.PRIVATE_CHANNEL) }
@@ -126,6 +130,11 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
         "theme" -> ChoiceDialog(t("theme"), listOf("system", "light", "dark").map {
             it to t(when(it) { "dark" -> "darkTheme"; "light" -> "lightTheme"; else -> "systemTheme" })
         }, AppAppearance.selection(host), { dialog = null }) { dialog = null; host.setTheme(it) }
+        "icon" -> LauncherDialog(iconChoice, host, { dialog = null }) {
+            LauncherIcon.select(host, it, host.accent)
+            iconChoice = it
+            dialog = null
+        }
         "accent" -> AccentDialog(host.accent, host.vividAccent, { dialog = null }) { color, vivid -> host.setAccent(color, vivid); dialog = null }
         "language" -> ChoiceDialog(t("language"), listOf("system" to t("systemLanguage")) +
             LanguageRegistry.languages().map { it.tag to it.nativeName }, AppLanguage.selection(host),
@@ -234,6 +243,7 @@ private fun AccentDialog(selected: NextAccent, initialVivid: Boolean, dismiss: (
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         pair.forEach { accent ->
                             val colors = remember(accent, dark, vivid) { nextColors(dark, accent, vivid) }
+                            val swatch = accent.supportColor ?: colors.primary
                             val active = candidate == accent
                             val scale by animateFloatAsState(if (active) 1f else .87f,
                                 MaterialTheme.motionScheme.fastSpatialSpec(), label = "Palette selection")
@@ -243,9 +253,9 @@ private fun AccentDialog(selected: NextAccent, initialVivid: Boolean, dismiss: (
                                 .selectable(active, role = Role.RadioButton) { candidate = accent }.padding(10.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 Column(Modifier.scale(scale).size(46.dp).clip(CircleShape)) {
-                                    Box(Modifier.fillMaxWidth().weight(1f).background(colors.primary),
+                                    Box(Modifier.fillMaxWidth().weight(1f).background(swatch),
                                         contentAlignment = Alignment.Center) {
-                                        if (active) Text("✓", color = colors.onPrimary, style = MaterialTheme.typography.labelLarge)
+                                        if (active) Text("✓", color = if (swatch.luminance() > .179f) Color.Black else Color.White, style = MaterialTheme.typography.labelLarge)
                                     }
                                     Row(Modifier.weight(1f)) {
                                         Box(Modifier.weight(1f).fillMaxHeight().background(colors.primaryContainer))
@@ -323,4 +333,35 @@ private fun VividSetting(title: String, subtitle: String, icon: Int, first: Bool
         if (!last) HorizontalDivider(Modifier.padding(start = 56.dp), thickness = .5.dp,
             color = colors.outlineVariant)
     }
+}
+
+@Composable
+private fun LauncherDialog(selected: String, host: MainActivity, dismiss: () -> Unit, select: (String) -> Unit) {
+    val options = listOf(LauncherIcon.INK, LauncherIcon.INVERSE, LauncherIcon.FOLLOW) +
+        NextAccent.entries.map { it.name }
+    AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.next_icon)) }, text = {
+        LazyColumn(Modifier.heightIn(max = 380.dp)) {
+            items(options) { choice ->
+                val inverse = choice == LauncherIcon.INVERSE
+                val tint = when (choice) {
+                    LauncherIcon.INK -> Color.Black
+                    LauncherIcon.INVERSE -> Color.White
+                    LauncherIcon.FOLLOW -> if (host.dynamicColors)
+                        androidx.compose.ui.res.colorResource(R.color.launcher_wallpaper) else if (host.vividAccent) host.accent.vivid(false) else Color(host.accent.ink)
+                    else -> Color(NextAccent.valueOf(choice).ink)
+                }
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                    .selectable(selected == choice, role = Role.RadioButton, onClick = { select(choice) }),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RadioButton(selected == choice, onClick = null)
+                    Box(Modifier.size(40.dp).clip(CircleShape).background(if (inverse) Color.Black else Color.White),
+                        contentAlignment = Alignment.Center) {
+                        Icon(androidx.compose.ui.res.painterResource(R.drawable.paper_mono), null,
+                            Modifier.requiredSize(60.dp), tint = tint)
+                    }
+                    Text(stringResource(LauncherIcon.label(choice)), Modifier.weight(1f))
+                }
+            }
+        }
+    }, confirmButton = { TextButton(onClick = dismiss) { Text(t("cancel")) } })
 }

@@ -1,0 +1,18 @@
+<resources>
+    <string name="next_icon">App icon</string>
+    <string name="next_icon_ink">Black on white</string>
+    <string name="next_icon_inverse">White on black</string>
+    <string name="next_icon_follow">Use accent color</string>
+    <string name="next_accent_miku">Hatsune Miku</string>
+    <string name="next_accent_rin">Kagamine Rin</string>
+    <string name="next_accent_len">Kagamine Len</string>
+    <string name="next_accent_luka">Megurine Luka</string>
+    <string name="next_accent_kaito">KAITO</string>
+    <string name="next_accent_meiko">MEIKO</string>
+    <string name="next_accent_tianyi">Luo Tianyi</string>
+    <string name="next_accent_yanhe">Yanhe</string>
+    <string name="next_accent_ling">Yuezheng Ling</string>
+    <string name="next_accent_longya">Yuezheng Longya</string>
+    <string name="next_accent_moke">Zhiyu Moke</string>
+    <string name="next_accent_moxian">Mo Qingxian</string>
+</resources>

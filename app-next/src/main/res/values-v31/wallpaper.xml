@@ -1,0 +1,3 @@
+<resources>
+    <color name="launcher_wallpaper">@android:color/system_accent1_600</color>
+</resources>

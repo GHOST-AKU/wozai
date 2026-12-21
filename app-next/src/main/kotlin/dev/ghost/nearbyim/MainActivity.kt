@@ -1187,11 +1187,13 @@ class MainActivity : ComponentActivity() {
     internal fun useDynamicColors(enabled: Boolean) {
         dynamicColors = enabled && Build.VERSION.SDK_INT >= 31
         getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("nextDynamicColor", dynamicColors).apply()
+        if (LauncherIcon.read(this) == LauncherIcon.FOLLOW) LauncherIcon.select(this, LauncherIcon.FOLLOW, accent)
     }
     internal fun setAccent(value: NextAccent, vivid: Boolean) {
         vividAccent = vivid
         accent = value
         getSharedPreferences("ui", MODE_PRIVATE).edit().putString("nextAccent", value.name).putBoolean("vividAccent", vivid).apply()
+        if (LauncherIcon.read(this) == LauncherIcon.FOLLOW) LauncherIcon.select(this, LauncherIcon.FOLLOW, accent)
     }
     fun chooseFolder() {
         try { folder.launch(AttachmentLocations.directoryPicker(AttachmentLocations.get(this).directory())) }

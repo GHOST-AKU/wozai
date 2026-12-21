@@ -1,0 +1,18 @@
+<resources>
+    <string name="next_icon">앱 아이콘</string>
+    <string name="next_icon_ink">흰 배경에 검정</string>
+    <string name="next_icon_inverse">검은 배경에 흰색</string>
+    <string name="next_icon_follow">강조 색상 사용</string>
+    <string name="next_accent_miku">하츠네 미쿠</string>
+    <string name="next_accent_rin">카가미네 린</string>
+    <string name="next_accent_len">카가미네 렌</string>
+    <string name="next_accent_luka">메구리네 루카</string>
+    <string name="next_accent_kaito">KAITO</string>
+    <string name="next_accent_meiko">MEIKO</string>
+    <string name="next_accent_tianyi">뤄톈이</string>
+    <string name="next_accent_yanhe">옌허</string>
+    <string name="next_accent_ling">웨정링</string>
+    <string name="next_accent_longya">웨정룽야</string>
+    <string name="next_accent_moke">즈위모커</string>
+    <string name="next_accent_moxian">모칭셴</string>
+</resources>

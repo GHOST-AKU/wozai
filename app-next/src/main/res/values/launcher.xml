@@ -1,0 +1,18 @@
+<resources>
+    <string name="next_icon">应用图标</string>
+    <string name="next_icon_ink">白底黑线</string>
+    <string name="next_icon_inverse">黑底白线</string>
+    <string name="next_icon_follow">跟随强调色</string>
+    <string name="next_accent_miku">初音未来</string>
+    <string name="next_accent_rin">镜音铃</string>
+    <string name="next_accent_len">镜音连</string>
+    <string name="next_accent_luka">巡音流歌</string>
+    <string name="next_accent_kaito">KAITO</string>
+    <string name="next_accent_meiko">MEIKO</string>
+    <string name="next_accent_tianyi">洛天依</string>
+    <string name="next_accent_yanhe">言和</string>
+    <string name="next_accent_ling">乐正绫</string>
+    <string name="next_accent_longya">乐正龙牙</string>
+    <string name="next_accent_moke">徵羽摩柯</string>
+    <string name="next_accent_moxian">墨清弦</string>
+</resources>

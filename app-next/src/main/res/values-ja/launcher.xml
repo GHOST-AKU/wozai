@@ -1,0 +1,18 @@
+<resources>
+    <string name="next_icon">アプリアイコン</string>
+    <string name="next_icon_ink">白地に黒</string>
+    <string name="next_icon_inverse">黒地に白</string>
+    <string name="next_icon_follow">アクセントカラーに合わせる</string>
+    <string name="next_accent_miku">初音ミク</string>
+    <string name="next_accent_rin">鏡音リン</string>
+    <string name="next_accent_len">鏡音レン</string>
+    <string name="next_accent_luka">巡音ルカ</string>
+    <string name="next_accent_kaito">KAITO</string>
+    <string name="next_accent_meiko">MEIKO</string>
+    <string name="next_accent_tianyi">洛天依</string>
+    <string name="next_accent_yanhe">言和</string>
+    <string name="next_accent_ling">楽正綾</string>
+    <string name="next_accent_longya">楽正龍牙</string>
+    <string name="next_accent_moke">徵羽摩柯</string>
+    <string name="next_accent_moxian">墨清弦</string>
+</resources>

@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -19,13 +20,31 @@ import dev.ghost.nearbyim.R
 internal val LocalVivid = staticCompositionLocalOf { false }
 
 internal enum class NextAccent(@get:StringRes val label: Int, val ink: Long, val pastel: Long,
-                               val companionInk: Long, val companionPastel: Long) {
+                               val companionInk: Long, val companionPastel: Long,
+                               val supportColor: Color? = null) {
     PURPLE(R.string.next_accent_purple, 0xFF6148A0, 0xFFCEBDFF, 0xFF8A4866, 0xFFFFB0CF),
     BLUE(R.string.next_accent_blue, 0xFF315BA2, 0xFFA9C7FF, 0xFF00696A, 0xFF80D5D5),
     TEAL(R.string.next_accent_teal, 0xFF006A60, 0xFF76D9C7, 0xFF425D91, 0xFFB1C8FF),
     GREEN(R.string.next_accent_green, 0xFF466525, 0xFFACD68B, 0xFF006875, 0xFF80D4E2),
     ORANGE(R.string.next_accent_orange, 0xFF934916, 0xFFFFB68A, 0xFF6B5F10, 0xFFD9CC78),
+    MIKU(R.string.next_accent_miku, 0xFF39C5BB),
+    RIN(R.string.next_accent_rin, 0xFFFFA500),
+    LEN(R.string.next_accent_len, 0xFFFFE211),
+    LUKA(R.string.next_accent_luka, 0xFFFFC0CB),
+    KAITO(R.string.next_accent_kaito, 0xFF0000FF),
+    MEIKO(R.string.next_accent_meiko, 0xFFD80000),
+    TIANYI(R.string.next_accent_tianyi, 0xFF66CCFF),
+    YANHE(R.string.next_accent_yanhe, 0xFF00FFCC),
+    LING(R.string.next_accent_ling, 0xFFEE0000),
+    LONGYA(R.string.next_accent_longya, 0xFF006666),
+    MOKE(R.string.next_accent_moke, 0xFF0080FF),
+    MOXIAN(R.string.next_accent_moxian, 0xFFFFFF00),
     ROSE(R.string.next_accent_rose, 0xFF934062, 0xFFFFB1CA, 0xFF6D528F, 0xFFD8BBFF);
+
+    // Fan support colors (https://blog.csdn.net/weixin_43420420/article/details/117324316).
+    // Keep the exact RGB for swatches and icons. Derive readable foreground tones separately.
+    constructor(@StringRes label: Int, rgb: Long) : this(label, rgb, rgb, rgb, rgb, Color(rgb))
+
 
     fun vivid(dark: Boolean): Color = when (this) {
         PURPLE -> if (dark) Color(0xFFB58AFF) else Color(0xFF7341DD)
@@ -34,6 +53,7 @@ internal enum class NextAccent(@get:StringRes val label: Int, val ink: Long, val
         GREEN -> if (dark) Color(0xFF64DA80) else Color(0xFF147840)
         ORANGE -> if (dark) Color(0xFFFFA24D) else Color(0xFFC24600)
         ROSE -> if (dark) Color(0xFFFF80BB) else Color(0xFFD20064)
+        else -> Color(ink)
     }
 
     companion object {
@@ -53,6 +73,15 @@ internal enum class NextAccent(@get:StringRes val label: Int, val ink: Long, val
     }
 }
 
+private fun readableTone(color: Color, dark: Boolean): Color {
+    val target = if (dark) Color.White else Color.Black
+    for (step in 0..20) {
+        val tone = lerp(color, target, step / 20f)
+        if (if (dark) tone.luminance() >= .28f else tone.luminance() <= .135f) return tone
+    }
+    return target
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 internal fun nextColors(dark: Boolean, accent: NextAccent, vivid: Boolean = false): ColorScheme {
     val base = if (dark) darkColorScheme() else expressiveLightColorScheme()
@@ -61,35 +90,35 @@ internal fun nextColors(dark: Boolean, accent: NextAccent, vivid: Boolean = fals
         val text = if (dark) Color(0xFFF7F7FA) else Color(0xFF19191C)
         val muted = if (dark) Color(0xFFACACB4) else Color(0xFF65656E)
         val inset = if (dark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)
-        val primary = accent.vivid(dark)
+        val primary = accent.supportColor?.let { readableTone(it, dark) } ?: accent.vivid(dark)
         val onAccent = if (dark) Color.Black else Color.White
         fun gray(amount: Float): Color {
             val level = if (dark) amount else 1f - amount
             return Color(level, level, level)
         }
-        val bubble = lerp(paper, primary, if (dark) .40f else .18f)
+        val bubble = lerp(paper, accent.supportColor ?: primary, if (dark) .40f else .18f)
         return base.copy(
             background = paper, surface = paper, onBackground = text, onSurface = text, surfaceTint = paper,
             surfaceContainerLowest = paper, surfaceContainerLow = if (dark) Color(0xFF101012) else Color(0xFFFAFAFC), surfaceContainer = inset,
             surfaceContainerHigh = if (dark) Color(0xFF242426) else Color(0xFFEFEFF3), surfaceContainerHighest = if (dark) Color(0xFF333336) else Color(0xFFE6E6EB),
             surfaceVariant = inset, onSurfaceVariant = muted,
             surfaceBright = if (dark) gray(.25f) else paper, surfaceDim = if (dark) paper else gray(.21f),
-            inverseSurface = text, inverseOnSurface = paper, inversePrimary = accent.vivid(!dark),
+            inverseSurface = text, inverseOnSurface = paper, inversePrimary = accent.supportColor?.let { readableTone(it, !dark) } ?: accent.vivid(!dark),
             outline = gray(.54f), outlineVariant = if (dark) Color(0xFF39393D) else Color(0xFFDADADF),
             primary = primary, onPrimary = onAccent, primaryContainer = bubble, onPrimaryContainer = text,
             secondary = primary, onSecondary = onAccent, secondaryContainer = if (dark) Color(0xFF303034) else Color(0xFFE9E9EE), onSecondaryContainer = text,
             tertiary = primary, onTertiary = onAccent, tertiaryContainer = gray(.28f), onTertiaryContainer = text,
         )
     }
-    val ink = Color(accent.ink)
-    val pastel = Color(accent.pastel)
+    val ink = accent.supportColor?.let { readableTone(it, false) } ?: Color(accent.ink)
+    val pastel = accent.supportColor?.let { readableTone(it, true) } ?: Color(accent.pastel)
     val primary = if (dark) pastel else ink
-    val tertiary = Color(if (dark) accent.companionPastel else accent.companionInk)
+    val tertiary = if (accent.supportColor != null) primary else Color(if (dark) accent.companionPastel else accent.companionInk)
     val paper = if (dark) Color(0xFF101013) else Color.White
     val text = if (dark) Color(0xFFF5F3FA) else Color(0xFF1B1920)
-    fun tint(amount: Float) = lerp(paper, primary, amount)
+    fun tint(amount: Float) = lerp(paper, accent.supportColor ?: primary, amount)
     val surface = tint(if (dark) .025f else .036f)
-    val fill = if (dark) lerp(paper, ink, .78f) else lerp(paper, pastel, .48f)
+    val fill = if (accent.supportColor != null) tint(if (dark) .28f else .36f) else if (dark) lerp(paper, ink, .78f) else lerp(paper, pastel, .48f)
     val onAccent = if (dark) Color(0xFF17151D) else Color.White
     val secondary = lerp(primary, if (dark) Color.LightGray else Color.DarkGray, .52f)
     return base.copy(
