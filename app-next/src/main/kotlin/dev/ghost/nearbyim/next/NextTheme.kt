@@ -16,6 +16,18 @@ internal enum class NextAccent(@get:StringRes val label: Int, val light: Long, v
     BLUE(R.string.next_accent_blue, 0xFF185BAA, 0xFFAAC9FF, 0xFFD8E6FF, 0xFF16447E),
     TEAL(R.string.next_accent_teal, 0xFF006B61, 0xFF85D6C8, 0xFFC0F1E7, 0xFF005149),
     ORANGE(R.string.next_accent_orange, 0xFF984500, 0xFFFFB783, 0xFFFFDFC8, 0xFF713300),
+    MIKU(R.string.next_accent_miku, 0xFF00796F, 0xFF73E6D7, 0xFFB0F5E9, 0xFF00534D),
+    RIN(R.string.next_accent_rin, 0xFF965000, 0xFFFFB850, 0xFFFFDEAD, 0xFF643300),
+    LEN(R.string.next_accent_len, 0xFF806300, 0xFFFFDD58, 0xFFFFF0A4, 0xFF544300),
+    LUKA(R.string.next_accent_luka, 0xFFA3336C, 0xFFFFAED1, 0xFFFFD9EA, 0xFF771747),
+    KAITO(R.string.next_accent_kaito, 0xFF204EB7, 0xFFAEC7FF, 0xFFDBE4FF, 0xFF163B86),
+    MEIKO(R.string.next_accent_meiko, 0xFFB32732, 0xFFFFB2B2, 0xFFFFDAD8, 0xFF831525),
+    TIANYI(R.string.next_accent_tianyi, 0xFF216A97, 0xFF90D5FF, 0xFFCBEAFF, 0xFF004D72),
+    YANHE(R.string.next_accent_yanhe, 0xFF496872, 0xFFAFCED7, 0xFFD3E8EF, 0xFF304C55),
+    LING(R.string.next_accent_ling, 0xFFAD284E, 0xFFFFADC4, 0xFFFFD9E3, 0xFF7C1537),
+    LONGYA(R.string.next_accent_longya, 0xFF386937, 0xFFA4DB99, 0xFFC8F1BE, 0xFF204C20),
+    MOKE(R.string.next_accent_moke, 0xFF006E91, 0xFF6AD7FF, 0xFFB6EDFF, 0xFF004E67),
+    MOXIAN(R.string.next_accent_moxian, 0xFF74458C, 0xFFE4B7F9, 0xFFF4DBFF, 0xFF533064),
     WALLPAPER(R.string.next_dynamic_color, 0xFF624398, 0xFFD8BFFF, 0xFFEBDDFF, 0xFF49316E);
 
     companion object {

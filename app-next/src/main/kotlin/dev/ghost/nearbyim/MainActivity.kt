@@ -1175,6 +1175,7 @@ class MainActivity : ComponentActivity() {
     fun setLanguage(value: String) { AppLanguage.select(this, value); if (Build.VERSION.SDK_INT < 33) recreate() }
     internal fun setAccent(value: NextAccent) {
         accent = value
+        if (LauncherIcon.read(this) == LauncherIcon.FOLLOW) LauncherIcon.select(this, LauncherIcon.FOLLOW, value)
         getSharedPreferences("ui", MODE_PRIVATE).edit().putString("nextAccent", value.name).apply()
     }
     fun chooseFolder() {
