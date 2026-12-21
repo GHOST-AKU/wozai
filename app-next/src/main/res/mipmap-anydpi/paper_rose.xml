@@ -3,7 +3,8 @@
     <foreground>
         <vector android:width="108dp" android:height="108dp"
             android:viewportWidth="1000" android:viewportHeight="1000">
-            <group android:pivotX="500" android:pivotY="500" android:scaleX="0.56" android:scaleY="0.56">
+            <group android:pivotX="500" android:pivotY="500" android:scaleX="0.73" android:scaleY="0.73"
+                android:translateX="-17" android:translateY="10">
                 <path android:fillColor="#934062" android:pathData="@string/ink_cord" />
                 <path android:fillColor="#934062" android:pathData="@string/ink_body" />
                 <path android:fillColor="#934062" android:pathData="@string/ink_rim" />

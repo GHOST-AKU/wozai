@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -242,6 +243,7 @@ private fun AccentDialog(selected: NextAccent, initialVivid: Boolean, dismiss: (
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         pair.forEach { accent ->
                             val colors = remember(accent, dark, vivid) { nextColors(dark, accent, vivid) }
+                            val swatch = accent.supportColor ?: colors.primary
                             val active = candidate == accent
                             val scale by animateFloatAsState(if (active) 1f else .87f,
                                 MaterialTheme.motionScheme.fastSpatialSpec(), label = "Palette selection")
@@ -251,9 +253,9 @@ private fun AccentDialog(selected: NextAccent, initialVivid: Boolean, dismiss: (
                                 .selectable(active, role = Role.RadioButton) { candidate = accent }.padding(10.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 Column(Modifier.scale(scale).size(46.dp).clip(CircleShape)) {
-                                    Box(Modifier.fillMaxWidth().weight(1f).background(colors.primary),
+                                    Box(Modifier.fillMaxWidth().weight(1f).background(swatch),
                                         contentAlignment = Alignment.Center) {
-                                        if (active) Text("✓", color = colors.onPrimary, style = MaterialTheme.typography.labelLarge)
+                                        if (active) Text("✓", color = if (swatch.luminance() > .179f) Color.Black else Color.White, style = MaterialTheme.typography.labelLarge)
                                     }
                                     Row(Modifier.weight(1f)) {
                                         Box(Modifier.weight(1f).fillMaxHeight().background(colors.primaryContainer))
