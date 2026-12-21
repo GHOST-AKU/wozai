@@ -514,8 +514,8 @@ public final class AttachmentTransferV2 implements AutoCloseable {
         return canceled;
     }
     private void discardSavedSource(TransferCheckpoint saved)throws IOException {if(saved.sourceReference().startsWith("snapshot:\n"))OwnedSnapshotSource.discardSaved(root.resolve(".sources-v2"),saved.sourceReference());}
-    private void retainPhoto(Task task)throws IOException {
-        if(task.source==null||!task.info.mime.startsWith("image/"))return;
+    private void retainPreview(Task task)throws IOException {
+        if(task.source==null||!(task.info.mime.startsWith("image/")||task.info.isVoiceMessage()))return;
         Path destination=AttachmentTransfer.file(root,task.info,true);if(Files.exists(destination,LinkOption.NOFOLLOW_LINKS))return;
         task.source.verifyUnchanged();
         if(task.source instanceof OwnedSnapshotSource) {
@@ -539,7 +539,7 @@ public final class AttachmentTransferV2 implements AutoCloseable {
         routePaused.remove(task.key);manualPauses.remove(pauseId(task.info.id,task.outgoing));
         endCreditWait(task);
         // Preview retention is optional and cannot revoke an authenticated delivery receipt.
-        if(state.equals("delivered"))try{retainPhoto(task);}catch(IOException ignored){}
+        if(state.equals("delivered"))try{retainPreview(task);}catch(IOException ignored){}
         task.canceled.set(true);closeTaskIO(task);if(task.partial!=null)Files.deleteIfExists(task.partial);
         closeResource(task.reservation);
         if(!state.equals("delivered")){if(!checkpoints.load(task.key).isPresent())checkpoint(task,TransferCheckpoint.State.ACTIVE);checkpoints.cancel(task.key);}

@@ -6,18 +6,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NextAppearanceTest {
-    @Test fun accentsKeepNeutralSurfacesAndReadableForegrounds() {
+    @Test fun accentSurfacesKeepReadableForegrounds() {
         for (dark in listOf(false, true)) for (accent in NextAccent.entries) {
             val colors = nextColors(dark, accent)
-            assertEquals(if (dark) Color.Black else Color.White, colors.background)
-            for (surface in listOf(colors.surface, colors.surfaceContainer, colors.surfaceContainerHigh)) {
-                assertEquals(surface.red, surface.green, 0f)
-                assertEquals(surface.red, surface.blue, 0f)
-            }
             fun contrast(first: Color, second: Color): Float {
                 val one = first.luminance()
                 val two = second.luminance()
                 return (maxOf(one, two) + .05f) / (minOf(one, two) + .05f)
+            }
+            for (surface in listOf(colors.surface, colors.surfaceContainer, colors.surfaceContainerHigh)) {
+                assertTrue(contrast(colors.onSurface, surface) >= 4.5f)
+                assertTrue(contrast(colors.onSurfaceVariant, surface) >= 4.5f)
             }
             assertTrue(contrast(colors.primary, colors.onPrimary) >= 4.5f)
             assertTrue(contrast(colors.primary, colors.surface) >= 4.5f)

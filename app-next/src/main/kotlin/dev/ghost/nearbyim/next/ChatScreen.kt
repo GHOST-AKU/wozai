@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.ghost.nearbyim.next
 
 import android.graphics.Bitmap
@@ -14,6 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,7 +64,33 @@ fun ChatScreen(
     onForward: (ChatStore.Conversation, String) -> Unit = host::forwardText,
 ) {
     val peer = state.selectedId ?: return
+    var changing by remember(peer) { mutableStateOf<ChatStore.Message?>(null) }
+    var recalling by remember(peer) { mutableStateOf(false) }
+    changing?.let { original ->
+        val quote = splitQuote(original.text)
+        var replacement by remember(original.id) { mutableStateOf(quote?.second ?: original.text) }
+        val body = quotedText(quote?.first, replacement)
+        val action = stringResource(if (recalling) R.string.next_recall else R.string.next_edit)
+        AlertDialog(onDismissRequest = { changing = null }, title = { Text(action) },
+            text = {
+                if (recalling) Text(stringResource(R.string.next_recall_prompt))
+                else OutlinedTextField(replacement, { replacement = it }, maxLines = 8,
+                    isError = !TextLimits.canSend(body, state.textLimit))
+            },
+            confirmButton = {
+                TextButton(enabled = state.canMutate && (recalling || replacement.isNotBlank() &&
+                    body != original.text && TextLimits.canSend(body, state.textLimit)), onClick = {
+                    if (host.chatController?.changeText(peer, original.id, if (recalling) null else body) == true)
+                        changing = null
+                }) { Text(action) }
+            },
+            dismissButton = { TextButton(onClick = { changing = null }) { Text(t("cancel")) } })
+    }
     var attachments by remember { mutableStateOf(false) }
+    var media by remember(peer) { mutableStateOf<String?>(null) }
+    media?.let { kind ->
+        GeneratedAttachment(host, peer, kind) { media = null }
+    }
     var reply by rememberSaveable(peer) { mutableStateOf<String?>(null) }
     var submittedReply by rememberSaveable(peer) { mutableStateOf<String?>(null) }
     var forwarding by rememberSaveable(peer) { mutableStateOf<String?>(null) }
@@ -83,6 +113,29 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val showLatest by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
     var jump by remember(peer) { mutableStateOf<String?>(null) }
+    LaunchedEffect(host.searchTarget, peer, state.messages.isEmpty()) {
+        val target = host.searchTarget ?: return@LaunchedEffect
+        if (target.first == peer && !state.loadingHistory && state.messages.isNotEmpty()) {
+            jump = target.second
+            host.searchTarget = null
+        }
+    }
+    var searching by rememberSaveable(peer) { mutableStateOf(false) }
+    if (searching) {
+        var query by rememberSaveable(peer) { mutableStateOf("") }
+        ModalBottomSheet(onDismissRequest = { searching = false }) {
+            Column(Modifier.fillMaxWidth().fillMaxHeight(.85f).imePadding()) {
+                OutlinedTextField(query, { query = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    label = { Text(stringResource(R.string.next_search_chat)) },
+                    leadingIcon = { AppIcon(R.drawable.outline_search_24) })
+                if (query.isNotBlank()) HistoryResults(host, query.trim(), peer, state) { _, key ->
+                    searching = false
+                    jump = key
+                }
+            }
+        }
+    }
     var highlight by remember(peer) { mutableStateOf<String?>(null) }
     var reference by rememberSaveable(peer) { mutableStateOf<String?>(null) }
     val timeline = remember(state.messages) { privateTimeline(state.messages) }
@@ -118,8 +171,8 @@ fun ChatScreen(
         knownNewest = newest
     }
     DisposableEffect(peer) { onDispose { host.visibleMessages(null, emptyList()) } }
-    LaunchedEffect(peer, state.ready, timeline) {
-        if (!state.ready) {
+    LaunchedEffect(peer, state.ready, timeline, searching) {
+        if (!state.ready || searching) {
             host.visibleMessages(null, emptyList())
             return@LaunchedEffect
         }
@@ -162,11 +215,9 @@ fun ChatScreen(
                     if (onOpenPrivateDevices != null) {
                         NetworkStatusButton(state, meshDeviceCount, onOpenPrivateDevices, peerId = peer)
                     }
-                    IconButton(onClick = {
-                        dock.dismiss()
-                        onVerifyIdentity()
-                    }) { AppIcon(R.drawable.outline_lock_24, t("verificationTitle")) }
-                    ConversationMenu(host, state, peer) {
+                    ConversationMenu(host, state, peer,
+                        onVerify = { dock.dismiss(); onVerifyIdentity() },
+                        onSearch = { dock.dismiss(); searching = true }) {
                         reply = null
                         forwarding = null
                         host.cancelDeferredSend()
@@ -210,7 +261,11 @@ fun ChatScreen(
                                 ChatDayHeading(message.time, day, calendar.today)
                             }
                             val preview = if (message.attachment == null) quotePreview(message.text) else ""
+                            val mutable = state.canMutate && message.outgoing && message.attachment == null &&
+                                !message.queued && !message.recalled && message.state in listOf("delivered", "read")
                             val actions = TextMessageOptions(
+                                edit = if (mutable) ({ recalling = false; changing = message }) else null,
+                                recall = if (mutable) ({ recalling = true; changing = message }) else null,
                                 reply = if (preview.isNotBlank()) ({
                                     reference = (if (message.outgoing) "s" else "p") + message.id
                                     reply = preview
@@ -219,7 +274,8 @@ fun ChatScreen(
                                 selectedEmoji = message.myReaction,
                                 forward = { forwarding = message.text },
                                 delete = if (state.ready) ({ host.deleteText(peer, message) }) else null,
-                                emojiReply = if (preview.isNotBlank() && state.canSend && !state.sendingAfterConnect)
+                                emojiReply = if (preview.isNotBlank() && state.canReact && !message.queued &&
+                                    (!message.outgoing || message.state in listOf("delivered", "read")) && !state.sendingAfterConnect)
                                     ({ emoji -> host.sendEmojiReply(peer, message, emoji) }) else null,
                             )
                             val stamps = timeline.stamps(key)
@@ -284,6 +340,12 @@ fun ChatScreen(
                                 AppIcon(R.drawable.outline_attach_file_24, t("attachments"))
                             }
                             DropdownMenu(expanded = attachments, onDismissRequest = { attachments = false }) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.next_voice)) },
+                                    leadingIcon = { AppIcon(R.drawable.voice_mic) },
+                                    onClick = { attachments = false; media = "voice" })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.next_folder)) },
+                                    leadingIcon = { AppIcon(R.drawable.send_folder) },
+                                    onClick = { attachments = false; media = "folder" })
                                 DropdownMenuItem(text = { Text(t("sendPhoto")) }, leadingIcon = { AppIcon(R.drawable.outline_photo_24) },
                                     onClick = { attachments = false; host.pickAttachments(true) })
                                 DropdownMenuItem(text = { Text(t("sendFile")) }, leadingIcon = { AppIcon(R.drawable.outline_attach_file_24) },
@@ -297,7 +359,7 @@ fun ChatScreen(
                     modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
                     enabled = state.draft.isNotBlank() && !state.sendingAfterConnect && canSubmitText(body, state.textLimit,
                         state.canSend || state.canConnectOnSend, state.draftLoading)) {
-                    if (state.saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    if (state.saving) LoadingIndicator(Modifier.size(20.dp))
                     else AppIcon(R.drawable.outline_send_24, t("send"))
                 }
             }
@@ -360,7 +422,9 @@ private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: 
                         color = if (message.outgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = bubble,
                     ) {
-                        if (record == null) TextMessageActions(message.text, shape, options = actions) {
+                        if (message.recalled) Text(stringResource(R.string.next_recalled),
+                            trackBody.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
+                        else if (record == null) TextMessageActions(message.text, shape, options = actions) {
                             QuotedMessageText(message.text, trackBody.padding(horizontal = 16.dp, vertical = 12.dp),
                                 actions.jump) { folded = it }
                         } else Column(Modifier.width(bubbleCap).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -372,7 +436,10 @@ private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: 
                 Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(timestamp, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (message.outgoing && record == null) ReceiptMark(message.state)
+                    if (message.edited && !message.recalled)
+                        Text(stringResource(R.string.next_edited), style = MaterialTheme.typography.labelSmall)
+                    if (message.queued) Text(stringResource(R.string.next_queued), style = MaterialTheme.typography.labelSmall)
+                    else if (message.outgoing && record == null && !message.edited) ReceiptMark(message.state)
                     if (message.outgoing && record?.info?.isPreviewablePhoto() == true && finished) ReceiptMark(message.state)
                 }
             }
@@ -412,6 +479,9 @@ private fun ReceiptMark(state: String, onPhoto: Boolean = false) {
 @Composable
 private fun AttachmentContent(record: AttachmentRecord, host: MainActivity, peer: String, canAttach: Boolean) {
     val finished = record.state == "received" || record.state == "delivered"
+    if (record.info.isVoiceMessage && finished) {
+        VoicePlayer(host, peer, record)
+    }
     val photo = record.info.isPreviewablePhoto()
     var expanded by remember(record.info.id) { mutableStateOf(false) }
     val openMenu = remember { { expanded = true } }
@@ -526,11 +596,37 @@ private fun AttachmentActionsMenu(expanded: Boolean, onDismiss: () -> Unit, reco
     val name = AttachmentInfo.displayName(record.info.name)
     val label = stringResource(R.string.next_copy_filename)
     val route = host.attachmentRoute(record)
+    var details by remember(peer, record.info.id) { mutableStateOf(false) }
+    if (details) AlertDialog(onDismissRequest = { details = false },
+        title = { Text(stringResource(R.string.next_transfer_details)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(name, style = MaterialTheme.typography.titleMedium)
+                val direction = stringResource(if (record.outgoing) R.string.next_outbound else R.string.next_inbound)
+                Text("$direction · " + t(record.stateKey()), color = MaterialTheme.colorScheme.primary)
+                LiveTransferMeasurements(record, peer, host.chatController)
+                if (route.isNotBlank()) Text(route)
+                HorizontalDivider()
+                Text(record.info.mime)
+                Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.info.time)))
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Column {
+                        Text("ID  " + record.info.id, style = MaterialTheme.typography.bodySmall)
+                        record.info.hash?.let { Text("SHA-256  $it", style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { details = false }) { Text(stringResource(android.R.string.ok)) } })
     var showLocation by remember(peer, record.info.id) { mutableStateOf(false) }
     if (showLocation) SavedLocationDialog(host, peer, record) { showLocation = false }
     MessageActionMenu(expanded, onDismiss) {
         Text(t(record.stateKey()), Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelMedium)
+        MessageActionItem(stringResource(R.string.next_transfer_details), R.drawable.outline_info_24) {
+            onDismiss()
+            details = true
+        }
         if (complete && record.info.mime.startsWith("image/")) {
             MessageActionItem(t("gallerySave"), R.drawable.outline_photo_24) {
                 onDismiss()

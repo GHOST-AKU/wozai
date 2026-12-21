@@ -1,8 +1,5 @@
 # 我在 · NearbyIM
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Q0V82CLC7G)
-[![Liberapay](https://img.shields.io/badge/Liberapay-Donate-F6C915?logo=liberapay&logoColor=black)](https://liberapay.com/GHOST_AKU/)
-
 [![XERJ Corpus Hub](https://img.shields.io/badge/XERJ%20Corpus%20Hub-Featured-5865F2)](https://hub.xerj.org/contributors/GHOST-AKU)
 
 > 开发入口：[当前进度](docs/status.md) · [文档导航](docs/README.md) · [源码结构](docs/repository-map.md)。下文功能以 0.4 主线为准，公开安装包和历史说明会标出对应版本。

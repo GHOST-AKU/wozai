@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.ghost.nearbyim.next
 
 import androidx.compose.foundation.layout.*
@@ -77,7 +79,7 @@ fun NearbyScreen(state: NextState, host: MainActivity, showTitle: Boolean = true
                     Text(t("allowDiscoverable"))
                 }
             }
-            if (searching) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 24.dp))
+            if (searching) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 24.dp))
             if (state.connecting && state.approvalId == null) ListItem(headlineContent = { Text(state.status) },
                 trailingContent = { TextButton(onClick = host::disconnect) { Text(t("cancelConnection")) } })
             SectionLabel(t("discovered"))

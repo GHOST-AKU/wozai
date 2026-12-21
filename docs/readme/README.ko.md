@@ -1,8 +1,5 @@
 # 我在 · NearbyIM
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Q0V82CLC7G)
-[![Liberapay](https://img.shields.io/badge/Liberapay-Donate-F6C915?logo=liberapay&logoColor=black)](https://liberapay.com/GHOST_AKU/)
-
 > 개발 정보: [날짜별 현황](../status.md) · [문서 안내](../README.md) · [소스 구조](../repository-map.md). 아래 릴리스 설명은 해당 버전 기준이며 main과 미병합 변경은 현황 문서에서 구분합니다.
 
 [简体中文](../../README.md) | [English](README.en.md) | [日本語](README.ja.md) | **한국어**

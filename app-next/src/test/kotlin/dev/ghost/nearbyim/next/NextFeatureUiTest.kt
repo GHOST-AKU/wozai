@@ -133,7 +133,8 @@ class NextFeatureUiTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(40)
         val anchor = compose.onNodeWithTag("bubble-message-19").assertIsDisplayed()
         val previousTop = anchor.fetchSemanticsNode().boundsInRoot.top
-        compose.onNodeWithContentDescription(host.text("verificationTitle")).performClick()
+        compose.onNodeWithContentDescription("Fixture · " + host.text("more")).performClick()
+        compose.onNodeWithText(host.text("verificationTitle")).performClick()
         compose.onNodeWithTag("verification-page").assertIsDisplayed()
         compose.onNode(hasContentDescription(host.text("backToChats")) and
             hasAnyAncestor(hasTestTag("verification-page"))).performClick()
@@ -222,7 +223,7 @@ class NextFeatureUiTest {
     @Test fun automaticGalleryPreferencePersistsWhenToggled() {
         val host = compose.activity
         host.setContent { NextTheme { SettingsScreen(NextState(ready = true), host) } }
-        val toggle = compose.onNodeWithContentDescription(host.text("galleryAutoSave"))
+        val toggle = compose.onNodeWithText(host.text("galleryAutoSave"))
         val original = requireNotNull(host.automaticPhotos())
         toggle.performScrollTo().performClick()
         compose.runOnIdle { assertEquals(!original, host.automaticPhotos()) }
@@ -394,9 +395,10 @@ class NextFeatureUiTest {
 
     @Test fun accentSettingUpdatesAndPersists() {
         compose.onNodeWithText("设置").performClick()
-        compose.onNodeWithText("强调色").performClick()
-        compose.onNodeWithText("青绿").performClick()
-        compose.onNodeWithText("青绿").assertIsDisplayed()
+        compose.onNodeWithText("主题配色").performScrollTo().performClick()
+        compose.onNodeWithText("薄荷青").performScrollTo().performClick()
+        compose.onNodeWithText(compose.activity.text("save")).performClick()
+        compose.onNodeWithText("柔和 · 薄荷青").assertIsDisplayed()
         compose.runOnIdle { assertEquals(NextAccent.TEAL, compose.activity.accent) }
         compose.activityRule.scenario.recreate()
         compose.runOnIdle { assertEquals(NextAccent.TEAL, compose.activity.accent) }
@@ -457,7 +459,8 @@ class NextFeatureUiTest {
         val host = compose.activity
         host.setContent { NextTheme { NextApp(NextState(ready = true, selectedId = "fixture", selectedName = "Fixture",
             openedPrivateChat = "fixture-chat"), host) } }
-        compose.onNodeWithContentDescription(host.text("verificationTitle")).performClick()
+        compose.onNodeWithContentDescription("Fixture · " + host.text("more")).performClick()
+        compose.onNodeWithText(host.text("verificationTitle")).performClick()
         compose.onNodeWithContentDescription(host.text("more")).performClick()
         compose.onNodeWithText(host.text("transferDiagnostics")).assertIsDisplayed().performClick()
         // The service is deliberately unavailable: copying must fail clearly, never fabricate diagnostics.
@@ -481,7 +484,8 @@ class NextFeatureUiTest {
         val state = mutableStateOf(NextState(ready = true, selectedId = "fixture", selectedName = "Fixture",
             verification = snapshot, encrypted = true, openedPrivateChat = "fixture-chat"))
         host.setContent { NextTheme { NextApp(state.value, host) } }
-        compose.onNodeWithContentDescription(host.text("verificationTitle")).performClick()
+        compose.onNodeWithContentDescription("Fixture · " + host.text("more")).performClick()
+        compose.onNodeWithText(host.text("verificationTitle")).performClick()
         compose.onNodeWithTag("verification-page").assertIsDisplayed()
         compose.onNodeWithTag("chat-root").assertDoesNotExist()
         if (wide) {

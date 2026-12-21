@@ -59,12 +59,22 @@ public final class ProtocolV4 {
         if(!TextLimits.validLimit(textLimit))throw new IOException("Invalid text capacity");
         if(bytes==null||bytes.length<22||bytes.length>MAX_PLAINTEXT_BYTES)throw new IOException("Invalid NIM4 plaintext size");
         DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes));if(in.readInt()!=MAGIC||in.readUnsignedByte()!=4)throw new IOException("Unsupported NIM4 plaintext");
-        int type=in.readUnsignedByte();long timestamp=in.readLong();String id=text(in,64),body=text(in,type==Frame.REPLY_V1 ? textLimit + 37 : type==Frame.TEXT?textLimit:Protocol.MAX_TEXT_BYTES);byte[] data=new byte[0];
+        int type=in.readUnsignedByte();long timestamp=in.readLong();String id=text(in,64),body=text(in,type==Frame.EDIT_V1 ? textLimit + 36 : type==Frame.REPLY_V1 ? textLimit + 37 : type==Frame.TEXT?textLimit:Protocol.MAX_TEXT_BYTES);byte[] data=new byte[0];
         if(type==Frame.ATTACHMENT_V2||type==Frame.AVATAR||type==Frame.FILE_ROUTE||type==Frame.FILE_LINK||type==Frame.READ_RECEIPT){int size=in.readInt();int maximum=type==Frame.READ_RECEIPT?ReadReceiptPacket.MAX_BYTES:type==Frame.FILE_LINK?FileLinkCodec.MAX_PACKET_BYTES:type==Frame.AVATAR?AvatarCodec.MAX_PACKET_BYTES:type==Frame.FILE_ROUTE?FileRouteCodec.MAX_PACKET_BYTES:TransferCodec.MAX_PACKET_BYTES;if(size<0||size>maximum||size>in.available())throw new IOException("Invalid binary packet size");data=new byte[size];in.readFully(data);}
         if(in.available()!=0)throw new IOException("Trailing NIM4 plaintext");Frame frame=new Frame(type,id,body,timestamp,0,data);validate(frame,textLimit);return frame;
     }
     private static void validate(Frame frame,int textLimit)throws IOException {
         if(frame==null||frame.id==null||frame.body==null||frame.data==null||frame.timestamp<0||frame.offset!=0)throw new IOException("Invalid NIM4 frame");
+        if (frame.mutation()) {
+            if (frame.timestamp == 0 || frame.data.length != 0 || frame.body.length() < 36)
+                throw new IOException("Invalid mutation");
+            Protocol.identity(frame.id);
+            Protocol.identity(frame.body.substring(0,36));
+            if (frame.type == Frame.EDIT_V1)
+                Protocol.validate(new Frame(Frame.TEXT, frame.id, frame.body.substring(36), frame.timestamp), textLimit);
+            else if (frame.body.length() != 36) throw new IOException("Invalid recall");
+            return;
+        }
         if (frame.type == Frame.REPLY_V1 || frame.type == Frame.REACTION_V1) {
             // Direction is relative to the authenticated author, never a supplied peer identity.
             if (frame.data.length != 0 || frame.body.length() < 37 || "sp".indexOf(frame.body.charAt(0)) < 0)

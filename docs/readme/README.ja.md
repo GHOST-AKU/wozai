@@ -1,8 +1,5 @@
 # 我在 · NearbyIM
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Q0V82CLC7G)
-[![Liberapay](https://img.shields.io/badge/Liberapay-Donate-F6C915?logo=liberapay&logoColor=black)](https://liberapay.com/GHOST_AKU/)
-
 > 開発情報：[日付付き進捗](../status.md)・[文書一覧](../README.md)・[ソース構成](../repository-map.md)。以下のリリース説明は各バージョンの範囲を示します。main と未マージの変更は進捗ページで区別しています。
 
 [简体中文](../../README.md) | [English](README.en.md) | **日本語** | [한국어](README.ko.md)

@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="next_dynamic_color">桌布配色</string>
     <string name="next_experiment">Android 實驗用戶端</string>
     <string name="next_independent_profile">此版本的裝置身分、信任和聊天記錄獨立儲存。</string>
     <string name="next_measurement_pending">速度與剩餘時間：暫無測量資料</string>
@@ -8,11 +7,6 @@
     <string name="next_recognized">已認可</string>
     <string name="next_not_recognized">未認可</string>
     <string name="next_qr_saved">二維碼已儲存</string>
-    <string name="next_accent">強調色</string>
-    <string name="next_accent_purple">紫色</string>
-    <string name="next_accent_blue">藍色</string>
-    <string name="next_accent_teal">青綠</string>
-    <string name="next_accent_orange">橙色</string>
     <string name="next_emoji_default">預設</string>
     <string name="next_emoji_resize">調整表情面板高度</string>
     <string name="next_emoji_expand">展開表情面板</string>
@@ -65,4 +59,35 @@
     <string name="next_share_chat">分享到聊天</string>
     <string name="next_review_shared">檢查附件</string>
     <string name="next_share_invalid">分享內容無效或無法存取</string>
+    <string name="next_edit">編輯訊息</string>
+    <string name="next_recall">收回訊息</string>
+    <string name="next_recall_prompt">將移除雙方聊天中的原文。已儲存的副本和通知仍可能保留。</string>
+    <string name="next_recalled">訊息已收回</string>
+    <string name="next_edited">已編輯</string>
+    <string name="next_queued">待確認</string>
+    <string name="next_transfer_details">傳輸詳情</string>
+    <string name="next_outbound">傳送</string>
+    <string name="next_inbound">接收</string>
+    <string name="next_search_all">搜尋對話、訊息和檔案</string>
+    <string name="next_voice">語音訊息</string>
+    <string name="next_folder">傳送資料夾</string>
+    <string name="next_voice_error">錄音失敗，請檢查麥克風權限</string>
+    <string name="next_folder_error">無法打包，請檢查目錄權限和可用空間</string>
+    <string name="next_packing">正在壓縮資料夾…</string>
+    <string name="next_file_count">%1$d 個檔案 · 保留目錄結構</string>
+    <string name="next_stop_recording">結束錄音</string>
+    <string name="next_play_audio">播放</string>
+    <string name="next_pause_audio">暫停</string>
+    <string name="next_search_chat">搜尋此對話</string>
+    <string name="next_dynamic_color">動態取色</string>
+    <string name="next_wallpaper_hint">跟隨系統桌布配色</string>
+    <string name="next_accent">主題配色</string>
+    <string name="next_accent_purple">雲藤紫</string>
+    <string name="next_accent_blue">海灣藍</string>
+    <string name="next_accent_teal">薄荷青</string>
+    <string name="next_accent_orange">陶杏橙</string>
+    <string name="next_accent_green">苔蘚綠</string>
+    <string name="next_accent_rose">薔薇粉</string>
+    <string name="next_soft">柔和</string>
+    <string name="next_vivid">亮彩</string>
 </resources>

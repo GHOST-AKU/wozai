@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.ghost.nearbyim.next
 
 import android.text.format.Formatter
@@ -59,9 +61,9 @@ fun TransferMeasurements(record: AttachmentRecord, measurement: TransferProgress
     }
     if (record.active()) {
         val fraction = transferFraction(record, measurement)
-        if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (fraction == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
         else {
-            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            LinearWavyProgressIndicator(progress = { fraction }, trackColor = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth())
             Text(t("attachmentProgress", (fraction * 100).toInt(), t(record.stateKey())), style = MaterialTheme.typography.labelSmall)
         }
     }

@@ -19,6 +19,16 @@ val sharedJava by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("generated/sharedJava"))
 }
 
+// All supported launchers use adaptive icons (API 26+). Android scales the
+// highest-density foreground and monochrome layers for smaller displays.
+val composeResources by tasks.registering(Sync::class) {
+    from(rootProject.file("app/src/main/res")) {
+        exclude("mipmap-*/ic_launcher.png", "mipmap-*/ic_launcher_round.png")
+        exclude("mipmap-mdpi/*.png", "mipmap-hdpi/*.png", "mipmap-xhdpi/*.png", "mipmap-xxhdpi/*.png")
+    }
+    into(layout.buildDirectory.dir("generated/composeResources"))
+}
+
 val meshJava by tasks.registering(Sync::class) {
     from(rootProject.file("mesh/android-radio/src")) { exclude("**/RadioLab.java") }
     into(layout.buildDirectory.dir("generated/meshJava"))
@@ -79,12 +89,12 @@ android {
             if (signingStore != null) signingConfig = signingConfigs.getByName("persistent")
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "release-rules.pro")
         }
     }
     sourceSets.getByName("main") {
         java.srcDir(layout.buildDirectory.dir("generated/sharedJava"))
-        res.srcDirs(rootProject.file("app/src/main/res"), "src/main/res")
+        res.srcDir(composeResources)
         java.srcDir(layout.buildDirectory.dir("generated/meshJava"))
         jniLibs.srcDir(layout.buildDirectory.dir("generated/meshNative"))
         assets.srcDir(layout.buildDirectory.dir("generated/meshAssets"))
@@ -110,7 +120,7 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.09.01"))
     implementation("androidx.activity:activity-compose:1.11.0")
-    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material3:material3:1.5.0-alpha08")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
@@ -126,5 +136,5 @@ dependencies {
 }
 
 tasks.named("preBuild").configure {
-    dependsOn(meshJava, meshNative, meshNotices, androidNotices, ":app:checkI18n", ":app:checkAppIcons", ":app:checkQrArtifact")
+    dependsOn(composeResources, meshJava, meshNative, meshNotices, androidNotices, ":app:checkI18n", ":app:checkAppIcons", ":app:checkQrArtifact")
 }

@@ -9,7 +9,8 @@ import dev.ghost.nearbyim.core.AttachmentBatchQueue.RetryState
 import dev.ghost.nearbyim.core.AttachmentRecord
 
 @Composable
-internal fun ConversationMenu(host: MainActivity, state: NextState, peer: String, beforeClear: () -> Unit) {
+internal fun ConversationMenu(host: MainActivity, state: NextState, peer: String,
+                              onVerify: () -> Unit, onSearch: () -> Unit, beforeClear: () -> Unit) {
     val controller = host.chatController
     var expanded by remember(peer, controller) { mutableStateOf(false) }
     var confirmClear by remember(peer, controller) { mutableStateOf(false) }
@@ -19,6 +20,13 @@ internal fun ConversationMenu(host: MainActivity, state: NextState, peer: String
             AppIcon(R.drawable.outline_more_vert_24, state.selectedName + " · " + t("more"))
         }
         DropdownMenu(expanded, { expanded = false }) {
+            DropdownMenuItem(text = { Text(androidx.compose.ui.res.stringResource(R.string.next_search_chat)) },
+                leadingIcon = { AppIcon(R.drawable.outline_search_24) },
+                onClick = { expanded = false; onSearch() })
+            DropdownMenuItem(text = { Text(t("verificationTitle")) },
+                leadingIcon = { AppIcon(R.drawable.outline_lock_24) },
+                onClick = { expanded = false; onVerify() })
+            HorizontalDivider()
             if (connected && state.verification != null) {
                 DropdownMenuItem(text = { Text(t("transferDiagnostics")) }, onClick = {
                     expanded = false

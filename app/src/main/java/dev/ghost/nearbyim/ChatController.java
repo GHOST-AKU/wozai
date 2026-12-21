@@ -45,7 +45,7 @@ public final class ChatController implements TransportListener {
     public List<ChatStore.TrustedDevice> trustedDevices = new ArrayList<>();
     private Map<String,String> verifiedRoots=new HashMap<>();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService storage = Executors.newSingleThreadExecutor();
+    private final ExecutorService storage;
     private final SharedPreferences preferences;
     private volatile boolean readReceiptsEnabled;
     private volatile long readPolicyRevision;
@@ -56,8 +56,8 @@ public final class ChatController implements TransportListener {
     private final BluetoothTransport bluetooth;
     private final WifiDirectTransport direct;
     private final DeviceIdentity identity;
-    private final CompletableFuture<byte[]> noiseIdentity=new CompletableFuture<>();
-    private final TrustPolicy trust = new TrustPolicy();
+    private final CompletableFuture<byte[]> noiseIdentity;
+    private final TrustPolicy trust;
     private final Hooks hooks;
     private Runnable observer, reconnectTimeout;
     private boolean refreshingHistory, refreshHistoryAgain;
@@ -71,6 +71,7 @@ public final class ChatController implements TransportListener {
     }
 
     public void loadOlderMessages(String peer) {
+        if (hub != this) { hub.loadOlderMessages(peer); return; }
         if (!Objects.equals(peer, selectedId) || loadingHistory || !hasOlderMessages) return;
         if (messages.isEmpty()) return;
         List<ChatStore.Message> current = messages;
@@ -126,6 +127,72 @@ public final class ChatController implements TransportListener {
 
     // Drain one saved version per ACK. A replacement has its own event ID, so a
     // late ACK cannot discard the newer choice. Never replay to another root.
+    private String inflight;
+    private boolean loadingQueue, drainAgain;
+
+    private void flushOutbox() {
+        FramedSession wire = active;
+        if (!messageEventsEnabled || wire == null || !connected || inflight != null) return;
+        if (loadingQueue) { drainAgain = true; return; }
+        loadingQueue = true;
+        drainAgain = false;
+        String peer = connectedPeerId;
+        Frame[] queued = new Frame[1];
+        db(() -> queued[0] = store.nextQueued(peer,wire.remotePublicKey(),wire.mutationsActive()), () -> {
+            loadingQueue = false;
+            if (wire != active || queued[0] == null) {
+                if (drainAgain || wire != active) flushOutbox();
+                return;
+            }
+            Frame frame = queued[0];
+            if (frame.type == Frame.REPLY_V1 && !wire.messageEventsActive())
+                frame = new Frame(Frame.TEXT,frame.id,frame.body.substring(37),frame.timestamp);
+            if (!wire.send(frame)) { fail(UiText.of("sendInterrupted")); return; }
+            String event = inflight = frame.id;
+            main.postDelayed(() -> {
+                if (active == wire && event.equals(inflight)) closeActive(UiText.of("peerUnresponsive"));
+            }, 30000);
+        }, () -> loadingQueue = false);
+    }
+
+    public boolean canMutate() { return canSend() && active.mutationsActive(); }
+
+    public boolean changeText(String peer, String id, String replacement) {
+        if (!Objects.equals(selectedId,peer) || !canMutate()) return false;
+        return sendFrame(new Frame(replacement == null ? Frame.RECALL_V1 : Frame.EDIT_V1,
+            UUID.randomUUID().toString(), id + (replacement == null ? "" : replacement),
+            System.currentTimeMillis()), null);
+    }
+
+    public boolean queueOffline(String peer, String body, String draft, String reference) {
+        String root = rememberedRoot(peer);
+        if (!messageEventsEnabled || root == null || savingMessage || !Objects.equals(peer,selectedId)
+            || !TextLimits.canSend(body,TextLimits.LEGACY_BYTES)) return false;
+        Frame frame = new Frame(reference == null ? Frame.TEXT : Frame.REPLY_V1,
+            UUID.randomUUID().toString(), reference == null ? body : reference+body,System.currentTimeMillis());
+        try { ProtocolV4.encode(frame,TextLimits.LEGACY_BYTES); } catch (IOException invalid) { return false; }
+        return enqueueText(peer,selectedName,root,frame,draft);
+    }
+
+    private boolean enqueueText(String peer, String name, String root, Frame frame, String draft) {
+        savingMessage = true;
+        changed();
+        boolean[] saved = new boolean[1];
+        db(() -> saved[0] = store.enqueue(peer,name,root,frame), () -> {
+            savingMessage = false;
+            if (!saved[0]) { fail(UiText.of("invalidMessage")); return; }
+            if (draft != null) {
+                hub.savedMessageId = frame.id;
+                hub.savedMessagePeer = peer;
+                hub.savedMessageBody = draft;
+            }
+            changed();
+            refresh();
+            hub.session(peer).flushOutbox();
+        }, () -> savingMessage = false);
+        return true;
+    }
+
     private void flushReaction() {
         FramedSession wire = active;
         if (readingReaction || pendingReactionId != null || wire == null || !wire.messageEventsActive() || !connected) return;
@@ -153,7 +220,50 @@ public final class ChatController implements TransportListener {
     private String expectedAutomaticRoot;
     private volatile boolean destroyed;
 
-    public ChatController(Context context, Hooks hooks) {
+    // Only the service controller listens and owns identity, history and storage.
+    // Each extra LAN connection has its own handshake, receipts and file routes.
+    private final ChatController hub;
+    private final List<ChatController> lanes = new ArrayList<>();
+
+    public ChatController session(String peer) {
+        if (peer != null) for (ChatController lane : hub.lanes)
+            if (peer.equals(lane.connectionPeer())) return lane;
+        return hub;
+    }
+    public ChatController focused() { return session(hub.selectedId); }
+    public Set<String> connectedPeers() {
+        Set<String> result = new HashSet<>();
+        for (ChatController lane : hub.lanes) if (lane.connected) result.add(lane.connectedPeerId);
+        return result;
+    }
+    public ChatController approvalSession() {
+        for (ChatController lane : hub.lanes) if (lane.approvalId != null) return lane;
+        return hub;
+    }
+    public boolean canAddSession() {
+        if (!messageEventsEnabled) return active == null && !connecting;
+        for (ChatController lane : hub.lanes)
+            if (lane.connecting || lane.active != null && !lane.connected) return false;
+        return connectedPeers().size() < 4;
+    }
+    private ChatController available(int mode) {
+        if (hub != this || !messageEventsEnabled) return this;
+        if (!canAddSession()) return null;
+        if (active == null && !savingMessage) return this;
+        if (mode != Peer.LAN) return null;
+        for (ChatController lane : lanes)
+            if (lane != this && lane.active == null && !lane.savingMessage) return lane;
+        if (lanes.size() >= 4) return null;
+        return new ChatController(applicationContext,hooks,this);
+    }
+
+    public ChatController(Context context, Hooks hooks) { this(context,hooks,null); }
+    private ChatController(Context context, Hooks hooks, ChatController owner) {
+        hub = owner == null ? this : owner;
+        hub.lanes.add(this);
+        storage = owner == null ? Executors.newSingleThreadExecutor() : owner.storage;
+        trust = owner == null ? new TrustPolicy() : owner.trust;
+        noiseIdentity = owner == null ? new CompletableFuture<>() : owner.noiseIdentity;
         this.hooks = hooks;applicationContext=context.getApplicationContext();resolver=applicationContext.getContentResolver();preferences = context.getSharedPreferences("identity", Context.MODE_PRIVATE);
         readReceiptsEnabled=preferences.getBoolean("readReceipts",true);
         String id = preferences.getString("id", null);
@@ -162,15 +272,29 @@ public final class ChatController implements TransportListener {
         localId = id; nickname = preferences.getString("nickname", null);
         if (nickname == null) { nickname = AndroidText.initialNickname(context, existingIdentity); preferences.edit().putString("nickname", nickname).apply(); }
         DeviceIdentity loaded = null;
-        try { loaded = AndroidIdentity.load(); }
+        try { loaded = owner == null ? AndroidIdentity.load() : owner.identity; }
         catch (GeneralSecurityException | RuntimeException e) { error = UiText.of("identityUnavailableRestart"); }
         identity = loaded;
         avatarListener=root->main.post(()->{
             if(!destroyed&&identity!=null&&identity.publicKey().equals(root)&&avatarSync!=null)avatarSync.localChanged();
         });
-        if(identity!=null)storage.execute(()->{try{noiseIdentity.complete(AndroidNoiseIdentity.load(applicationContext,identity));}catch(Exception failure){noiseIdentity.completeExceptionally(failure);main.post(()->{if(!destroyed)fail(UiText.of("identityUnavailableRestart"));});}});
-        else noiseIdentity.completeExceptionally(new IOException("Device identity unavailable"));
-        store = new ChatStore(context); lan = new LanTransport(context, this); bluetooth = new BluetoothTransport(context, this);direct=new WifiDirectTransport(context,this);
+        if (owner == null) {
+            if(identity!=null)storage.execute(()->{try{noiseIdentity.complete(AndroidNoiseIdentity.load(applicationContext,identity));}catch(Exception failure){noiseIdentity.completeExceptionally(failure);main.post(()->{if(!destroyed)fail(UiText.of("identityUnavailableRestart"));});}});
+            else noiseIdentity.completeExceptionally(new IOException("Device identity unavailable"));
+        }
+        store = owner == null ? new ChatStore(context) : owner.store; lan = new LanTransport(context, this); bluetooth = new BluetoothTransport(context, this);direct=new WifiDirectTransport(context,this);
+        if (owner != null) {
+            readReceiptsEnabled = owner.readReceiptsEnabled;
+            lanRunning = owner.lanRunning;
+            attachmentStorage = owner.attachmentStorage;
+            trustedDevices = owner.trustedDevices;
+            verifiedRoots = owner.verifiedRoots;
+            selectedId = owner.selectedId;
+            selectedName = owner.selectedName;
+            scopedAttachmentProgress = messageEventsEnabled = true;
+            AndroidAvatars.get(applicationContext).listen(avatarListener);
+            return;
+        }
         if(identity!=null)db(()->store.invalidateLocalVerifications(identity.publicKey()),null);
         try{attachmentStorage=new TransferStorageBudget(store.attachmentsRoot(),preferences.getLong("attachmentQuota",TransferStorageBudget.DEFAULT_QUOTA));}catch(IOException error){this.error=attachmentError(error);}
         db(store::recoverPending, null); refresh();
@@ -179,7 +303,7 @@ public final class ChatController implements TransportListener {
     public void observe(Runnable observer) { this.observer = observer; if (observer != null) observer.run(); }
     /** An older Activity can stop after its successor has subscribed. */
     public void unobserve(Runnable observer) { if (this.observer == observer) this.observer = null; }
-    private void changed() { if (!destroyed) { hooks.onChanged(); if (observer != null) observer.run(); } }
+    private void changed() { if (!destroyed) { if (this != hub) { hub.changed(); return; } hooks.onChanged(); if (observer != null) observer.run(); } }
     public boolean needsForeground() { return lanRunning || bluetoothRunning || connecting || active != null; }
     public boolean hasSession() { return active != null; }
     public boolean bluetoothAvailable() { return bluetooth.available(); }
@@ -194,6 +318,7 @@ public final class ChatController implements TransportListener {
     public boolean canObserveMessages(String peer){FramedSession wire=active;return readReceiptsEnabled&&(wire==null||!Objects.equals(connectedPeerId,peer)||wire.readReceiptsActive());}
     public boolean readReceiptsEnabled(){return readReceiptsEnabled;}
     public void setReadReceiptsEnabled(boolean enabled){
+        for (ChatController lane : lanes) if (lane != this) lane.setReadReceiptsEnabled(enabled);
         if(readReceiptsEnabled==enabled)return;
         readReceiptsEnabled=enabled;long revision=++readPolicyRevision;FramedSession wire=active;
         // Revocation is immediate; enabling waits for the durable preference and outbox cleanup.
@@ -208,6 +333,7 @@ public final class ChatController implements TransportListener {
         queueObserved(peer, ids);
     }
     public void observedNotification(String peer, String generation, List<String> ids) {
+        if (this == hub && session(peer) != this) { session(peer).observedNotification(peer,generation,ids); return; }
         if (matchesNotificationSession(peer, generation)) queueObserved(peer, ids);
     }
     private void queueObserved(String peer, List<String> ids) {
@@ -224,9 +350,11 @@ public final class ChatController implements TransportListener {
         String clean = name.trim();
         try { Protocol.write(new ByteArrayOutputStream(), new Frame(Frame.HELLO, localId, clean, 1)); }
         catch (IOException e) { fail(UiText.of("invalidNickname")); return; }
-        nickname = clean; preferences.edit().putString("nickname", clean).apply(); changed();
+        for (ChatController lane : lanes) lane.nickname = clean;
+        preferences.edit().putString("nickname", clean).apply(); changed();
     }
     public void start(int mode) {
+        if (mode == Peer.LAN) for (ChatController lane : lanes) if (lane != this) lane.lanRunning = true;
         if (identity == null) { fail(UiText.of("identityUnavailable")); return; }
         error = UiText.EMPTY;
         if (mode == Peer.LAN) { if (lanRunning) return; lanRunning = true; lanListening = false; lanInfo = UiText.of("starting"); lan.start(localId, nickname); }
@@ -235,6 +363,7 @@ public final class ChatController implements TransportListener {
         changed();
     }
     public void stop(int mode) {
+        for (ChatController lane : lanes) if (lane != this) lane.stop(mode);
         if (active != null && sessionMode == mode) closeActive(UiText.of("connectionEnded"));
         if (connecting && connectingMode == mode) cancelOutgoing();
         if (mode == Peer.LAN) { lan.stop(); lanRunning = false; lanListening = false; lanSearching = false; lanInfo = UiText.of("notStarted"); }
@@ -281,7 +410,11 @@ public final class ChatController implements TransportListener {
     }
     public void connect(Peer peer) { connect(peer, true); }
     public void connect(Peer peer, boolean remember) { dialPeer(peer, remember, false); }
-    public void requestPrivateChat(Peer peer, boolean remember) { dialPeer(peer, remember, true); }
+    public void requestPrivateChat(Peer peer, boolean remember) {
+        String id = peer.peerId == null ? trustedIdAtAddress(peer.bluetoothAddress) : peer.peerId;
+        ChatController lane = connectedPeers().contains(id) ? session(id) : available(peer.mode);
+        if (lane == null) fail(UiText.of("busy")); else lane.dialPeer(peer, remember, true);
+    }
     private void dialPeer(Peer peer, boolean remember, boolean openChat) {
         String expected = peer.peerId == null ? trustedIdAtAddress(peer.bluetoothAddress) : peer.peerId;
         if (openChat && connected && expected != null && expected.equals(connectedPeerId)) {
@@ -296,7 +429,10 @@ public final class ChatController implements TransportListener {
     }
     public void connectAddress(String address) { connectAddress(address, true); }
     public void connectAddress(String address, boolean remember) { dialAddress(address, remember, false); }
-    public void requestPrivateAddress(String address, boolean remember) { dialAddress(address, remember, true); }
+    public void requestPrivateAddress(String address, boolean remember) {
+        ChatController lane = available(Peer.LAN);
+        if (lane == null) fail(UiText.of("busy")); else lane.dialAddress(address, remember, true);
+    }
     private void dialAddress(String address, boolean remember, boolean openChat) {
         try {
             LocalEndpoint endpoint = LocalEndpoint.parse(address);
@@ -322,13 +458,18 @@ public final class ChatController implements TransportListener {
         ChatStore.TrustedDevice device = trustedDevice(peerId);
         if (device == null) { fail(UiText.of("notRemembered")); return; }
         if (device.mode == Peer.BLUETOOTH && device.bluetoothAddress == null) { fail(UiText.of("noBluetoothAddress")); return; }
-        reconnectDevice(device, preferredMode(peerId), false);
+        if (connectedPeers().contains(peerId)) return;
+        int mode = preferredMode(peerId);
+        ChatController lane = available(mode);
+        if (lane == null) fail(UiText.of("busy")); else lane.reconnectDevice(device,mode,false);
     }
 
     public boolean canReconnectAutomatically(String peerId, int mode) {
         ChatStore.TrustedDevice device = trustedDevice(peerId);
         if (device == null || !running(mode) || connecting || (connected && Objects.equals(peerId, connectedPeerId))) return false;
         if (mode == Peer.BLUETOOTH && (device.bluetoothAddress == null || !bluetooth.enabled())) return false;
+        if (messageEventsEnabled) return !connectedPeers().contains(peerId) && canAddSession() &&
+            (mode == Peer.LAN || hub.active == null);
         return active == null || canYieldPrivateSession();
     }
     public boolean canYieldPrivateSession() {
@@ -339,17 +480,22 @@ public final class ChatController implements TransportListener {
     public boolean reconnectAutomatically(String peerId, int mode) {
         if (!canReconnectAutomatically(peerId, mode)) return false;
         ChatStore.TrustedDevice device = trustedDevice(peerId);
+        if (messageEventsEnabled) {
+            ChatController lane = hub.available(mode);
+            return lane != null && lane.reconnectDevice(device,mode,true);
+        }
         if (active != null) disconnectPrivately();
         return reconnectDevice(device, mode, true);
     }
     public void cancelAutomaticReconnect(String peerId) {
+        for (ChatController lane : lanes) if (lane != this) lane.cancelAutomaticReconnect(peerId);
         if (expectedAutomaticRoot != null && connecting && Objects.equals(peerId, expectedPeerId)) disconnectPrivately();
     }
     private boolean reconnectDevice(ChatStore.TrustedDevice device, int mode, boolean automatic) {
         if (!beginConnect(mode, device.id, true, device.bluetoothAddress, automatic ? device.publicKey : null, false)) return false;
         if (mode == Peer.BLUETOOTH) { bluetooth.connect(device.bluetoothAddress); return true; }
         // Current observations are endpoint hints only. Automatic attempts require the saved root in the handshake.
-        if (automatic && lan.discovering()) for (Peer candidate : peers.values()) {
+        if (hub != this || automatic && lan.discovering()) for (Peer candidate : hub.peers.values()) {
             if (candidate.mode == Peer.LAN && device.id.equals(candidate.peerId)) {
                 lan.connect(candidate.host, candidate.port);
                 return true;
@@ -404,10 +550,16 @@ public final class ChatController implements TransportListener {
     }
     public void revokeTrust(String peerId) {
         if (peerId == null) return;
+        if (session(peerId) != this) {
+            ChatController lane = session(peerId);
+            lane.disconnectPrivately();
+            attachmentsStopped = CompletableFuture.allOf(attachmentsStopped,lane.attachmentsStopped);
+        }
         trust.revoke(peerId);
         verifiedRoots.remove(peerId);
         trustedDevices = new ArrayList<>(trustedDevices);
         trustedDevices.removeIf(device -> device.id.equals(peerId));
+        for (ChatController lane : lanes) lane.trustedDevices = trustedDevices;
         if (remoteHello != null && peerId.equals(remoteHello.id)) {
             trust.cancel(authorization);
             closeActive(UiText.of("trustRevokedReconnect"));
@@ -451,6 +603,11 @@ public final class ChatController implements TransportListener {
     }
     public void onConnection(int mode, StreamConnection connection, boolean incoming) { onConnection(mode, connection, incoming, null); }
     public void onConnection(int mode, StreamConnection connection, boolean incoming, String bluetoothAddress) {
+        if (incoming && hub == this && active != null && connected && mode == Peer.LAN && messageEventsEnabled) {
+            ChatController lane = available(mode);
+            if (lane == null) close(connection); else lane.onConnection(mode,connection,true,bluetoothAddress);
+            return;
+        }
         final boolean yielding = incoming && connecting && connectingMode == mode && expectedAutomaticRoot != null &&
                 localId.compareTo(expectedPeerId) > 0;
         ConnectionRole role = yielding ? ConnectionRole.PEER_REQUESTED : ConnectionRole.decide(false,incoming,connecting,connectingMode==mode);
@@ -492,6 +649,12 @@ public final class ChatController implements TransportListener {
                 if (publicKey == null || (expected != null && (!expected.equals(hello.id) || attemptRevision != trust.peerRevision(expected)))) {
                     closeActive(UiText.of("identityMismatch")); fail(UiText.of("identityVerificationFailed")); return;
                 }
+                for (ChatController lane : hub.lanes) {
+                    if (lane != ChatController.this && hello.id.equals(lane.connectionPeer())) {
+                        closeActive(UiText.of("busy"));
+                        return;
+                    }
+                }
                 remoteHello = hello;
                 final long revision = trust.peerRevision(hello.id);
                 final ChatStore.TrustedDevice[] pin = new ChatStore.TrustedDevice[1];
@@ -525,11 +688,11 @@ public final class ChatController implements TransportListener {
                 Frame hello = remoteHello; TrustPolicy.Authorization grant = authorization;
                 FramedSession wire=reference[0];
                 if(transfers==null||!transfers.v2()){closeActive(UiText.of("attachmentFailed"));return;}
+                if (messageEventsEnabled) main.postDelayed(() -> { if (wire == active) flushOutbox(); }, 800);
                 startFileRoutes(wire,grant);
                 startAvatars(wire,grant);
                 if (userRequested && automaticRoot == null && !openChat) {
-                    if (!Objects.equals(selectedId, hello.id)) resetHistory();
-                    selectedId = hello.id; selectedName = hello.body;
+                    hub.selectConversation(new ChatStore.Conversation(hello.id, hello.body, 0));
                 }
                 status = UiText.of("connectedVia", UiText.of(modeKey(mode))); changed();
                 db(() -> {
@@ -554,7 +717,7 @@ public final class ChatController implements TransportListener {
                 boolean[] inserted = new boolean[1];
                 db(() -> inserted[0] = store.save(id, name, frame, false), () -> {
                     reference[0].acknowledge(frame.id);
-                    if (inserted[0] && frame.type != Frame.REACTION_V1) {
+                    if (inserted[0] && !frame.mutation() && frame.type != Frame.REACTION_V1) {
                         String body = frame.type == Frame.REPLY_V1 ? frame.body.substring(37) : frame.body;
                         hooks.onIncomingMessage(new IncomingMessage(id, name, frame.id, body, false, generation));
                     }
@@ -570,8 +733,8 @@ public final class ChatController implements TransportListener {
                     if(packet.kind==ReadReceiptPacket.READ){wire.acknowledgeReadReceipt(packet);refresh();}else wire.readReceiptPersisted(packet);
                 });
             });}
-            public void onMessageEvents() { main.post(ChatController.this::flushReaction); }
-            public void onTextLimit(int bytes){main.post(()->{if(active==reference[0])changed();});}
+            public void onMessageEvents() { main.post(() -> { flushReaction(); flushOutbox(); changed(); }); }
+            public void onTextLimit(int bytes){main.post(()->{if(active==reference[0]) { flushOutbox(); changed(); }});}
             public void onTextWritten(String id) { main.post(()->{
                 if(active!=reference[0]||remoteHello==null)return;
                 String peerId=remoteHello.id;db(()->store.sent(peerId,id),ChatController.this::refresh);
@@ -582,6 +745,12 @@ public final class ChatController implements TransportListener {
                 if (id.equals(pendingReactionId)) {
                     pendingReactionId = null;
                     db(() -> store.acknowledgeReaction(peerId, id), ChatController.this::flushReaction);
+                } else if (messageEventsEnabled) {
+                    db(() -> store.acknowledge(peerId,id), () -> {
+                        if (active == reference[0] && id.equals(inflight)) inflight = null;
+                        refresh();
+                        flushOutbox();
+                    });
                 } else db(() -> store.delivered(peerId, id), () -> { refresh(); flushReaction(); });
             }); }
             public void onFailure(IOException failure){AutomaticFileRoutes routes=fileRoutes;if(active==reference[0]&&routes!=null)routes.parentFailure(failure);}
@@ -595,6 +764,7 @@ public final class ChatController implements TransportListener {
             }); }
         },true,true);}catch(IOException failure){close(connection);cancelOutgoing();status=UiText.of("connectionUnavailable");fail(UiText.of("identityUnavailableRestart"));return;}
         pendingReactionId = null;
+        inflight = null;
         attachmentToken++;active = reference[0];
         if (messageEventsEnabled) active.enableMessageEvents();
         active.setReadReceiptsEnabled(readReceiptsEnabled); active.start(); changed();
@@ -668,6 +838,7 @@ public final class ChatController implements TransportListener {
     public void approve(String token, boolean remember) { approve(token, remember, false); }
     public void acceptPrivateRequest(String token, boolean remember) { approve(token, remember, true); }
     private void approve(String token, boolean remember, boolean openChat) {
+        if (hub == this && approvalSession() != this) { approvalSession().approve(token,remember,openChat); return; }
         if (active == null || approvalId == null || !Objects.equals(token, approvalId) || remoteHello == null) return;
         if (!trust.approve(authorization, remember)) return;
         approvalId = null; approvalName = null; status = UiText.of("waitingBothReady");
@@ -745,6 +916,7 @@ public final class ChatController implements TransportListener {
         }));
     }
     public void reject(String token) {
+        if (hub == this && approvalSession() != this) { approvalSession().reject(token); return; }
         FramedSession wire = active;
         if (wire == null || approvalId == null || !Objects.equals(token, approvalId)) return;
         UiText reason = UiText.of("connectionRejected");
@@ -753,8 +925,8 @@ public final class ChatController implements TransportListener {
     }
     private void openPrivateChat(Frame hello, FramedSession wire) {
         openedPrivateGeneration = wire.connectionGeneration();
-        openedPrivateChat = UUID.randomUUID().toString();
-        selectConversation(new ChatStore.Conversation(hello.id, hello.body, 0));
+        hub.openedPrivateChat = UUID.randomUUID().toString();
+        hub.selectConversation(new ChatStore.Conversation(hello.id, hello.body, 0));
     }
     private void releaseSession(FramedSession session, UiText reason) {
         if (active != session) return;
@@ -896,6 +1068,15 @@ public final class ChatController implements TransportListener {
         }return values;
     }
     public long attachmentQuota(){return attachmentStorage==null?TransferStorageBudget.DEFAULT_QUOTA:attachmentStorage.quota();}
+    public boolean anyActiveAttachments() {
+        for (ChatController lane : lanes) if (lane.hasActiveAttachments()) return true;
+        return false;
+    }
+    public void controlAllAttachments(boolean pause) {
+        for (ChatController lane : lanes) if (lane.hasActiveAttachments()) {
+            if (pause) lane.pauseAttachments(); else lane.cancelAttachments();
+        }
+    }
     public boolean hasActiveAttachments(){return !selectingSources.isEmpty()||transfers!=null&&transfers.hasActive();}
     public boolean isPreparingAttachment(){return !selectingSources.isEmpty();}
     private void recordAttachmentShutdown(CompletableFuture<Void> stopped){
@@ -909,6 +1090,52 @@ public final class ChatController implements TransportListener {
     public void pauseSendQueue(){ClientAttachmentTransfers selected=transfers;if(selected!=null)selected.pauseBatch().whenComplete((value,error)->{if(error!=null)main.post(()->fail(attachmentError(error)));});}
     public void cancelSendQueue(){attachmentToken++;ClientAttachmentTransfers selected=transfers;if(selected!=null)selected.cancelBatch().whenComplete((value,error)->{if(error!=null)main.post(()->fail(attachmentError(error)));});changed();}
     public void resumeAttachments(){ClientAttachmentTransfers selected=transfers;if(selected!=null)fileReady(selected,attachmentToken).thenCompose(route->selected.resumeBatch()).whenComplete((value,error)->{if(error!=null)main.post(()->fail(attachmentError(error)));});}
+    // Transfer a locally recorded clip or user-approved archive through the same persistent batch queue.
+    public void sendGenerated(String peer,long token,String identity,File file,String name,String mime) {
+        ClientAttachmentTransfers selected = transfers;
+        if (!canSendAttachment() || token != attachmentToken || !Objects.equals(peer,connectedPeerId)
+                || identity == null || !identity.equals(attachmentSelectionSession(peer))) {
+            file.delete(); fail(UiText.of("notConnected")); return;
+        }
+        try {
+            fileSelection.execute(() -> {
+                Path snapshot = null;
+                try {
+                    if (!file.getCanonicalFile().getParentFile().equals(applicationContext.getCacheDir().getCanonicalFile())
+                            || !file.getName().startsWith("outgoing-")) throw new IOException("Invalid generated source");
+                    attachmentStorage.snapshotAllowance(file.length());
+                    Path dir = Files.createDirectories(store.attachmentDirectory(peer).resolve(".sources-v2"));
+                    snapshot = Files.move(file.toPath(),dir.resolve("source-"+UUID.randomUUID()+".snapshot"),StandardCopyOption.ATOMIC_MOVE);
+                    AttachmentBatchQueue.Selection item;
+                    try (OwnedSnapshotSource source = new OwnedSnapshotSource(new FileAttachmentSource(snapshot),dir)) {
+                        item = new AttachmentBatchQueue.Selection(source.persistentReference(),source.generation(),name,mime,source.size(),true);
+                    }
+                    main.post(() -> {
+                        if (destroyed || selected != transfers || !canSendAttachment() || token != attachmentToken ||
+                                !identity.equals(attachmentSelectionSession(peer))) {
+                            discardGenerated(dir,item);
+                            if (!destroyed) fail(UiText.of("notConnected"));
+                            return;
+                        }
+                        selected.enqueue(List.of(item),fileReady(selected,token,true)).whenComplete((batch,error) -> {
+                            if (error != null) {
+                                discardGenerated(dir,item);
+                                main.post(() -> { if (!destroyed) fail(attachmentError(error)); });
+                            }
+                        });
+                    });
+                } catch (Exception error) {
+                    if (snapshot != null) try { Files.deleteIfExists(snapshot); } catch (IOException ignored) {}
+                    main.post(() -> { if (!destroyed) fail(attachmentError(error)); });
+                } finally { file.delete(); }
+            });
+        } catch (RejectedExecutionException error) { file.delete(); fail(UiText.of("attachmentFailed")); }
+    }
+
+    private void discardGenerated(Path dir, AttachmentBatchQueue.Selection item) {
+        try { OwnedSnapshotSource.discardSaved(dir,item.reference()); } catch (IOException ignored) {}
+    }
+
     public void sendAttachments(String peer,long token,List<Uri> selectedUris){
         List<Uri> uris=List.copyOf(selectedUris);if(uris.isEmpty()||uris.size()>AttachmentBatchQueue.MAX_PENDING){fail(UiText.of("attachmentBatchLimit",AttachmentBatchQueue.MAX_PENDING));return;}
         if(!canSendAttachment()||token!=attachmentToken||!Objects.equals(peer,connectedPeerId)){fail(UiText.of("notConnected"));return;}ClientAttachmentTransfers selected=transfers;
@@ -1070,10 +1297,11 @@ public final class ChatController implements TransportListener {
         if (!Objects.equals(peer, selectedId) || !canSend()) return false;
         return sendOnCurrentSession(body, null);
     }
-    public boolean react(String peer, String id, boolean own, String emoji, String fallback) {
-        if (!Objects.equals(selectedId, peer) || !canSend()) return false;
+    public boolean canReact() { return canSend() && active.messageEventsActive(); }
+
+    public boolean react(String peer, String id, boolean own, String emoji) {
+        if (!Objects.equals(selectedId, peer) || !canReact()) return false;
         FramedSession wire = active;
-        if (!wire.messageEventsActive()) return sendTextAction(peer, fallback);
         String root = wire.remotePublicKey();
         db(() -> store.toggleReaction(peer, id, own, emoji, root), () -> {
             refresh();
@@ -1089,6 +1317,10 @@ public final class ChatController implements TransportListener {
             reference + body, System.currentTimeMillis()), draftBody);
     }
 
+    public CompletableFuture<List<ChatStore.Hit>> search(String query, String peer, int offset) {
+        return CompletableFuture.supplyAsync(() -> store.search(query,peer,offset),storage);
+    }
+
     public void deleteText(String peer, String id, boolean outgoing) {
         if (Objects.equals(selectedId, peer)) db(() -> store.deleteText(peer, id, outgoing), this::refresh);
     }
@@ -1097,6 +1329,7 @@ public final class ChatController implements TransportListener {
                 active.isReady() && generation.equals(active.connectionGeneration());
     }
     public boolean replyFromNotification(String peer, String generation, String body) {
+        if (this == hub && session(peer) != this) return session(peer).replyFromNotification(peer,generation,body);
         return !savingMessage && matchesNotificationSession(peer, generation) &&
                 TextLimits.canSend(body, textLimit()) && sendOnCurrentSession(body, null);
     }
@@ -1107,6 +1340,7 @@ public final class ChatController implements TransportListener {
     private boolean sendFrame(Frame frame, String draftBody) {
         try { ProtocolV4.encode(frame,textLimit()); } catch (IOException e) { fail(UiText.of("invalidMessage")); return false; }
         FramedSession session = active; String peerId = remoteHello.id, name = remoteHello.body;
+        if (messageEventsEnabled) return enqueueText(peerId,name,session.remotePublicKey(),frame,draftBody);
         savingMessage = true; changed();
         db(() -> store.save(peerId, name, frame, true), () -> {
             savingMessage = false;
@@ -1117,9 +1351,13 @@ public final class ChatController implements TransportListener {
     }
     public void selectConversation(ChatStore.Conversation conversation) {
         if (!Objects.equals(selectedId, conversation.id)) resetHistory();
-        selectedId = conversation.id; selectedName = conversation.name; refresh(); changed();
+        for (ChatController lane : hub.lanes) {
+            lane.selectedId = conversation.id;
+            lane.selectedName = conversation.name;
+        }
+        hub.refresh(); changed();
     }
-    public void clearConversation() {if(selectedId==null)return;String id=selectedId;if(remoteHello!=null&&Objects.equals(id,remoteHello.id))closeActive(UiText.of("connectionEnded"));
+    public void clearConversation() {if (this == hub && focused()!=this) { focused().clearConversation(); return; } if(selectedId==null)return;String id=selectedId;if(remoteHello!=null&&Objects.equals(id,remoteHello.id))closeActive(UiText.of("connectionEnded"));
         attachmentsStopped=attachmentsStopped.handle((value,failure)->null).thenRunAsync(()->{
             AttachmentLocations locations=null;
             try{locations=AttachmentLocations.get(applicationContext);GalleryPublisher.get(applicationContext).clearPeer(id).get(30,TimeUnit.SECONDS);locations.clearPeer(id).get(30,TimeUnit.SECONDS);store.clear(id);AndroidAttachmentSource.releaseUnusedGrants(applicationContext);}
@@ -1128,6 +1366,7 @@ public final class ChatController implements TransportListener {
         },storage);
         attachmentsStopped.whenComplete((value,failure)->main.post(()->{if(!destroyed){if(failure!=null)fail(attachmentError(failure));refresh();}}));}
     private void refresh() {
+        if (this != hub) { hub.refresh(); return; }
         if(destroyed)return;
         if(refreshingHistory){refreshHistoryAgain=true;return;}
         refreshingHistory=true;refreshHistoryAgain=false;
@@ -1143,7 +1382,7 @@ public final class ChatController implements TransportListener {
             main.post(() -> {
                 try {
                     if (destroyed) return; conversations = saved;
-                    if (version == trust.version()) {trustedDevices = devices;verifiedRoots=checked;}
+                    if (version == trust.version()) {for (ChatController lane : lanes) { lane.trustedDevices = devices; lane.verifiedRoots=checked; }}
                     if (Objects.equals(selection, selectedId) && limit == historyLimit) {
                         messages = scopedAttachmentProgress ? history : liveMessages(history, selection);
                         hasOlderMessages = older;
@@ -1171,6 +1410,11 @@ public final class ChatController implements TransportListener {
     public void destroy() {
         if (destroyed) return; stopAll(); destroyed = true; observer = null; lan.destroy(); bluetooth.destroy();direct.destroy();
         AndroidAvatars.get(applicationContext).unlisten(avatarListener);
+        if (hub != this) { fileSelection.shutdownNow(); return; }
+        for (ChatController lane : lanes) if (lane != this) {
+            lane.destroy();
+            attachmentsStopped = CompletableFuture.allOf(attachmentsStopped,lane.attachmentsStopped);
+        }
         noiseIdentity.thenAccept(key->Arrays.fill(key,(byte)0));
         fileSelection.shutdownNow();attachmentsStopped.whenComplete((v,e)->{storage.execute(store::close);storage.shutdown();});
     }

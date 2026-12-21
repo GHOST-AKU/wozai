@@ -46,13 +46,27 @@ public final class BleCocAdapter implements RadioAdapter {
             public void event(String event, String peer, String reason, long tx, long rx) {
                 post(() -> {
                     emit(event, peer, reason, tx, rx);
-                    if ("ble_link_down".equals(event)) {
-                        Peer p = peers.get(peer);
-                        if (p != null && config.label.compareTo(peer) < 0) retry(p);
+                    Peer p = peers.get(peer);
+                    if (p == null || config.label.compareTo(peer) >= 0) return;
+                    if ("ble_link_up".equals(event)) {
+                        // A later loss starts a new retry sequence, even after a fourth-try success.
+                        p.attempts = 0;
+                        p.retryAt = 0;
+                    } else if ("ble_link_down".equals(event)) {
+                        p.dialing = false;
+                        retry(p);
                     }
                 });
             }
-            public void capacityChanged() { }
+            public void capacityChanged() {
+                // A scan may have delivered the only sighting while all slots were busy.
+                post(() -> {
+                    for (Peer p : peers.values()) {
+                        if (streams.size() >= CocStreams.CAPACITY) break;
+                        dial(p);
+                    }
+                });
+            }
             public void progress(CocStreams.Link link) {
                 if (!link.progressPending.compareAndSet(false, true)) return;
                 if (!handler.post(() -> {
@@ -78,7 +92,8 @@ public final class BleCocAdapter implements RadioAdapter {
         scanner = adapter.getBluetoothLeScanner(); advertiser = adapter.getBluetoothLeAdvertiser();
         if (scanner == null || advertiser == null) throw new IOException("coc_discovery_unavailable");
         started = true;
-        post(this::bind);
+        // Listening needs a PSM, but discovering and dialing other listeners do not.
+        post(() -> { bind(); startScan(); });
     }
     private void permissions() {
         String[] names = Build.VERSION.SDK_INT >= 31 ? new String[]{Manifest.permission.BLUETOOTH_SCAN,
@@ -108,7 +123,9 @@ public final class BleCocAdapter implements RadioAdapter {
                         if (bindDeadline != null) bindDeadline.cancel();
                         if (owned.getPsm() < 1 || owned.getPsm() > 65535) { closeServer(owned); repair(token, "invalid_psm"); return; }
                         listener = owned;
-                        startScan(); advertise(token, owned.getPsm()); accept(token, owned);
+                        listenerFailures = 0;
+                        accept(token, owned);
+                        if (epoch == token && !closed.get()) advertise(token, owned.getPsm());
                     }))) closeServer(owned);
                 } catch (SecurityException denied) {
                     closeServer(socket); post(() -> { if (epoch == token) fatal("permission_denied"); });
@@ -186,7 +203,10 @@ public final class BleCocAdapter implements RadioAdapter {
         stopAdvertisement(); final long attempt = ++advertEpoch;
         advertisement = new AdvertiseCallback() {
             public void onStartSuccess(AdvertiseSettings settings) { post(() -> {
-                if (token == epoch && attempt == advertEpoch) emit("ble_ready", "", "le_coc", 0, 0);
+                if (token == epoch && attempt == advertEpoch) {
+                    advertFailures = 0;
+                    emit("ble_ready", "", "le_coc", 0, 0);
+                }
             }); }
             public void onStartFailure(int code) { post(() -> {
                 if (token != epoch || attempt != advertEpoch) return;
@@ -213,8 +233,9 @@ public final class BleCocAdapter implements RadioAdapter {
         ScanRecord record = result.getScanRecord();
         CocProtocol.Offer offer = CocProtocol.parse(record == null ? null : record.getServiceData(new ParcelUuid(SERVICE)), config);
         if (offer == null) return;
+        scanFailures = 0;
         long now = CocRuntime.TIME.now();
-        peers.values().removeIf(p -> now - p.seen > 30000 && now >= p.retryAt && !streams.has(p.label));
+        peers.values().removeIf(p -> now - p.seen > 30000 && now >= p.retryAt && !p.dialing && !streams.has(p.label));
         Peer peer = peers.get(offer.label);
         if (peer == null) {
             if (peers.size() >= 16) return;
@@ -227,16 +248,19 @@ public final class BleCocAdapter implements RadioAdapter {
     @android.annotation.SuppressLint("MissingPermission") // Socket creation and IO are worker-side with permission failure cleanup.
     private void dial(Peer peer) {
         long now = CocRuntime.TIME.now();
-        if (closed.get() || peers.get(peer.label) != peer || streams.has(peer.label) || config.label.compareTo(peer.label) >= 0
+        if (closed.get() || peers.get(peer.label) != peer || peer.dialing || streams.has(peer.label) || config.label.compareTo(peer.label) >= 0
                 || now - peer.seen > 30000 || now < peer.retryAt) return;
         if (peer.attempts >= 4) peer.attempts = 0;
         final BluetoothDevice device = peer.device; final int psm = peer.psm;
         if (streams.dial(peer.label, () -> new Endpoint(device.createInsecureL2capChannel(psm)))) {
-            peer.attempts++; peer.retryAt = now + 1000;
+            // The worker frees its slot before posting link_down. Wait for that callback
+            // so a racing advertisement cannot redial before backoff is installed.
+            peer.dialing = true;
+            peer.attempts++;
         }
     }
     private void retry(Peer peer) {
-        long delay = peer.attempts >= 4 ? 60000 : 1000L << Math.max(0, peer.attempts - 1);
+        long delay = peer.attempts == 0 ? 350 : peer.attempts >= 4 ? 60000 : 1000L << (peer.attempts - 1);
         peer.retryAt = Math.max(peer.retryAt, CocRuntime.TIME.now() + delay);
         long retryAt = peer.retryAt;
         emit("ble_retry", peer.label, peer.attempts >= 4 ? "cooldown" : "backoff", 0, 0);
@@ -286,7 +310,7 @@ public final class BleCocAdapter implements RadioAdapter {
         public void close() { closeSocket(socket); }
     }
     private static final class Peer {
-        final String label; BluetoothDevice device; int psm, attempts; long seen, retryAt;
+        final String label; BluetoothDevice device; int psm, attempts; long seen, retryAt; boolean dialing;
         Peer(String label) { this.label = label; }
     }
 }

@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.ghost.nearbyim.next
 
 import android.content.res.AssetManager
@@ -12,7 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,7 +68,7 @@ internal fun OpenSourceLicenses(dismiss: () -> Unit) {
         title = { Text(document?.title ?: if (browsingMesh) meshTitle else stringResource(R.string.next_licenses)) },
         text = {
             when {
-                documents == null -> CircularProgressIndicator()
+                documents == null -> LoadingIndicator()
                 document != null -> key(document.path) { LicenseBody(document) }
                 selectedPath != null -> Text(stringResource(R.string.next_license_unavailable))
                 else -> LazyColumn(
@@ -113,7 +115,7 @@ private fun LicenseBody(document: LicenseDocument) {
     val body = content
     SelectionContainer {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-            if (body == null) CircularProgressIndicator()
+            if (body == null) LoadingIndicator()
             else Text(body.ifEmpty { stringResource(R.string.next_license_unavailable) })
         }
     }

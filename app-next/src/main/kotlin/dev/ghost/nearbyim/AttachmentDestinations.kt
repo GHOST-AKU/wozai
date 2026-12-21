@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.ghost.nearbyim
 
 import android.content.ActivityNotFoundException
@@ -61,7 +63,7 @@ internal fun SavedLocationDialog(host: MainActivity, peer: String, record: Attac
         confirmButton = { TextButton(onClick = dismiss) { Text(t("close")) } },
         text = {
             val location = result
-            if (location == null) CircularProgressIndicator()
+            if (location == null) LoadingIndicator()
             else Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(location.displayName())
                 Text(t(locationDescription(location)))

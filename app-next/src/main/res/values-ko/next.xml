@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="next_dynamic_color">배경화면 색상</string>
     <string name="next_experiment">Android 실험용 클라이언트</string>
     <string name="next_independent_profile">이 버전의 기기 ID, 신뢰 설정 및 채팅 기록은 별도로 저장됩니다.</string>
     <string name="next_measurement_pending">속도 및 남은 시간: 측정 대기 중</string>
@@ -8,11 +7,6 @@
     <string name="next_recognized">승인됨</string>
     <string name="next_not_recognized">승인되지 않음</string>
     <string name="next_qr_saved">QR 코드가 저장되었습니다</string>
-    <string name="next_accent">강조 색상</string>
-    <string name="next_accent_purple">보라색</string>
-    <string name="next_accent_blue">파란색</string>
-    <string name="next_accent_teal">청록색</string>
-    <string name="next_accent_orange">주황색</string>
     <string name="next_emoji_default">기본</string>
     <string name="next_emoji_resize">이모지 패널 높이</string>
     <string name="next_emoji_expand">이모지 패널 펼치기</string>
@@ -65,4 +59,35 @@
     <string name="next_share_chat">채팅으로 공유</string>
     <string name="next_review_shared">첨부 파일 확인</string>
     <string name="next_share_invalid">공유한 내용을 열 수 없습니다</string>
+    <string name="next_edit">메시지 편집</string>
+    <string name="next_recall">전송 취소</string>
+    <string name="next_recall_prompt">양쪽 채팅에서 본문을 삭제할까요? 저장된 사본과 알림은 남을 수 있습니다.</string>
+    <string name="next_recalled">전송 취소됨</string>
+    <string name="next_edited">편집됨</string>
+    <string name="next_queued">확인 대기 중</string>
+    <string name="next_transfer_details">전송 세부 정보</string>
+    <string name="next_outbound">보내기</string>
+    <string name="next_inbound">받기</string>
+    <string name="next_search_all">채팅, 메시지 및 파일 검색</string>
+    <string name="next_voice">음성 메시지</string>
+    <string name="next_folder">폴더 전송</string>
+    <string name="next_voice_error">마이크 권한을 확인하세요</string>
+    <string name="next_folder_error">폴더 권한과 여유 공간을 확인하세요</string>
+    <string name="next_packing">ZIP 생성 중…</string>
+    <string name="next_file_count">파일 %1$d개 · 폴더 구조 유지</string>
+    <string name="next_stop_recording">녹음 중지</string>
+    <string name="next_play_audio">재생</string>
+    <string name="next_pause_audio">일시 정지</string>
+    <string name="next_search_chat">이 대화 검색</string>
+    <string name="next_dynamic_color">동적 색상</string>
+    <string name="next_wallpaper_hint">배경화면 색상 사용</string>
+    <string name="next_accent">색상 팔레트</string>
+    <string name="next_accent_purple">등나무</string>
+    <string name="next_accent_blue">바다</string>
+    <string name="next_accent_teal">민트</string>
+    <string name="next_accent_orange">살구</string>
+    <string name="next_accent_green">이끼</string>
+    <string name="next_accent_rose">장미</string>
+    <string name="next_soft">부드럽게</string>
+    <string name="next_vivid">선명하게</string>
 </resources>

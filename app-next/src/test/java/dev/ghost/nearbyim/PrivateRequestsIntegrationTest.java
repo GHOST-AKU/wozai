@@ -202,12 +202,12 @@ public class PrivateRequestsIntegrationTest {
             await(() -> controller.canSend() && peer.wire.messageEventsActive());
             assertTrue(peer.wire.send(new Frame(Frame.TEXT, OTHER, "hello", 1)));
             await(() -> controller.messages.size() == 1);
-            assertTrue(controller.react(REMOTE, OTHER, false, "👍", "fallback"));
+            assertTrue(controller.react(REMOTE, OTHER, false, "👍"));
             await(() -> !peer.text.isEmpty());
             Frame reaction = peer.text.remove();
             assertEquals(Frame.REACTION_V1, reaction.type);
             assertEquals("p" + OTHER + "👍", reaction.body);
-            assertTrue(controller.react(REMOTE, OTHER, false, "👍", "fallback"));
+            assertTrue(controller.react(REMOTE, OTHER, false, "👍"));
             await(() -> !peer.text.isEmpty());
             assertEquals("p" + OTHER, peer.text.remove().body);
             assertTrue(controller.sendReply("> hello\n\nHi", "Hi", "p" + OTHER));
@@ -218,17 +218,15 @@ public class PrivateRequestsIntegrationTest {
         }
     }
 
-    @Test public void legacyPeerReceivesOnlyReadableText() throws Exception {
+    @Test public void legacyPeerCannotReceiveReactionsAsText() throws Exception {
         controller.enableMessageEvents();
         try (Remote peer = connect(true, remoteIdentity)) {
             await(() -> controller.approvalId != null);
             controller.acceptPrivateRequest(controller.approvalId, false);
             await(() -> controller.canSend() && peer.wire.isReady());
-            assertTrue(controller.react(REMOTE, OTHER, false, "👍", "> hello\n\n👍"));
-            await(() -> !peer.text.isEmpty());
-            Frame reply = peer.text.remove();
-            assertEquals(Frame.TEXT, reply.type);
-            assertEquals("> hello\n\n👍", reply.body);
+            assertFalse(controller.canReact());
+            assertFalse(controller.react(REMOTE, OTHER, false, "👍"));
+            assertTrue(peer.text.isEmpty());
         }
     }
 

@@ -11,7 +11,7 @@ internal object LauncherIcon {
     const val INVERSE = "INVERSE"
     const val FOLLOW = "FOLLOW"
     private const val KEY = "launcherIcon"
-    private val aliases = listOf(INK, INVERSE) + NextAccent.entries.map { it.name }
+    private val aliases = listOf(INK, INVERSE, "WALLPAPER") + NextAccent.entries.flatMap { listOf(it.name, "VIVID" + it.name) }
 
     fun read(context: Context): String =
         context.getSharedPreferences("ui", Context.MODE_PRIVATE).getString(KEY, INK)
@@ -25,7 +25,12 @@ internal object LauncherIcon {
     }
 
     fun select(context: Context, choice: String, accent: NextAccent) {
-        val target = if (choice == FOLLOW) accent.name else choice
+        val target = when {
+            choice != FOLLOW -> choice
+            NextAccent.dynamic(context) -> "WALLPAPER"
+            NextAccent.vividEnabled(context) -> "VIVID" + accent.name
+            else -> accent.name
+        }
         require(target in aliases)
         val pm = context.packageManager
         val changes = aliases.sortedBy { it != target }.mapNotNull { name ->

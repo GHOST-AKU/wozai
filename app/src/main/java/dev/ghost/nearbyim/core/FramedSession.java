@@ -36,7 +36,9 @@ public final class FramedSession {
     private volatile TextCapability textCapability;
     private boolean messageEventsEnabled;
     private volatile boolean acceptsEvents, sendsEvents;
-    private long eventOffer, eventAccept;
+    private long eventOffer, eventAccept, mutationOffer, mutationAccept;
+    private volatile boolean acceptsMutations, sendsMutations;
+    public boolean mutationsActive() { return isReady() && sendsMutations; }
 
     public void enableMessageEvents() {
         if (started.get()) throw new IllegalStateException("Session started");
@@ -47,7 +49,13 @@ public final class FramedSession {
 
     private void eventToken(long token) {
         if (!messageEventsEnabled || noise == null || fileLane) return;
-        if (token == eventOffer && !acceptsEvents) {
+        if (token == mutationOffer && !acceptsMutations) {
+            acceptsMutations = true;
+            enqueueFrame(new Frame(Frame.PONG, "", "", mutationAccept));
+        } else if (token == mutationAccept && !sendsMutations) {
+            sendsMutations = true;
+            listener.onMessageEvents();
+        } else if (token == eventOffer && !acceptsEvents) {
             acceptsEvents = true;
             enqueueFrame(new Frame(Frame.PONG, "", "", eventAccept));
         } else if (token == eventAccept && !sendsEvents) {
@@ -107,6 +115,8 @@ public final class FramedSession {
             }else {noise.establish();output=connection.output();if(!fileLane)textCapability=new TextCapability(noise.connectionGeneration(),time->enqueueFrame(new Frame(Frame.PONG,"","",time)),()->listener.onTextLimit(textLimit()));}
             if(noise!=null&&!fileLane){ReadReceiptCapability capability=new ReadReceiptCapability(noise.connectionGeneration(),time->enqueueFrame(new Frame(Frame.PONG,"","",time)),this::enqueueReadReceipt,listener::onReadReceiptPolicy);capability.configure(readReceiptsEnabled);readReceipts=capability;}
             if (messageEventsEnabled && noise != null && !fileLane) {
+                mutationOffer = TextCapability.token(noise.connectionGeneration(), "mutations-v1-offer", 0x4553);
+                mutationAccept = TextCapability.token(noise.connectionGeneration(), "mutations-v1-accept", 0x4554);
                 eventOffer = TextCapability.token(noise.connectionGeneration(), "events-v1-offer", 0x4551);
                 eventAccept = TextCapability.token(noise.connectionGeneration(), "events-v1-accept", 0x4552);
             }
@@ -131,9 +141,11 @@ public final class FramedSession {
                         if (remoteReady) throw new IOException("Repeated approval");
                         remoteReady = true; maybeReady(); break;
                     case Frame.REPLY_V1:
+                    case Frame.EDIT_V1:
+                    case Frame.RECALL_V1:
                     case Frame.REACTION_V1:
                     case Frame.TEXT:
-                        if (frame.type != Frame.TEXT && !acceptsEvents) throw new IOException("Unnegotiated event");
+                        if (frame.mutation() ? !acceptsMutations : frame.type != Frame.TEXT && !acceptsEvents) throw new IOException("Unnegotiated event");
                         if(fileLane)throw new NoiseRecordChannel.AuthenticationException("Text on FILE lane");
                         if (!isReady()) throw new IOException("Text before approval");
                         synchronized (receiving) {
@@ -192,8 +204,10 @@ public final class FramedSession {
                 else enqueueFrame(new Frame(Frame.PING, "", "", System.currentTimeMillis()));
             }, 5, 5, TimeUnit.SECONDS);
             listener.onReady();
-            if (messageEventsEnabled && noise != null && !fileLane)
+            if (messageEventsEnabled && noise != null && !fileLane) {
                 enqueueFrame(new Frame(Frame.PONG, "", "", eventOffer));
+                enqueueFrame(new Frame(Frame.PONG, "", "", mutationOffer));
+            }
             if(textCapability!=null)textCapability.start();
             if(readReceipts!=null)readReceipts.start();
         }
@@ -280,6 +294,7 @@ public final class FramedSession {
         if (fileLane || !isReady()) return false;
         try {
             if (frame.type == Frame.TEXT) Protocol.validate(frame, textLimit());
+            else if (frame.mutation() && sendsMutations) ProtocolV4.encode(frame, textLimit());
             else if (sendsEvents && (frame.type == Frame.REACTION_V1 || frame.type == Frame.REPLY_V1))
                 ProtocolV4.encode(frame, textLimit());
             else return false;
