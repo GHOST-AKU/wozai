@@ -164,11 +164,11 @@ internal fun VoicePlayer(host: MainActivity, peer: String, record: AttachmentRec
         try { path = withContext(Dispatchers.IO) { future.get().toString() } }
         catch (_: java.util.concurrent.ExecutionException) { path = null }
     }
-    AudioControl(path,host)
+    AudioControl(path, host, onAccent = record.outgoing)
 }
 
 @Composable
-private fun AudioControl(path: String?, host: MainActivity) {
+private fun AudioControl(path: String?, host: MainActivity, onAccent: Boolean = false) {
     var player by remember(path) { mutableStateOf<MediaPlayer?>(null) }
     var duration by remember(path) { mutableIntStateOf(0) }
     var position by remember(path) { mutableIntStateOf(0) }
@@ -191,7 +191,7 @@ private fun AudioControl(path: String?, host: MainActivity) {
         }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(enabled = path != null && (player == null || duration > 0),onClick = {
+        TextButton(colors = attachmentButtonColors(onAccent), enabled = path != null && (player == null || duration > 0),onClick = {
             try {
                 val audio = player
                 if (audio == null) {
@@ -215,7 +215,9 @@ private fun AudioControl(path: String?, host: MainActivity) {
                 }
             } catch (_: Exception) { release(); host.showNotice(host.text("attachmentFailed")) }
         }) { Text(stringResource(if (playing) R.string.next_pause_audio else R.string.next_play_audio)) }
-        LinearWavyProgressIndicator(progress = { position.toFloat()/duration.coerceAtLeast(1) },modifier = Modifier.weight(1f))
+        val wave = if (onAccent) LocalContentColor.current else MaterialTheme.colorScheme.primary
+        LinearWavyProgressIndicator(progress = { position.toFloat()/duration.coerceAtLeast(1) },
+            color = wave, trackColor = wave.copy(alpha = .25f), modifier = Modifier.weight(1f))
         Text(clockText((if (playing) position else duration)/1000),Modifier.padding(start = 8.dp))
     }
 }

@@ -1,11 +1,6 @@
 package dev.ghost.nearbyim.next
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.graphics.Color
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
@@ -125,15 +120,12 @@ fun NextApp(state: NextState, host: MainActivity, contentWindowInsets: WindowIns
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbar) },
                 bottomBar = {
-                    if (!wide && !showChat && !showPrivateDevices && !showVerification && !nearbyTyping) {
-                        if (LocalVivid.current) VividTabs(page) { page = it; detail = false }
-                        else NavigationBar(
-                            modifier = Modifier.testTag("main-navigation"),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            windowInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-                        ) {
-                            NavigationItems(page) { page = it; detail = false }
-                        }
+                    if (!wide && !showChat && !showPrivateDevices && !showVerification && !nearbyTyping) NavigationBar(
+                        modifier = Modifier.testTag("main-navigation"),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        windowInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                    ) {
+                        NavigationItems(page) { page = it; detail = false }
                     }
                 },
                 contentWindowInsets = scaffoldInsets,
@@ -236,9 +228,9 @@ private val navItems = listOf(
 private fun RowScope.NavigationItems(page: Int, select: (Int) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val colors = NavigationBarItemDefaults.colors(
-        selectedIconColor = scheme.onPrimaryContainer,
-        selectedTextColor = scheme.onSurface,
-        indicatorColor = scheme.primaryContainer,
+        selectedIconColor = accentFill.contrastingInk(),
+        selectedTextColor = scheme.primary,
+        indicatorColor = accentFill,
     )
     navItems.forEachIndexed { index, (key, icon) ->
         val selected = page == index
@@ -250,11 +242,10 @@ private fun RowScope.NavigationItems(page: Int, select: (Int) -> Unit) {
 @Composable
 private fun RailItems(page: Int, select: (Int) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val vivid = LocalVivid.current
     val colors = NavigationRailItemDefaults.colors(
-        selectedIconColor = if (vivid) scheme.primary else scheme.onPrimaryContainer,
-        selectedTextColor = if (vivid) scheme.primary else scheme.onSurface,
-        indicatorColor = if (vivid) Color.Transparent else scheme.primaryContainer,
+        selectedIconColor = accentFill.contrastingInk(),
+        selectedTextColor = scheme.primary,
+        indicatorColor = accentFill,
     )
     navItems.forEachIndexed { index, (key, icon) ->
         val selected = page == index
@@ -268,30 +259,4 @@ private fun NavigationLabel(key: String, selected: Boolean) {
     Text(t(key), style = MaterialTheme.typography.labelMedium,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         maxLines = 1)
-}
-
-@Composable
-private fun VividTabs(page: Int, select: (Int) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Surface(color = colors.surface, modifier = Modifier.testTag("main-navigation")) {
-        Column {
-            HorizontalDivider(thickness = .5.dp, color = colors.outlineVariant)
-            Row(Modifier.fillMaxWidth().navigationBarsPadding().selectableGroup()) {
-                navItems.forEachIndexed { index, (key, icon) ->
-                    val active = index == page
-                    val tint by animateColorAsState(if (active) colors.primary else colors.onSurfaceVariant,
-                        label = "Tab color")
-                    CompositionLocalProvider(LocalContentColor provides tint) {
-                        Column(Modifier.weight(1f).selectable(active, role = Role.Tab) { select(index) }
-                            .heightIn(min = 58.dp).padding(vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
-                            AppIcon(icon)
-                            NavigationLabel(key, active)
-                        }
-                    }
-                }
-            }
-        }
-    }
 }

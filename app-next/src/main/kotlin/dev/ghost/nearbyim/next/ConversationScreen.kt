@@ -3,12 +3,6 @@
 package dev.ghost.nearbyim.next
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -46,7 +40,6 @@ internal fun ConversationScreen(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
 
-    val vivid = LocalVivid.current
     val focus = LocalFocusManager.current
     val calendar = rememberChatCalendar()
     val conversations = remember(state.conversations, query, calendar) {
@@ -64,11 +57,10 @@ internal fun ConversationScreen(
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            MainPageTitle(t("app"), Modifier.weight(1f).align(Alignment.Top), brand = true)
+            MainPageTitle(t("app"), Modifier.weight(1f).align(Alignment.Top))
             NetworkStatusButton(state, meshDeviceCount, onOpenPrivateDevices)
         }
-        if (vivid) ConversationSearch(query, { query = it }) { focus.clearFocus() }
-        else DockedSearchBar(
+        DockedSearchBar(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             inputField = {
                 SearchBarDefaults.InputField(
@@ -102,10 +94,9 @@ internal fun ConversationScreen(
                     Modifier.align(Alignment.Center))
             } else {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-                    val firstGroup = ConversationActivity.entries.firstOrNull { it in conversations }
                     for (group in ConversationActivity.entries) {
                         val rows = conversations[group] ?: continue
-                        if (!vivid) item(key = group) {
+                        item(key = group) {
                             Text(when (group) {
                                 ConversationActivity.TODAY -> t("today")
                                 ConversationActivity.RECENT -> stringResource(R.string.next_recent_chats)
@@ -115,10 +106,6 @@ internal fun ConversationScreen(
                                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         items(rows, key = { it.id }) { conversation ->
-                            if (vivid && (group != firstGroup || conversation.id != rows.first().id)) {
-                                HorizontalDivider(Modifier.padding(start = 80.dp), thickness = .5.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .7f))
-                            }
                             ConversationRow(conversation, host, currentPane, calendar,
                                 connected = conversation.id in state.connectedPeers,
                                 onClick = { onSelect(conversation) })
@@ -140,7 +127,6 @@ private fun ConversationRow(
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
-    val vivid = LocalVivid.current
     val selected = currentPane == conversation.id
     val interaction = if (currentPane == null) Modifier.clickable(onClick = onClick)
         else Modifier.selectable(selected = selected, onClick = onClick)
@@ -158,7 +144,7 @@ private fun ConversationRow(
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(conversation.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontWeight = if (vivid) FontWeight.SemiBold else FontWeight.Medium)
+                    fontWeight = FontWeight.Medium)
                 if (conversation.time > 0) {
                     val day = calendar.day(conversation.time)
                     val format = when {
@@ -176,8 +162,7 @@ private fun ConversationRow(
         },
         supportingContent = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(preview, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (vivid) MaterialTheme.colorScheme.onSurfaceVariant else LocalContentColor.current)
+                Text(preview, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (connected) Text(t("connectedIndicator"), maxLines = 1, color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelSmall)
             }
@@ -235,35 +220,5 @@ internal fun HistoryResults(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ConversationSearch(query: String, change: (String) -> Unit, done: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp), color = colors.surfaceContainer,
-        shape = RoundedCornerShape(15.dp)) {
-        BasicTextField(value = query, onValueChange = change, singleLine = true,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { done() }),
-            cursorBrush = SolidColor(colors.primary),
-            decorationBox = { input ->
-                CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
-                    Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AppIcon(R.drawable.outline_search_24, modifier = Modifier.size(21.dp))
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            if (query.isEmpty()) Text(stringResource(R.string.next_search_all),
-                                style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            input()
-                        }
-                        if (query.isNotEmpty()) IconButton(onClick = { change("") }) {
-                            AppIcon(R.drawable.outline_close_24, t("clearSearch"), Modifier.size(19.dp))
-                        }
-                    }
-                }
-            })
     }
 }

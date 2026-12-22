@@ -17,7 +17,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import dev.ghost.nearbyim.R
 
-internal val LocalVivid = staticCompositionLocalOf { false }
+// Large fills can preserve a support color exactly, even when text on the page
+// needs a darker or lighter primary tone. Never use this to branch the UI.
+private val LocalSupportColor = staticCompositionLocalOf<Color?> { null }
+
+internal val accentFill: Color
+    @Composable get() = LocalSupportColor.current ?: MaterialTheme.colorScheme.primary
+
+internal fun Color.contrastingInk() = if (luminance() > .179f) Color.Black else Color.White
+
+@Composable
+internal fun sendButtonColors() = IconButtonDefaults.filledIconButtonColors(
+    containerColor = accentFill, contentColor = accentFill.contrastingInk())
+
+@Composable
+internal fun attachmentButtonColors(outgoing: Boolean): ButtonColors {
+    val ink = if (outgoing) LocalContentColor.current else MaterialTheme.colorScheme.primary
+    return ButtonDefaults.textButtonColors(contentColor = ink, disabledContentColor = ink.copy(alpha = .5f))
+}
 
 internal enum class NextAccent(@get:StringRes val label: Int, val ink: Long, val pastel: Long,
                                val companionInk: Long, val companionPastel: Long,
@@ -96,7 +113,7 @@ internal fun nextColors(dark: Boolean, accent: NextAccent, vivid: Boolean = fals
             val level = if (dark) amount else 1f - amount
             return Color(level, level, level)
         }
-        val bubble = lerp(paper, accent.supportColor ?: primary, if (dark) .40f else .18f)
+        val container = gray(if (dark) .16f else .08f)
         return base.copy(
             background = paper, surface = paper, onBackground = text, onSurface = text, surfaceTint = paper,
             surfaceContainerLowest = paper, surfaceContainerLow = if (dark) Color(0xFF101012) else Color(0xFFFAFAFC), surfaceContainer = inset,
@@ -105,7 +122,7 @@ internal fun nextColors(dark: Boolean, accent: NextAccent, vivid: Boolean = fals
             surfaceBright = if (dark) gray(.25f) else paper, surfaceDim = if (dark) paper else gray(.21f),
             inverseSurface = text, inverseOnSurface = paper, inversePrimary = accent.supportColor?.let { readableTone(it, !dark) } ?: accent.vivid(!dark),
             outline = gray(.54f), outlineVariant = if (dark) Color(0xFF39393D) else Color(0xFFDADADF),
-            primary = primary, onPrimary = onAccent, primaryContainer = bubble, onPrimaryContainer = text,
+            primary = primary, onPrimary = onAccent, primaryContainer = container, onPrimaryContainer = text,
             secondary = primary, onSecondary = onAccent, secondaryContainer = if (dark) Color(0xFF303034) else Color(0xFFE9E9EE), onSecondaryContainer = text,
             tertiary = primary, onTertiary = onAccent, tertiaryContainer = gray(.28f), onTertiaryContainer = text,
         )
@@ -161,7 +178,7 @@ internal fun NextTheme(accent: NextAccent = NextAccent.PURPLE,
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         } else nextColors(dark, accent, vivid)
     }
-    CompositionLocalProvider(LocalVivid provides (vivid && !dynamic)) {
+    CompositionLocalProvider(LocalSupportColor provides accent.supportColor.takeUnless { dynamic }) {
         MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive(),
             typography = appType, content = content)
     }

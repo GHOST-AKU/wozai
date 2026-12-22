@@ -84,14 +84,14 @@ internal fun RetryActions(host: MainActivity, peer: String, record: AttachmentRe
         else -> "attachmentRetry"
     }
     val available = retry == RetryState.AVAILABLE || retry == RetryState.UNAVAILABLE
-    TextButton(onClick = { host.attachmentAction(record, "retry") }, enabled = canAttach && available) {
+    TextButton(colors = attachmentButtonColors(record.outgoing), onClick = { host.attachmentAction(record, "retry") }, enabled = canAttach && available) {
         Text(t(label))
     }
-    if (available) TextButton(onClick = { host.attachmentAction(record, "reselect") }, enabled = canAttach) {
+    if (available) TextButton(colors = attachmentButtonColors(record.outgoing), onClick = { host.attachmentAction(record, "reselect") }, enabled = canAttach) {
         Text(t("attachmentReselect"))
     }
     if (controller.hasRetryableAttachmentBatch(peer, id)) {
-        TextButton(onClick = { host.attachmentAction(record, "retryBatch") },
+        TextButton(colors = attachmentButtonColors(record.outgoing), onClick = { host.attachmentAction(record, "retryBatch") },
             enabled = canAttach && retry != RetryState.RETRYING) { Text(t("attachmentRetryBatch")) }
     }
 }

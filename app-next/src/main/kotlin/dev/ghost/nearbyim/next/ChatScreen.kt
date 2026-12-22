@@ -355,11 +355,11 @@ fun ChatScreen(
                     },
                     enabled = state.ready && !state.draftLoading, minLines = 1, maxLines = 5,
                     isError = overLimit)
-                FilledIconButton(onClick = { if (host.sendText(reply, reference.takeIf { reply != null })) submittedReply = reply },
+                FilledIconButton(colors = sendButtonColors(), onClick = { if (host.sendText(reply, reference.takeIf { reply != null })) submittedReply = reply },
                     modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
                     enabled = state.draft.isNotBlank() && !state.sendingAfterConnect && canSubmitText(body, state.textLimit,
                         state.canSend || state.canConnectOnSend, state.draftLoading)) {
-                    if (state.saving) LoadingIndicator(Modifier.size(20.dp))
+                    if (state.saving) LoadingIndicator(Modifier.size(20.dp), color = LocalContentColor.current)
                     else AppIcon(R.drawable.outline_send_24, t("send"))
                 }
             }
@@ -419,7 +419,8 @@ private fun MessageBubble(message: ChatStore.Message, host: MainActivity, peer: 
                 ReactionBubble(message.outgoing, stamps) {
                     Surface(
                         shape = shape,
-                        color = if (message.outgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = if (message.outgoing) accentFill else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = if (message.outgoing) accentFill.contrastingInk() else MaterialTheme.colorScheme.onSurface,
                         modifier = bubble,
                     ) {
                         if (message.recalled) Text(stringResource(R.string.next_recalled),
@@ -498,14 +499,15 @@ private fun AttachmentContent(record: AttachmentRecord, host: MainActivity, peer
         if (!finished) AttachmentActionsMenu(expanded, { expanded = false }, record, host, peer)
     }
     Text(t(record.stateKey()), style = MaterialTheme.typography.labelMedium)
-    if (!finished) LiveTransferMeasurements(record, peer, host.chatController)
+    if (!finished) LiveTransferMeasurements(record, peer, host.chatController, onAccent = record.outgoing)
     val route = host.attachmentRoute(record)
-    if (route.isNotEmpty()) Text(route, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (route.isNotEmpty()) Text(route, style = MaterialTheme.typography.labelSmall,
+        color = if (record.outgoing) LocalContentColor.current else MaterialTheme.colorScheme.onSurfaceVariant)
 
     if (finished) {
         if (record.info.canOpenExternally()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { host.openAttachment(record) }) { Text(t("attachmentOpen")) }
+                TextButton(colors = attachmentButtonColors(record.outgoing), onClick = { host.openAttachment(record) }) { Text(t("attachmentOpen")) }
                 Box {
                     IconButton(onClick = openMenu) { AppIcon(R.drawable.outline_more_vert_24, t("more")) }
                     AttachmentActionsMenu(expanded, { expanded = false }, record, host, peer)
@@ -514,7 +516,7 @@ private fun AttachmentContent(record: AttachmentRecord, host: MainActivity, peer
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = openMenu) { AppIcon(R.drawable.outline_more_vert_24, t("more")) }
-                TextButton(onClick = { host.saveAttachment(record) }) { Text(t("attachmentSaveAs")) }
+                TextButton(colors = attachmentButtonColors(record.outgoing), onClick = { host.saveAttachment(record) }) { Text(t("attachmentSaveAs")) }
                 AttachmentActionsMenu(expanded, { expanded = false }, record, host, peer)
             }
         }
@@ -523,16 +525,16 @@ private fun AttachmentContent(record: AttachmentRecord, host: MainActivity, peer
 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (!record.outgoing && record.state == "offered") {
-            TextButton(onClick = { host.attachmentAction(record, "accept") }, enabled = canAttach) { Text(t("attachmentAccept")) }
-            TextButton(onClick = { host.attachmentAction(record, "reject") }, enabled = canAttach) { Text(t("attachmentReject")) }
+            TextButton(colors = attachmentButtonColors(record.outgoing), onClick = { host.attachmentAction(record, "accept") }, enabled = canAttach) { Text(t("attachmentAccept")) }
+            TextButton(colors = attachmentButtonColors(record.outgoing), onClick = { host.attachmentAction(record, "reject") }, enabled = canAttach) { Text(t("attachmentReject")) }
         } else if (record.resumable()) {
-            TextButton(onClick = { host.attachmentAction(record, "resume") }, enabled = canAttach) { Text(t("attachmentResume")) }
+            TextButton(colors = attachmentButtonColors(record.outgoing), onClick = { host.attachmentAction(record, "resume") }, enabled = canAttach) { Text(t("attachmentResume")) }
         } else if (record.info.version == 2 && record.state == "failed" && record.outgoing) {
             RetryActions(host, peer, record)
         } else if (record.info.version == 2 && record.active() && record.state != "offered") {
-            TextButton(onClick = { host.attachmentAction(record, "pause") }, enabled = canAttach) { Text(t("attachmentPause")) }
+            TextButton(colors = attachmentButtonColors(record.outgoing), onClick = { host.attachmentAction(record, "pause") }, enabled = canAttach) { Text(t("attachmentPause")) }
         }
-        if (record.active() || record.resumable()) TextButton(onClick = { host.attachmentAction(record, "cancel") }, enabled = canAttach) { Text(t("cancel")) }
+        if (record.active() || record.resumable()) TextButton(colors = attachmentButtonColors(record.outgoing), onClick = { host.attachmentAction(record, "cancel") }, enabled = canAttach) { Text(t("cancel")) }
     }
 }
 

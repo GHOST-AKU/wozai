@@ -23,14 +23,13 @@ import dev.ghost.nearbyim.AvatarView
 fun t(key: String, vararg args: Any): String = AndroidText.get(LocalContext.current, key, *args)
 
 @Composable
-internal fun MainPageTitle(text: String, modifier: Modifier = Modifier, brand: Boolean = false) {
-    val vivid = LocalVivid.current
+internal fun MainPageTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
-        modifier = if (vivid) modifier.padding(horizontal = 18.dp, vertical = 14.dp) else modifier.padding(24.dp),
-        style = if (vivid && brand) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge,
-        fontWeight = if (vivid) FontWeight.Bold else FontWeight.SemiBold,
-        color = if (vivid && brand) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        modifier = modifier.padding(24.dp),
+        style = MaterialTheme.typography.headlineLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
     )
 }
 
@@ -78,6 +77,5 @@ fun EmptyState(@DrawableRes icon: Int, title: String, body: String, modifier: Mo
 @Composable
 fun SectionLabel(text: String) {
     Text(text, Modifier.padding(start = 24.dp, top = 24.dp, bottom = 10.dp),
-        color = if (LocalVivid.current) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-        style = MaterialTheme.typography.labelLarge)
+        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
 }

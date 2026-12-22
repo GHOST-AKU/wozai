@@ -27,7 +27,7 @@ android {
         targetSdk = 36
         testInstrumentationRunner = providers.gradleProperty("testInstrumentationRunner")
             .orElse("dev.ghost.nearbyim.LocalizationInstrumentation").get()
-        versionCode = 42
+        versionCode = 43
         versionName = i18nConfiguration["appVersion"] as String
     }
     compileOptions {

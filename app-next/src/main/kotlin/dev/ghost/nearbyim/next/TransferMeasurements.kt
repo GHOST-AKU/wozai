@@ -30,7 +30,7 @@ fun transferFraction(record: AttachmentRecord, measurement: TransferProgress): F
 }
 
 @Composable
-internal fun LiveTransferMeasurements(record: AttachmentRecord, peer: String, controller: ChatController?) {
+internal fun LiveTransferMeasurements(record: AttachmentRecord, peer: String, controller: ChatController?, onAccent: Boolean = false) {
     val id = record.info.id
     val outgoing = record.outgoing
     var sample by remember(controller, peer, id, outgoing) { mutableStateOf<ChatController.AttachmentProgress?>(null) }
@@ -41,11 +41,11 @@ internal fun LiveTransferMeasurements(record: AttachmentRecord, peer: String, co
         }
     }
     val current = sample?.takeIf { it.record().state == record.state && record.mayReplace(it.record()) }
-    TransferMeasurements(current?.record() ?: record, current?.measurement() ?: TransferProgress.UNKNOWN)
+    TransferMeasurements(current?.record() ?: record, current?.measurement() ?: TransferProgress.UNKNOWN, onAccent)
 }
 
 @Composable
-fun TransferMeasurements(record: AttachmentRecord, measurement: TransferProgress) {
+fun TransferMeasurements(record: AttachmentRecord, measurement: TransferProgress, onAccent: Boolean = false) {
     val context = LocalContext.current
     fun bytes(value: Long) = Formatter.formatShortFileSize(context, value)
     Text("${bytes(record.transferred)} / ${bytes(record.info.size)}", style = MaterialTheme.typography.bodySmall)
@@ -61,9 +61,11 @@ fun TransferMeasurements(record: AttachmentRecord, measurement: TransferProgress
     }
     if (record.active()) {
         val fraction = transferFraction(record, measurement)
-        if (fraction == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+        val ink = if (onAccent) LocalContentColor.current else MaterialTheme.colorScheme.primary
+        val track = if (onAccent) ink.copy(alpha = .25f) else MaterialTheme.colorScheme.tertiaryContainer
+        if (fraction == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth(), color = ink, trackColor = track)
         else {
-            LinearWavyProgressIndicator(progress = { fraction }, trackColor = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth())
+            LinearWavyProgressIndicator(progress = { fraction }, color = ink, trackColor = track, modifier = Modifier.fillMaxWidth())
             Text(t("attachmentProgress", (fraction * 100).toInt(), t(record.stateKey())), style = MaterialTheme.typography.labelSmall)
         }
     }

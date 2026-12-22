@@ -156,8 +156,8 @@ private fun MeshMessageBubble(message: MeshMessage, day: LocalDate?, options: Te
         ReactionBubble(message.own, stamps) {
             Surface(Modifier.widthIn(max = minOf(520.dp, maxWidth * .9f)),
                 shape = shape,
-                color = if (message.own) scheme.primaryContainer else scheme.surfaceContainer,
-                contentColor = if (message.own) scheme.onPrimaryContainer else scheme.onSurface) {
+                color = if (message.own) accentFill else scheme.surfaceContainerHigh,
+                contentColor = if (message.own) accentFill.contrastingInk() else scheme.onSurface) {
                 TextMessageActions(message.body, shape, options = options) {
                     Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                         if (!message.own) {
@@ -169,7 +169,7 @@ private fun MeshMessageBubble(message: MeshMessage, day: LocalDate?, options: Te
                             if (time != null) {
                                 Text(time, Modifier.align(Alignment.CenterVertically),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = LocalContentColor.current.copy(alpha = .78f))
+                                    color = LocalContentColor.current)
                             }
                         }
                     }
@@ -217,7 +217,7 @@ private fun MeshComposer(
                     errorIndicatorColor = Color.Transparent,
                 ),
                 leadingIcon = { ComposerEmojiButton(dock) })
-            FilledIconButton(onClick = onSend, modifier = Modifier.padding(bottom = 4.dp),
+            FilledIconButton(colors = sendButtonColors(), onClick = onSend, modifier = Modifier.padding(bottom = 4.dp),
                 enabled = ready && draft.isNotBlank() && bytes <= bodyLimit) {
                 AppIcon(R.drawable.outline_send_24, stringResource(R.string.mesh_send))
             }

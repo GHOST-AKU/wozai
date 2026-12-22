@@ -22,12 +22,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -43,30 +39,24 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
     var nickname by rememberSaveable(state.nickname) { mutableStateOf(state.nickname) }
     var revoke by remember { mutableStateOf<ChatStore.TrustedDevice?>(null) }
-    val vivid = LocalVivid.current
     val scheme = MaterialTheme.colorScheme
-    val background = if (vivid && !isSystemInDarkTheme()) scheme.surfaceContainer else scheme.background
-    LazyColumn(Modifier.fillMaxSize().background(background), contentPadding = PaddingValues(bottom = 32.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         item {
             MainPageTitle(t("settings"))
-            val profile = if (vivid) Modifier.settingCard(true, true).padding(16.dp)
-                else Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                    .background(scheme.primaryContainer, RoundedCornerShape(32.dp))
-                    .padding(horizontal = 18.dp, vertical = 20.dp)
+            val profile = Modifier.settingCard(true, true).padding(horizontal = 16.dp, vertical = 10.dp)
             Row(Modifier.fillMaxWidth().then(profile), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 val avatarLabel = t("avatar")
                 DeviceAvatar(host.avatarRoot(null), state.nickname,
-                    Modifier.then(if (vivid) Modifier.size(60.dp) else Modifier).clip(CircleShape).clickable(onClickLabel = avatarLabel, role = Role.Button, onClick = host::openAvatar),
+                    Modifier.size(60.dp).clip(CircleShape).clickable(onClickLabel = avatarLabel, role = Role.Button, onClick = host::openAvatar),
                     large = true)
                 Column(Modifier.weight(1f).clickable { dialog = "nickname" }.padding(vertical = 12.dp)) {
-                    Text(state.nickname, color = if (vivid) scheme.onSurface else scheme.onPrimaryContainer,
+                    Text(state.nickname, color = scheme.onSurface,
                         style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(t("nickname"), color = if (vivid) scheme.onSurfaceVariant else scheme.onPrimaryContainer.copy(alpha = .75f),
+                    Text(t("nickname"), color = scheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium)
                 }
-                if (vivid) TextButton(onClick = host::openAvatar) { Text(avatarLabel) }
-                else Button(onClick = host::openAvatar) { Text(avatarLabel) }
+                TextButton(onClick = host::openAvatar) { Text(avatarLabel) }
             }
             SectionLabel(t("appearanceSection"))
             SettingRow(t("theme"), t(when (AppAppearance.selection(host)) {
@@ -159,12 +149,6 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
 
 @Composable
 private fun Modifier.settingCard(first: Boolean, last: Boolean): Modifier {
-    if (LocalVivid.current) {
-        val top = if (first) 18.dp else 0.dp
-        val bottom = if (last) 18.dp else 0.dp
-        return padding(horizontal = 16.dp).clip(RoundedCornerShape(top, top, bottom, bottom))
-            .background(if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surfaceContainer else Color.White)
-    }
     val top = if (first) 24.dp else 5.dp
     val bottom = if (last) 24.dp else 5.dp
     return padding(horizontal = 16.dp, vertical = 1.dp)
@@ -179,14 +163,10 @@ private fun SettingRow(title: String, subtitle: String, icon: Int, first: Boolea
     val colors = MaterialTheme.colorScheme
     val action = if (checked == null) Modifier.clickable(enabled = enabled, onClick = onClick)
         else Modifier.toggleable(checked, enabled, Role.Switch) { onClick() }
-    if (LocalVivid.current) {
-        VividSetting(title, subtitle, icon, first, last, checked, enabled, action)
-        return
-    }
     Row(Modifier.fillMaxWidth().settingCard(first, last).then(action)
         .heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Surface(shape = CircleShape, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+        Surface(shape = CircleShape, color = colors.surfaceContainerHighest, contentColor = colors.primary) {
             Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { AppIcon(icon) }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -219,6 +199,7 @@ private fun AccentDialog(selected: NextAccent, initialVivid: Boolean, dismiss: (
     var candidate by rememberSaveable(selected) { mutableStateOf(selected) }
     var vivid by rememberSaveable(initialVivid) { mutableStateOf(initialVivid) }
     val preview = remember(dark, candidate, vivid) { nextColors(dark, candidate, vivid) }
+    val fill = candidate.supportColor ?: preview.primary
     AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.next_accent)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -231,10 +212,10 @@ private fun AccentDialog(selected: NextAccent, initialVivid: Boolean, dismiss: (
                 Column(Modifier.fillMaxWidth().background(preview.surface, RoundedCornerShape(24.dp)).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(t("app"), color = preview.onSurface, style = MaterialTheme.typography.titleMedium)
-                    Box(Modifier.fillMaxWidth(.56f).height(26.dp).background(preview.secondaryContainer,
+                    Box(Modifier.fillMaxWidth(.56f).height(26.dp).background(preview.surfaceContainerHigh,
                         RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)))
-                    Text(stringResource(candidate.label), color = preview.onPrimaryContainer,
-                        modifier = Modifier.align(Alignment.End).background(preview.primaryContainer,
+                    Text(stringResource(candidate.label), color = fill.contrastingInk(),
+                        modifier = Modifier.align(Alignment.End).background(fill,
                             RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)).padding(horizontal = 18.dp, vertical = 8.dp))
                     LinearWavyProgressIndicator(progress = { .54f }, color = preview.primary,
                         trackColor = preview.tertiaryContainer, modifier = Modifier.fillMaxWidth())
@@ -255,7 +236,7 @@ private fun AccentDialog(selected: NextAccent, initialVivid: Boolean, dismiss: (
                                 Column(Modifier.scale(scale).size(46.dp).clip(CircleShape)) {
                                     Box(Modifier.fillMaxWidth().weight(1f).background(swatch),
                                         contentAlignment = Alignment.Center) {
-                                        if (active) Text("✓", color = if (swatch.luminance() > .179f) Color.Black else Color.White, style = MaterialTheme.typography.labelLarge)
+                                        if (active) Text("✓", color = swatch.contrastingInk(), style = MaterialTheme.typography.labelLarge)
                                     }
                                     Row(Modifier.weight(1f)) {
                                         Box(Modifier.weight(1f).fillMaxHeight().background(colors.primaryContainer))
@@ -272,67 +253,6 @@ private fun AccentDialog(selected: NextAccent, initialVivid: Boolean, dismiss: (
         },
         confirmButton = { Button(onClick = { select(candidate, vivid) }) { Text(t("save")) } },
         dismissButton = { TextButton(onClick = dismiss) { Text(t("cancel")) } })
-}
-
-@Composable
-private fun VividSetting(title: String, subtitle: String, icon: Int, first: Boolean, last: Boolean,
-                         checked: Boolean?, enabled: Boolean, action: Modifier) {
-    val colors = MaterialTheme.colorScheme
-    val tile = when (icon) {
-        R.drawable.outline_lightbulb_24 -> Color(0xFFFF9500)
-        R.drawable.setting_language -> Color(0xFF167CF5)
-        R.drawable.setting_dynamic -> Color(0xFF6359D9)
-        R.drawable.setting_palette -> colors.primary
-        R.drawable.setting_bell -> Color(0xFFFF414A)
-        R.drawable.outline_wifi_tethering_24 -> Color(0xFF00A4C7)
-        R.drawable.setting_receipts -> Color(0xFF21AE6B)
-        R.drawable.outline_photo_24 -> Color(0xFFEC4278)
-        R.drawable.outline_file_download_24 -> Color(0xFF2186ED)
-        R.drawable.outline_front_hand_24 -> Color(0xFF8256DA)
-        R.drawable.outline_info_24 -> Color(0xFF737381)
-        else -> Color(0xFF418B9A)
-    }
-    val value = icon == R.drawable.outline_lightbulb_24 || icon == R.drawable.setting_language ||
-        icon == R.drawable.setting_palette || icon == R.drawable.outline_info_24 ||
-        icon == R.drawable.outline_description_24
-    val hint = icon == R.drawable.setting_bell || icon == R.drawable.outline_wifi_tethering_24
-    Column(Modifier.fillMaxWidth().settingCard(first, last)) {
-        Row(Modifier.fillMaxWidth().then(action).alpha(if (enabled) 1f else .55f)
-            .heightIn(min = 54.dp).padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Surface(shape = RoundedCornerShape(8.dp), color = tile,
-                contentColor = if (icon == R.drawable.setting_palette) colors.onPrimary else Color.White) {
-                Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
-                    AppIcon(icon, modifier = Modifier.size(20.dp))
-                }
-            }
-            BoxWithConstraints(Modifier.weight(1f)) {
-                val inline = value && maxWidth >= 190.dp && LocalDensity.current.fontScale <= 1.15f
-                val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
-                if (inline) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(title, Modifier.weight(1f), style = titleStyle, color = colors.onSurface)
-                        Text(subtitle, Modifier.widthIn(max = this@BoxWithConstraints.maxWidth * .54f),
-                            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                    }
-                } else Column {
-                    Text(title, style = titleStyle, color = colors.onSurface)
-                    if (!hint && subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant)
-                }
-            }
-            if (checked != null) Switch(checked, onCheckedChange = null, enabled = enabled,
-                colors = SwitchDefaults.colors(uncheckedBorderColor = Color.Transparent,
-                    uncheckedTrackColor = colors.surfaceContainerHighest, uncheckedThumbColor = Color.White,
-                    checkedThumbColor = colors.onPrimary))
-            else CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant.copy(alpha = .60f)) {
-                AppIcon(R.drawable.setting_disclosure, modifier = Modifier.size(16.dp))
-            }
-        }
-        if (!last) HorizontalDivider(Modifier.padding(start = 56.dp), thickness = .5.dp,
-            color = colors.outlineVariant)
-    }
 }
 
 @Composable

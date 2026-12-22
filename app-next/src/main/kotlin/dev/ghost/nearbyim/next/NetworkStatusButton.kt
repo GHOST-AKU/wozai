@@ -49,9 +49,8 @@ internal fun NetworkStatusButton(
         },
     ) {
         BadgedBox(badge = {
-            if (meshDeviceCount != null && (meshDeviceCount > 0 || !LocalVivid.current)) {
-                Badge(containerColor = if (LocalVivid.current) scheme.primary else scheme.primaryContainer,
-                    contentColor = if (LocalVivid.current) scheme.onPrimary else scheme.onPrimaryContainer) {
+            if (meshDeviceCount != null && meshDeviceCount > 0) {
+                Badge(containerColor = accentFill, contentColor = accentFill.contrastingInk()) {
                     Text(meshDeviceCount.toString(), Modifier.clearAndSetSemantics {})
                 }
             }
