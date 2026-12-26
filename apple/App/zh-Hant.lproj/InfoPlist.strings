@@ -3,3 +3,6 @@
 "NSCameraUsageDescription" = "掃描對方裝置的身分 QR 圖碼以比對完整安全碼，相機影像僅在本機處理。";
 
 "NSBluetoothAlwaysUsageDescription" = "我在使用藍牙進行加密私聊，以及你開啟後附近裝置可以閱讀的公開聊天。";
+
+"NSMicrophoneUsageDescription" = "錄製語音訊息，試聽後傳送。";
+"NSPhotoLibraryAddUsageDescription" = "將收到的圖片儲存到系統相簿。";

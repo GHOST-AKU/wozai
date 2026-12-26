@@ -34,11 +34,15 @@ struct SettingsView: View {
         })
     }
     @State private var name = ""
+    @AppStorage("appLanguage") private var language = ""
 
     var body: some View {
         Form {
             Section("This device") {
                 ProfileAvatarRow()
+                Toggle(isOn: Binding(get: { model.shareAvatar }, set: { model.setAvatarSharing($0) })) {
+                    SettingsLabel("Share avatar with connected devices", systemImage: "person.crop.circle.badge.checkmark")
+                }
                 HStack(spacing: 12) {
                     #if os(iOS)
                     SettingGlyph(symbol: "person.text.rectangle")
@@ -51,6 +55,14 @@ struct SettingsView: View {
                 if model.busy { Text("Disconnect before changing the device name.").font(.caption).foregroundStyle(.secondary) }
             }
             Section("Appearance") {
+                Picker(selection: $language) {
+                    Text("System").tag("")
+                    Text(verbatim: "简体中文").tag("zh-Hans")
+                    Text(verbatim: "繁體中文").tag("zh-Hant")
+                    Text(verbatim: "English").tag("en")
+                    Text(verbatim: "日本語").tag("ja")
+                    Text(verbatim: "한국어").tag("ko")
+                } label: { SettingsLabel("Language", systemImage: "globe") }
                 Picker(selection: $appearance) {
                     Text("System").tag("system")
                     Text("Light").tag("light")
@@ -78,6 +90,7 @@ struct SettingsView: View {
             }
             #endif
             ReceiveFolderSettings()
+            TrustedDevices()
             Section {
                 Toggle(isOn: Binding(get: { model.readReceiptsEnabled }, set: { value in
                     Task { await model.setReadReceiptsEnabled(value) }
@@ -209,7 +222,7 @@ private struct ProfileAvatarRow: View {
                 VStack(alignment: .leading) {
                     Text(verbatim: model.nickname).font(.title3.weight(.semibold)).foregroundStyle(.primary)
                     Text("Change avatar").font(.subheadline)
-                    Text("Saved on this device").font(.caption).foregroundStyle(.secondary)
+                    if !model.shareAvatar { Text("Saved on this device").font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer()
                 if model.savingProfileAvatar { ProgressView().controlSize(.small) }
@@ -236,7 +249,7 @@ private struct ProfileAvatarRow: View {
         .sheet(item: $editing) { photo in
             AvatarEditor(source: photo.image) { data in
                 try ProfileAvatarStorage.save(data)
-                model.profileAvatar = data
+                model.updateAvatar(data)
             }
             #if os(iOS)
             .presentationDetents([.large])
@@ -270,7 +283,7 @@ private struct ProfileAvatarRow: View {
             Button("Use default avatar", systemImage: "person.crop.circle") {
                 do {
                     try ProfileAvatarStorage.remove()
-                    model.profileAvatar = nil
+                    model.updateAvatar(nil)
                 } catch { failed = true }
             }
             .disabled(model.savingProfileAvatar)

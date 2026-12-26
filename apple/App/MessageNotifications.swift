@@ -25,16 +25,16 @@ final class MobileMessageNotifications: NSObject, UIApplicationDelegate, UNUserN
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        let reply = UNTextInputNotificationAction(identifier: Self.reply, title: String(localized: "Reply"),
-            options: [.authenticationRequired, .foreground], textInputButtonTitle: String(localized: "Send"),
-            textInputPlaceholder: String(localized: "Message"))
-        let read = UNNotificationAction(identifier: Self.read, title: String(localized: "Mark as read"),
+        let reply = UNTextInputNotificationAction(identifier: Self.reply, title: String(appLocalized: "Reply"),
+            options: [.authenticationRequired, .foreground], textInputButtonTitle: String(appLocalized: "Send"),
+            textInputPlaceholder: String(appLocalized: "Message"))
+        let read = UNNotificationAction(identifier: Self.read, title: String(appLocalized: "Mark as read"),
                                         options: [.authenticationRequired, .foreground])
         center.setNotificationCategories([
             UNNotificationCategory(identifier: Self.privateCategory, actions: [reply, read], intentIdentifiers: [],
-                                   hiddenPreviewsBodyPlaceholder: String(localized: "New private message"), options: []),
+                                   hiddenPreviewsBodyPlaceholder: String(appLocalized: "New private message"), options: []),
             UNNotificationCategory(identifier: Self.nearbyCategory, actions: [reply], intentIdentifiers: [],
-                                   hiddenPreviewsBodyPlaceholder: String(localized: "New Nearby message"), options: [])
+                                   hiddenPreviewsBodyPlaceholder: String(appLocalized: "New Nearby message"), options: [])
         ])
         return true
     }
@@ -48,7 +48,7 @@ final class MobileMessageNotifications: NSObject, UIApplicationDelegate, UNUserN
                       generation: model.generation(for: peer.id)?.uuidString)
         }
         mesh.onIncoming = { message in
-            Self.post(target: "nearby", id: message.id, title: String(localized: "Nearby"),
+            Self.post(target: "nearby", id: message.id, title: String(appLocalized: "Nearby"),
                       body: message.author + ": " + (QuotedText.split(message.body)?.body ?? message.body))
         }
     }

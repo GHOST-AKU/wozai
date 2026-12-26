@@ -202,6 +202,7 @@ private struct ChatsView: View {
     @State private var path: [String] = []
     @State private var pendingOpening: AppModel.ConversationOpening?
     @State private var search = ""
+    @State private var history = false
     let findNearby: () -> Void
 
     private var usesTabletLayout: Bool {
@@ -271,6 +272,9 @@ private struct ChatsView: View {
     private var conversationList: some View {
         let conversations = filteredConversations
         return List {
+            if !search.isEmpty {
+                Button("Search messages and files", systemImage: "text.magnifyingglass") { history = true }
+            }
             ForEach(ChatActivityGroup.allCases, id: \.self) { group in
                 let contacts = conversations.filter { group.contains($0.lastActivity) }
                 if !contacts.isEmpty {
@@ -306,12 +310,13 @@ private struct ChatsView: View {
                     Button("Find nearby devices", systemImage: "antenna.radiowaves.left.and.right", action: findNearby)
                         .buttonStyle(.borderedProminent)
                 }
-            } else if conversations.isEmpty {
+            } else if conversations.isEmpty && search.isEmpty {
                 ContentUnavailableView.search(text: search)
             }
         }
         .modifier(PrivateRequestInset(enabled: !usesTabletLayout))
         .mobileRootTitle("NearbyIM")
+        .sheet(isPresented: $history) { HistorySearch(query: search) }
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: usesTabletLayout ? .always : .automatic),
                     prompt: "Search conversations")
         .toolbar {
@@ -395,19 +400,19 @@ struct ChatConnectionIndicator: View {
     private var status: String {
         let connection: String
         switch model.connectionState {
-        case .idle: connection = String(localized: "Not connected")
-        case .connecting: connection = String(localized: "Connecting…")
-        case .awaitingConsent: connection = String(localized: "Private chat request")
+        case .idle: connection = String(appLocalized: "Not connected")
+        case .connecting: connection = String(appLocalized: "Connecting…")
+        case .awaitingConsent: connection = String(appLocalized: "Private chat request")
         case .connected:
             let transport = model.connectionPath.kind == .bluetoothLE
-                ? String(localized: "Bluetooth LE") : String(localized: "Local network")
-            connection = "\(transport) · \(String(localized: "Connected"))"
+                ? String(appLocalized: "Bluetooth LE") : String(appLocalized: "Local network")
+            connection = "\(transport) · \(String(appLocalized: "Connected"))"
         }
         let reception: String
         if mesh.running {
-            reception = String(localized: "Direct connections: \(mesh.neighbors.count)")
+            reception = String(appLocalized: "Direct connections: \(mesh.neighbors.count)")
         } else if mesh.starting {
-            reception = String(localized: "Starting reception…")
+            reception = String(appLocalized: "Starting reception…")
         } else {
             reception = mesh.status
         }
@@ -420,6 +425,7 @@ struct ChatConnectionIndicator: View {
 @MainActor
 private struct MacNavigation: View {
     @Environment(AppModel.self) private var model
+    @State private var history = false
     @SceneStorage("sidebarSelection") private var selection = "nearby"
 
     var body: some View {
@@ -430,7 +436,7 @@ private struct MacNavigation: View {
                     Label("Nearby", systemImage: "antenna.radiowaves.left.and.right").tag("mesh")
                     Section("Chats") {
                         ForEach(model.conversations) { contact in
-                            ConversationLabel(contact: contact, connected: model.connectionState == .connected && model.activePeer?.id == contact.id)
+                            ConversationLabel(contact: contact, connected: model.connected(contact.id))
                                 .tag("chat:" + contact.id)
                                 .accessibilityIdentifier("conversation-" + contact.id)
                         }
@@ -448,7 +454,12 @@ private struct MacNavigation: View {
             .navigationSplitViewStyle(.balanced)
         }
         .frame(minWidth: 600, minHeight: 420)
+        .sheet(isPresented: $history) { HistorySearch() }
         .toolbar {
+            ToolbarItem {
+                Button("Search messages and files", systemImage: "magnifyingglass") { history = true }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+            }
             ToolbarItem { Button("New chat", systemImage: "square.and.pencil") { selection = "nearby" }.help("Find nearby devices") }
         }
         .onChange(of: mesh.openFromNotification, initial: true) { _, request in
@@ -479,7 +490,7 @@ struct ConversationLabel: View {
     var body: some View {
         #if os(iOS)
         HStack(spacing: 12) {
-            ContactMonogram(name: contact.nickname, size: avatarSize, connected: connected)
+            ContactPicture(contact: contact, size: avatarSize, connected: connected)
             VStack(alignment: .leading, spacing: 4) {
                 if typeSize.isAccessibilitySize {
                     name
@@ -545,7 +556,7 @@ struct ConversationLabel: View {
 
     #if os(macOS)
     private var avatar: some View {
-        ContactMonogram(name: contact.nickname, size: 36, connected: connected)
+        ContactPicture(contact: contact, size: 36, connected: connected)
     }
     private var summary: some View {
         VStack(alignment: .leading, spacing: 4) {

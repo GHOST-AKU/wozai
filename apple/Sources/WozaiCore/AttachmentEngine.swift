@@ -100,6 +100,11 @@ public final class AttachmentEngine {
         return true
     }
     public func records() throws -> [AttachmentRecord] {
+        try Self.history(in: journal, peer: peer)
+    }
+
+    public static func history(in journal: URL, peer: VerifiedPeer? = nil) throws -> [AttachmentRecord] {
+        guard FileManager.default.fileExists(atPath: journal.path) else { return [] }
         var result: [AttachmentRecord] = []
         let paths = try FileManager.default.contentsOfDirectory(at: journal, includingPropertiesForKeys: [.fileSizeKey, .isSymbolicLinkKey])
         for path in paths where path.pathExtension == "json" {
@@ -107,8 +112,8 @@ public final class AttachmentEngine {
             guard values.isSymbolicLink != true, (values.fileSize ?? Int.max) <= 16384 else { throw WozaiError.storage }
             let record = try JSONDecoder().decode(AttachmentRecord.self, from: Data(contentsOf: path))
             try record.info.validate()
-            guard record.peerID == peer.id, record.root == peer.root else { continue }
-            guard validID(record.source), record.offset <= record.info.size, path.lastPathComponent == key(record) + ".json" else { throw WozaiError.storage }
+            if let peer, record.peerID != peer.id || record.root != peer.root { continue }
+            guard validID(record.source), record.offset <= record.info.size, path.lastPathComponent == record.key + ".json" else { throw WozaiError.storage }
             result.append(record)
         }
         return result.sorted { $0.order == $1.order ? $0.info.time < $1.info.time : $0.order < $1.order }
@@ -239,8 +244,19 @@ public final class AttachmentEngine {
             task.record.offset = p.size; task.record.digest = p.hash!; task.record.state = "publishing"
             try save(task.record)
             // Exclusive rename works on same-volume removable storage without requiring hard links.
-            guard Darwin.renamex_np(task.record.path.path, task.record.destination.path, UInt32(RENAME_EXCL)) == 0 else { throw WozaiError.storage }
-            try syncDirectory(task.record.destination.deletingLastPathComponent())
+            do {
+                guard Darwin.renamex_np(task.record.path.path, task.record.destination.path, UInt32(RENAME_EXCL)) == 0 else {
+                    throw WozaiError.storage
+                }
+                try syncDirectory(task.record.destination.deletingLastPathComponent())
+            } catch {
+                // Keep the verified file and the session. No completion receipt until publication succeeds.
+                task.record.manualPause = true
+                try save(task.record)
+                try task.file.close()
+                incoming = nil
+                return [p.reply(.pause)]
+            }
             task.record.offset = p.size; task.record.digest = p.hash!; task.record.state = "received"
             try save(task.record); try task.file.close()
             incoming = nil
@@ -319,6 +335,23 @@ public final class AttachmentEngine {
         guard !["canceled", "failed"].contains(record.state) else { throw WozaiError.storage }
         if ["saved", "received"].contains(record.state) { notices.append(record); return [] }
         record.manualPause = false
+        if !record.outgoing && record.state == "publishing" {
+            let partExists = FileManager.default.fileExists(atPath: record.path.path)
+            let file = try openFile(partExists ? record.path : record.destination, writing: false)
+            defer { try? file.close() }
+            let size = try file.seekToEnd()
+            guard record.offset == record.info.size, size == record.info.size,
+                  Data(try hashPrefix(file, size).finalize()) == record.digest else { throw WozaiError.storage }
+            if partExists {
+                guard Darwin.renamex_np(record.path.path, record.destination.path, UInt32(RENAME_EXCL)) == 0 else {
+                    throw WozaiError.storage
+                }
+            }
+            try syncDirectory(record.destination.deletingLastPathComponent())
+            record.state = "received"
+            try save(record)
+            return [packet(record, .status)]
+        }
         if record.queued {
             if record.state != "queued" { record.state = "queued"; queuedCount += 1; try save(record) }
             return try startNext()

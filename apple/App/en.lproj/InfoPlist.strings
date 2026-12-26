@@ -4,3 +4,6 @@
 "NSCameraUsageDescription" = "Scan the other device’s identity QR code to compare the full safety code. Camera images stay on this device.";
 
 "NSBluetoothAlwaysUsageDescription" = "NearbyIM uses Bluetooth for encrypted private chat and, if enabled, public Mesh messages readable by nearby devices.";
+
+"NSMicrophoneUsageDescription" = "Record a voice message to review and send.";
+"NSPhotoLibraryAddUsageDescription" = "Save received pictures to your Photos library.";

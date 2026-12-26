@@ -31,8 +31,10 @@ struct SessionDeadlines: Sendable {
     }
 }
 
-/// Consent gates all content; persistence gates ACK, and a disconnect never resends text.
+/// Consent gates content. Persist messages before ACK and retry unacknowledged IDs on reconnect.
 public actor ChatSession {
+    private let supportsAvatars: Bool
+    private var avatars: AvatarExchange?
     private let attachmentDirectory: URL?
     private var attachments: AttachmentEngine?
     private var pendingOffer: (AttachmentPacket, ContinuousClock.Instant)?
@@ -60,8 +62,9 @@ public actor ChatSession {
     private var isReady: Bool { approved && remoteReady && !ended }
 
     public init(stream: any ByteStream, identity: DeviceIdentity, nickname: String, initiator: Bool,
-                store: ChatStore, attachmentDirectory: URL? = nil, event: @escaping @Sendable (SessionEvent) async -> Void) {
-        channel = NIMChannel(stream: stream, identity: identity, nickname: nickname, initiator: initiator)
+                store: ChatStore, attachmentDirectory: URL? = nil, avatars: Bool = false, event: @escaping @Sendable (SessionEvent) async -> Void) {
+        supportsAvatars = avatars
+        channel = NIMChannel(stream: stream, identity: identity, nickname: nickname, initiator: initiator, avatars: avatars)
         self.store = store; self.identity = identity; self.event = event; self.attachmentDirectory = attachmentDirectory
     }
 
@@ -85,6 +88,9 @@ public actor ChatSession {
             guard await store.claim(authenticated.id) else { throw WozaiError.busy }
             guard !ended else { await store.release(authenticated.id); return }
             peer = authenticated
+            if supportsAvatars, authenticated.capabilities & 4 != 0 {
+                avatars = AvatarExchange(directory: store.directory, root: authenticated.root)
+            }
             if let directory = attachmentDirectory, let generation = await channel.connectionGeneration {
                 attachments = try AttachmentEngine(peer: authenticated, connection: generation,
                     journal: store.directory.appendingPathComponent("attachments-v2", isDirectory: true), directory: directory)
@@ -166,6 +172,11 @@ public actor ChatSession {
                         }
                     }
                     try await flushReadReceipts()
+                case .avatar:
+                    guard isReady, let avatars else { throw WozaiError.protocolViolation }
+                    let replies = try avatars.handle(frame.binary)
+                    if avatars.changed { await event(.changed(authenticated.id)) }
+                    for reply in replies { try await channel.send(reply) }
                 case .attachment:
                     guard isReady else { throw WozaiError.protocolViolation }
                     if let attachments {
@@ -218,8 +229,14 @@ public actor ChatSession {
             try? await Task.sleep(for: .seconds(1))
             await self?.drainQueue()
         }
+        try await refreshAvatar()
         await event(.ready(peer))
         await event(.textLimit(peer.id, await channel.textLimit))
+    }
+
+    public func refreshAvatar() async throws {
+        guard isReady, announced, let avatars else { return }
+        for frame in avatars.announce() { try await channel.send(frame) }
     }
 
     public func configureReadReceipts(_ enabled: Bool) async throws {

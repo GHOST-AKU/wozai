@@ -88,9 +88,9 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
                         sender.reply(toApplicationShouldTerminate: false)
                         let alert = NSAlert()
                         alert.alertStyle = .warning
-                        alert.messageText = String(localized: "Couldn’t save drafts")
-                        alert.informativeText = String(localized: "NearbyIM will stay open. Check available storage and try quitting again.")
-                        alert.addButton(withTitle: String(localized: "OK"))
+                        alert.messageText = String(appLocalized: "Couldn’t save drafts")
+                        alert.informativeText = String(appLocalized: "NearbyIM will stay open. Check available storage and try quitting again.")
+                        alert.addButton(withTitle: String(appLocalized: "OK"))
                         alert.runModal()
                     }
                 }

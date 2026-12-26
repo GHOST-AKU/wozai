@@ -83,13 +83,13 @@ final class PublicMeshModel {
         body.utf8.count <= bodyLimit
     }
     var status:String {
-        if !EmbeddedMeshCore.available { return String(localized:"Mesh Core is not bundled in this build.") }
-        if failed { return String(localized:"Mesh stopped after an error. Diagnostics are available.") }
-        if !running { return String(localized:"Public reception is off") }
-        if sendFailed { return String(localized:"Message was not accepted. Your draft is unchanged.") }
-        if radioCode == "ble_permission_denied" { return String(localized:"Allow Bluetooth access in Settings.") }
-        if radioCode == "ble_unavailable" { return String(localized:"Bluetooth is unavailable or turned off.") }
-        return String(localized:"Looking for nearby devices…")
+        if !EmbeddedMeshCore.available { return String(appLocalized:"Mesh Core is not bundled in this build.") }
+        if failed { return String(appLocalized:"Mesh stopped after an error. Diagnostics are available.") }
+        if !running { return String(appLocalized:"Public reception is off") }
+        if sendFailed { return String(appLocalized:"Message was not accepted. Your draft is unchanged.") }
+        if radioCode == "ble_permission_denied" { return String(appLocalized:"Allow Bluetooth access in Settings.") }
+        if radioCode == "ble_unavailable" { return String(appLocalized:"Bluetooth is unavailable or turned off.") }
+        return String(appLocalized:"Looking for nearby devices…")
     }
     #if os(macOS)
     func enableReception() {
@@ -162,7 +162,7 @@ final class PublicMeshModel {
         case "message":
             if let id=event.id,let text=event.body,!messages.contains(where:{$0.id==id}) {
                 let decoded = MeshText.decode(text)
-                let author = decoded.nickname ?? event.path?.first.map { String($0.prefix(12)) } ?? String(localized: "Nearby device")
+                let author = decoded.nickname ?? event.path?.first.map { String($0.prefix(12)) } ?? String(appLocalized: "Nearby device")
                 append(id: id, body: decoded.body, author: author, origin: event.path?.first ?? id, own: false)
             }
         case "handed","expired":

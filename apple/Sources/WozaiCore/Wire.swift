@@ -67,7 +67,7 @@ func hasJavaTrimmedContent(_ value: String) -> Bool {
 }
 
 public struct NIMFrame: Equatable, Sendable {
-    public enum Kind: UInt8, Sendable { case ready = 2, text = 3, ack = 4, bye = 5, ping = 6, pong = 7, attachment = 16, readReceipt = 20, reply = 21, reaction = 22, edit = 23, recall = 24 }
+    public enum Kind: UInt8, Sendable { case ready = 2, text = 3, ack = 4, bye = 5, ping = 6, pong = 7, attachment = 16, avatar = 17, readReceipt = 20, reply = 21, reaction = 22, edit = 23, recall = 24 }
     public let type: Kind
     public let id: String
     public let body: String
@@ -119,6 +119,8 @@ public struct NIMFrame: Equatable, Sendable {
         case .readReceipt:
             guard id.isEmpty, body.isEmpty, timestamp == 0 else { throw WozaiError.protocolViolation }
             _ = try ReadReceiptPacket.decode(binary)
+        case .avatar:
+            guard id.isEmpty, body.isEmpty, timestamp == 0, binary.count <= 4608 else { throw WozaiError.protocolViolation }
         case .attachment:
             guard id.isEmpty, body.isEmpty, timestamp == 0, binary.count <= 40 * 1024 else { throw WozaiError.protocolViolation }
             _ = try AttachmentPacket.decode(binary)
@@ -130,7 +132,7 @@ public struct NIMFrame: Equatable, Sendable {
     public func encoded(textLimit: Int = TextLimits.legacy) throws -> Data {
         try validate(textLimit: textLimit)
         var out = WireWriter(); out.u32(0x4e494d34); out.byte(4); out.byte(type.rawValue); out.u64(timestamp); out.text(id); out.text(body)
-        if type == .attachment || type == .readReceipt { out.u32(UInt32(binary.count)); out.data += binary }
+        if type == .attachment || type == .avatar || type == .readReceipt { out.u32(UInt32(binary.count)); out.data += binary }
         guard out.data.count <= 48 * 1024 else { throw WozaiError.protocolViolation }
         return out.data
     }
@@ -141,7 +143,7 @@ public struct NIMFrame: Equatable, Sendable {
         guard try input.u32() == 0x4e494d34, try input.byte() == 4, let type = Kind(rawValue: try input.byte()) else { throw WozaiError.protocolViolation }
         let time = try input.u64(), id = try input.text(maximum: 64), body = try input.text(maximum: type == .reply || type == .edit ? textLimit + 37 : (type == .text ? textLimit : TextLimits.legacy))
         var binary = Data()
-        if type == .attachment || type == .readReceipt {
+        if type == .attachment || type == .avatar || type == .readReceipt {
             let count = try input.u32(); guard count <= 40 * 1024 else { throw WozaiError.protocolViolation }
             binary = try input.bytes(Int(count))
         }

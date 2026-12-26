@@ -43,6 +43,13 @@ public struct Conversation: Identifiable, Equatable, Sendable {
 }
 
 /// SQLite FULL commits precede incoming ACKs; no full-history snapshots are rewritten.
+public struct HistoryMatch: Identifiable, Sendable {
+    public let id: Int64
+    public let peerID: String
+    public let row: String
+    public let snippet: String
+}
+
 public actor ChatStore {
     private var livePeers = Set<String>()
     func claim(_ id: String) -> Bool { livePeers.count < 4 && livePeers.insert(id).inserted }
@@ -78,6 +85,7 @@ public actor ChatStore {
             try database.run("ALTER TABLE messages ADD COLUMN \(name) INTEGER NOT NULL DEFAULT 0")
         }
         try database.run("CREATE INDEX IF NOT EXISTS reaction_queue ON messages(peer,reactionID) WHERE reactionID<>''")
+        try database.run("CREATE TABLE IF NOT EXISTS hidden_files (key TEXT PRIMARY KEY)")
         try database.run("CREATE TABLE IF NOT EXISTS local_reads (peer TEXT NOT NULL,id TEXT NOT NULL,state TEXT NOT NULL,PRIMARY KEY(peer,id))")
         try database.run("CREATE TABLE IF NOT EXISTS photo_receipts (peer TEXT NOT NULL,root BLOB NOT NULL,id TEXT NOT NULL,outgoing INTEGER NOT NULL,read INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(peer,root,id,outgoing))")
         try database.run("CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
@@ -231,6 +239,39 @@ public actor ChatStore {
 
     func acknowledgeReaction(peerID: String, id: String) throws {
         try database.run("UPDATE messages SET reactionID='',reactionRoot='' WHERE peer=? AND reactionID=? AND reactionID<>''", [.text(peerID), .text(id)])
+    }
+
+    public func search(_ query: String, peerID: String?, before: Int64 = .max) throws -> [HistoryMatch] {
+        guard !query.isEmpty else { return [] }
+        let scope = peerID == nil ? "" : " AND peer=?"
+        var values: [SQLValue] = [.text(query), .integer(before)]
+        if let peerID { values.append(.text(peerID)) }
+        return try database.rows("""
+            SELECT rowid AS seq,peer,id,outgoing,substr(body,max(1,instr(lower(body),lower(?))-35),150) AS snippet
+            FROM messages WHERE deleted=0 AND recalled=0 AND rowid<? \(scope)
+            AND instr(lower(body),lower(?))>0 ORDER BY rowid DESC LIMIT 50
+            """, values + [.text(query)]).map { row in
+            HistoryMatch(id: row["seq"]!.integer, peerID: row["peer"]!.text,
+                         row: (row["outgoing"]!.integer == 1 ? "out-" : "in-") + row["id"]!.text,
+                         snippet: row["snippet"]!.text)
+        }
+    }
+
+    public func clearHistory(peerID: String, files: [String]) throws {
+        try database.run("BEGIN IMMEDIATE")
+        do {
+            let peer = [SQLValue.text(peerID)]
+            try database.run("UPDATE messages SET body='',deleted=1,queuedID='',queuedRoot='',mine='',theirs='',replyRow='',reactionID='',reactionRoot='' WHERE peer=?", peer)
+            try database.run("DELETE FROM local_reads WHERE peer=?", peer)
+            try database.run("DELETE FROM drafts WHERE peer=?", peer)
+            try database.run("DELETE FROM photo_receipts WHERE peer=?", peer)
+            for key in files { try database.run("INSERT OR IGNORE INTO hidden_files(key) VALUES(?)", [.text(key)]) }
+            try database.run("COMMIT")
+        } catch { try? database.run("ROLLBACK"); throw error }
+    }
+
+    public func hiddenFiles() throws -> Set<String> {
+        Set(try database.rows("SELECT key FROM hidden_files").map { $0["key"]!.text })
     }
 
     public func deleteText(_ message: ChatMessage) throws {

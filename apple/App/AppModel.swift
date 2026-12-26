@@ -1,8 +1,22 @@
 import Foundation
+import Photos
 import Network
 import Observation
 import UniformTypeIdentifiers
 import WozaiCore
+
+// Foundation format strings and notifications do not inherit SwiftUI's locale.
+extension String {
+    init(appLocalized value: String.LocalizationValue) {
+        let code = UserDefaults.standard.string(forKey: "appLanguage") ?? ""
+        guard !code.isEmpty, let path = Bundle.main.path(forResource: code, ofType: "lproj"),
+              let bundle = Bundle(path: path) else {
+            self.init(localized: value)
+            return
+        }
+        self.init(localized: value, bundle: bundle, locale: Locale(identifier: code))
+    }
+}
 
 enum ProfileAvatarStorage {
     private static func file(createDirectory: Bool = false) throws -> URL {
@@ -81,7 +95,7 @@ final class AppModel {
             for url in item.files {
                 guard token == generation, connectionState == .connected else { throw WozaiError.closed }
                 let type = try url.resourceValues(forKeys: [.contentTypeKey]).contentType
-                _ = try await session.sendFile(url, mime: type?.preferredMIMEType ?? "application/octet-stream")
+                _ = try await session.sendFile(url, mime: url.pathExtension.lowercased() == "m4a" ? "audio/mp4" : type?.preferredMIMEType ?? "application/octet-stream")
                 // Keep queued sources available for resume but never submit them twice.
                 try Data().write(to: url.deletingLastPathComponent().appendingPathComponent(".queued"), options: .atomic)
             }
@@ -102,6 +116,31 @@ final class AppModel {
     var nickname = UserDefaults.standard.string(forKey: "nickname") ?? "NearbyIM"
     @ObservationIgnored var onIncoming: ((VerifiedPeer, NIMFrame) -> Void)?
     var profileAvatar: Data?
+    private(set) var shareAvatar = UserDefaults.standard.bool(forKey: "share-avatar")
+
+    func updateAvatar(_ data: Data?) {
+        profileAvatar = data
+        if shareAvatar { setAvatarSharing(true) }
+    }
+
+    func setAvatarSharing(_ enabled: Bool) {
+        guard let store else { return }
+        do {
+            try SharedAvatar.publish(enabled ? profileAvatar : nil, in: store.directory)
+            shareAvatar = enabled
+            UserDefaults.standard.set(enabled, forKey: "share-avatar")
+            var sessions = background.values.map(\.session)
+            if let session { sessions.append(session) }
+            for target in sessions {
+                Task { do { try await target.refreshAvatar() } catch { show(error) } }
+            }
+        } catch { show(error) }
+    }
+
+    func picture(_ contact: Conversation) async -> Data? {
+        guard let directory = store?.directory else { return nil }
+        return await Task.detached { SharedAvatar.picture(in: directory, root: contact.root) }.value
+    }
     var savingProfileAvatar = false
     var conversations: [Conversation] = []
     var nearby: [DiscoveredPeer] = []
@@ -139,8 +178,16 @@ final class AppModel {
         fileConsent.prompt ?? background.values.compactMap { $0.files.prompt }.first
     }
     var transfers: [String: AttachmentRecord] = [:]
+    private var hiddenFiles = Set<String>()
+    var selectedHit: HistoryMatch?
+    var transferRates: [String: Double] = [:]
+    @ObservationIgnored private var samples: [String: (Date, UInt64)] = [:]
+    var savedPhotos = Set(UserDefaults.standard.stringArray(forKey: "saved-photos") ?? [])
+    private var savingPhotos = Set<String>()
+    var autoSavePhotos = UserDefaults.standard.bool(forKey: "auto-save-photos")
+    var photoPermissionPending = false
     var revision: [String: UInt64] = [:]
-    var receiveFolderName = String(localized: "Documents / Received files")
+    var receiveFolderName = String(appLocalized: "Documents / Received files")
     @ObservationIgnored private var fileLeases = Set<URL>()
     // The selected connection owns the composer. Background sessions keep their
     // own authenticated stream, generation, attachment consent and text limits.
@@ -220,6 +267,8 @@ final class AppModel {
             let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("NearbyIM", isDirectory: true)
             profileAvatar = ProfileAvatarStorage.load()
             store = try ChatStore(url: directory.appendingPathComponent("chat.sqlite"))
+            hiddenFiles = try await store?.hiddenFiles() ?? []
+            if UserDefaults.standard.data(forKey: "receive-folder") != nil { _ = try? receiveFolder() }
             readReceiptsEnabled = try await store!.readReceiptsEnabled()
             self.identity = identity
             bluetooth = BluetoothPrivateRadio(peers: { [weak self] peers in
@@ -304,7 +353,7 @@ final class AppModel {
                      explicitRequest: contact == nil, bluetoothID: peer.id)
             } catch {
                 guard token == attempt else { return }
-                handle(.closed(String(localized: "Bluetooth connection failed. Keep both apps open and try again.")), generation: attempt)
+                handle(.closed(String(appLocalized: "Bluetooth connection failed. Keep both apps open and try again.")), generation: attempt)
             }
         }
     }
@@ -355,7 +404,7 @@ final class AppModel {
                 guard token == generation else { stream.close(); return }
                 let directory = try receiveFolder()
                 let session = ChatSession(stream: stream, identity: identity, nickname: nickname, initiator: initiator,
-                    store: store, attachmentDirectory: directory, event: { [weak self] event in await self?.handle(event, generation: generation) })
+                    store: store, attachmentDirectory: directory, avatars: true, event: { [weak self] event in await self?.handle(event, generation: generation) })
                 self.session = session
                 await session.run(expectedID: expectedID, expectedRoot: expectedRoot, explicitRequest: explicitRequest)
             } catch {
@@ -385,7 +434,7 @@ final class AppModel {
             }
             // Durable history changes survive session retirement; connection events stay fenced.
             if case .changed(let peer) = event { changed(peer) }
-            if case .transfer(let record) = event { transfers[record.key] = record }
+            if case .transfer(let record) = event { track(record) }
             return
         }
         switch event {
@@ -413,7 +462,7 @@ final class AppModel {
         case .transfer(let record):
             SharedItem.releaseSource(record)
             if connectionPath.kind != .unavailable { transferPaths[record.key] = connectionPath }
-            transfers[record.key] = record
+            track(record)
             scheduleAutomaticConnection()
         case .closed(let error):
             let quiet = automaticAttempt
@@ -428,9 +477,9 @@ final class AppModel {
                     automaticPaused = true
                     cancelDeferred(keepNotice: true)
                 }
-                privateStatus = error ?? String(localized: "The other device ended the request.")
+                privateStatus = error ?? String(appLocalized: "The other device ended the request.")
             } else if let error { notice = Notice(message: error) }
-            else if outgoingRequest { privateStatus = String(localized: "The other device ended the request.") }
+            else if outgoingRequest { privateStatus = String(appLocalized: "The other device ended the request.") }
             if let id = viewedConversation?.id { focus(id) }
             scheduleAutomaticConnection()
         }
@@ -482,7 +531,25 @@ final class AppModel {
             }
         } catch { show(error) }
     }
+    var folderUnavailable = false
+
+    func retryFolder(reset: Bool = false) {
+        if reset { UserDefaults.standard.removeObject(forKey: "receive-folder") }
+        do { _ = try receiveFolder() } catch { show(error) }
+    }
+
     private func receiveFolder() throws -> URL {
+        do {
+            let folder = try resolveReceiveFolder()
+            folderUnavailable = false
+            return folder
+        } catch {
+            folderUnavailable = true
+            throw error
+        }
+    }
+
+    private func resolveReceiveFolder() throws -> URL {
         let defaults = UserDefaults.standard
         let url = try defaults.data(forKey: "receive-folder").map(resolve)
             ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Received files", isDirectory: true)
@@ -495,7 +562,10 @@ final class AppModel {
         guard !busy else { return }
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        do { UserDefaults.standard.set(try bookmark(url), forKey: "receive-folder"); receiveFolderName = url.lastPathComponent }
+        do {
+            UserDefaults.standard.set(try bookmark(url), forKey: "receive-folder")
+            _ = try receiveFolder()
+        }
         catch { show(error) }
     }
     func sendFiles(_ urls: [URL], peerID: String, generation: UUID) {
@@ -509,7 +579,7 @@ final class AppModel {
                     guard token == generation, activePeer?.id == peerID else { return }
                     accessFile(url)
                     let type = try url.resourceValues(forKeys: [.contentTypeKey]).contentType
-                    _ = try await session.sendFile(url, mime: type?.preferredMIMEType ?? "application/octet-stream")
+                    _ = try await session.sendFile(url, mime: url.pathExtension.lowercased() == "m4a" ? "audio/mp4" : type?.preferredMIMEType ?? "application/octet-stream")
                 }
             } catch { show(error) }
         }
@@ -523,15 +593,118 @@ final class AppModel {
         guard let session, let offer = fileConsent.take(expected: expected) else { return }
         Task { do { try await session.acceptFile(offer.id, accept: accept) } catch { show(error) } }
     }
-    func fileControl(_ id: String, cancel: Bool = false, resume: Bool = false) {
-        guard let session else { return }
-        Task {
-            do {
-                if resume, let record = transfers.values.first(where: { $0.id == id && $0.outgoing }) { accessFile(record.path) }
-                try await session.controlFile(id, cancel: cancel, resume: resume)
-            } catch { show(error) }
+    private func track(_ record: AttachmentRecord) {
+        let key = record.key
+        guard !hiddenFiles.contains(key) else { return }
+        let previous = transfers[key]?.state
+        transfers[key] = record
+        if ["sending", "receiving"].contains(record.state) {
+            let now = Date()
+            if let (date, bytes) = samples[key], bytes <= record.offset {
+                let elapsed = now.timeIntervalSince(date)
+                if elapsed < 0.4 { return }
+                transferRates[key] = Double(record.offset - bytes) / elapsed
+            }
+            samples[key] = (now, record.offset)
+        } else {
+            transferRates[key] = nil
+            samples[key] = nil
+        }
+        if autoSavePhotos, record.state == "received", previous != "received", record.info.isPreviewableImage {
+            Task { if autoSavePhotos { await savePhoto(record) } }
         }
     }
+
+    func enablePhotoSaving(_ enabled: Bool) async {
+        guard !photoPermissionPending else { return }
+        photoPermissionPending = true
+        defer { photoPermissionPending = false }
+        if enabled {
+            let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard permission == .authorized || permission == .limited else { show(CocoaError(.fileWriteNoPermission)); return }
+        }
+        autoSavePhotos = enabled
+        UserDefaults.standard.set(enabled, forKey: "auto-save-photos")
+    }
+
+    func savePhoto(_ record: AttachmentRecord) async {
+        guard !record.outgoing, record.state == "received", record.info.isPreviewableImage,
+              !savedPhotos.contains(record.key), savingPhotos.insert(record.key).inserted else { return }
+        defer { savingPhotos.remove(record.key) }
+        do {
+            let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard permission == .authorized || permission == .limited else {
+                await enablePhotoSaving(false)
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            accessFile(record.destination)
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: record.destination, options: nil)
+            }
+            savedPhotos.insert(record.key)
+            UserDefaults.standard.set(Array(savedPhotos), forKey: "saved-photos")
+        } catch { show(error) }
+    }
+
+    func fileControl(_ record: AttachmentRecord, cancel: Bool = false, resume: Bool = false) {
+        controlFiles([record], cancel: cancel, resume: resume)
+    }
+
+    func controlFiles(_ records: [AttachmentRecord], cancel: Bool = false, resume: Bool = false) {
+        guard let first = records.first, let expected = generation(for: first.peerID),
+              let target = activePeer?.id == first.peerID ? session : background[first.peerID]?.session else { return }
+        Task {
+            var failure: Error?
+            for record in records {
+                guard generation(for: first.peerID) == expected else { return }
+                guard record.peerID == first.peerID, record.root == first.root,
+                      transfers[record.key]?.state == record.state else { continue }
+                do {
+                    if resume, record.outgoing { accessFile(record.path) }
+                    try await target.controlFile(record.id, cancel: cancel, resume: resume)
+                } catch { failure = error }
+            }
+            if let failure { show(failure) }
+        }
+    }
+
+    func retryFiles(_ records: [AttachmentRecord]) {
+        guard let first = records.first, let peer = activePeer, peer.id == first.peerID, peer.root == first.root else { return }
+        let urls = records.filter { $0.outgoing && $0.state == "failed" && $0.root == peer.root && $0.peerID == peer.id }.map(\.path)
+        guard urls.count <= 256 else { show(WozaiError.busy); return }
+        sendFiles(urls, peerID: first.peerID, generation: token)
+    }
+
+    func searchMessages(_ query: String, peerID: String?, before: Int64) async throws -> [HistoryMatch] {
+        try await store?.search(query, peerID: peerID, before: before) ?? []
+    }
+
+    func fileHistory(peerID: String?) async throws -> [AttachmentRecord] {
+        guard let store else { return [] }
+        let journal = store.directory.appendingPathComponent("attachments-v2", isDirectory: true)
+        let records = try await Task.detached { try AttachmentEngine.history(in: journal) }.value
+        let roots = Dictionary(uniqueKeysWithValues: conversations.map { ($0.id, $0.root) })
+        return records.filter {
+            (peerID == nil || peerID == $0.peerID) && roots[$0.peerID] == $0.root && !hiddenFiles.contains($0.key)
+        }
+    }
+
+    func clearHistory(_ contact: Conversation) async -> Bool {
+        guard let store else { return false }
+        do {
+            let files = try await fileHistory(peerID: contact.id).filter {
+                ["received", "saved", "failed", "canceled"].contains($0.state)
+            }.map(\.key)
+            guard conversations.contains(where: { $0.id == contact.id && $0.root == contact.root }) else { throw WozaiError.identityChanged }
+            try await store.clearHistory(peerID: contact.id, files: files)
+            hiddenFiles.formUnion(files)
+            for key in files { transfers[key] = nil }
+            saveDraft(peerID: contact.id, text: "")
+            changed(contact.id)
+            return true
+        } catch { show(error); return false }
+    }
+
     func loadTransfers(_ contact: Conversation) async {
         guard let store else { return }
         let journal = store.directory.appendingPathComponent("attachments-v2", isDirectory: true)
@@ -540,9 +713,9 @@ final class AppModel {
             let records = try await Task.detached {
                 try AttachmentEngine(peer: peer, connection: String(repeating: "0", count: 64), journal: journal, directory: journal).records()
             }.value
-            for record in records where transfers[record.key] == nil {
+            for record in records where transfers[record.key] == nil && !hiddenFiles.contains(record.key) {
                 try await store.registerPhotoReceipt(record)
-                if transfers[record.key] == nil { transfers[record.key] = record }
+                if transfers[record.key] == nil && !hiddenFiles.contains(record.key) { transfers[record.key] = record }
             }
         } catch { show(error) }
     }
@@ -673,7 +846,7 @@ final class AppModel {
     }
 
     func cancelDeferred(keepNotice: Bool = false) {
-        if deferredText != nil, keepNotice { privateStatus = String(localized: "Message kept in your draft.") }
+        if deferredText != nil, keepNotice { privateStatus = String(appLocalized: "Message kept in your draft.") }
         deferredText = nil
     }
 
@@ -761,7 +934,7 @@ final class AppModel {
     }
 
     func saveDraft(peerID: String, text: String) {
-        guard text.utf8.count <= TextLimits.draft else { notice = Notice(message: String(localized: "That edit exceeds the draft budget. The previous draft is unchanged; send large text as a file.")); return }
+        guard text.utf8.count <= TextLimits.draft else { notice = Notice(message: String(appLocalized: "That edit exceeds the draft budget. The previous draft is unchanged; send large text as a file.")); return }
         if deferredText?.peerID == peerID, deferredText?.draft != text { cancelDeferred() }
         let state = draftState(peerID: peerID)
         state.text = text
@@ -884,7 +1057,7 @@ final class AppModel {
         let previous = draftState(peerID: peerID).text
         let combined = previous.isEmpty ? text : previous + "\n\n" + text
         guard combined.utf8.count <= TextLimits.draft else {
-            notice = Notice(message: String(localized: "That edit exceeds the draft budget. The previous draft is unchanged; send large text as a file."))
+            notice = Notice(message: String(appLocalized: "That edit exceeds the draft budget. The previous draft is unchanged; send large text as a file."))
             return false
         }
         saveDraft(peerID: peerID, text: combined)
@@ -895,7 +1068,7 @@ final class AppModel {
         guard !busy, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               name.unicodeScalars.count <= 32, name.utf8.count <= 128,
               !name.unicodeScalars.contains(where: { $0.value <= 31 || (127...159).contains($0.value) }) else {
-            notice = Notice(message: String(localized: "Use a device name of at most 32 Unicode code points and 128 UTF-8 bytes.")); return
+            notice = Notice(message: String(appLocalized: "Use a device name of at most 32 Unicode code points and 128 UTF-8 bytes.")); return
         }
         nickname = name
         UserDefaults.standard.set(name, forKey: "nickname")

@@ -22,7 +22,7 @@ struct ChatDetailView: View {
     @State private var readVisible = Set<String>()
     @State private var readVisibility = ReadVisibility()
     private var readUnobscured: Bool {
-        !safety && !details && !forget && !emoji && messageAction == nil && deletion == nil && editing == nil && recalling == nil && model.consent == nil && model.fileOfferPresentation == nil && model.notice == nil
+        !searching && !clearing && !cancelBatch && !safety && !details && !forget && !emoji && messageAction == nil && deletion == nil && editing == nil && recalling == nil && model.consent == nil && model.fileOfferPresentation == nil && model.notice == nil
     }
     private var readForeground: Bool {
         #if os(macOS)
@@ -46,6 +46,9 @@ struct ChatDetailView: View {
     @State private var safety = false
     @State private var reply: String?
     @State private var replyRow = ""
+    @State private var searching = false
+    @State private var clearing = false
+    @State private var cancelBatch = false
     @State private var jumpRow: String?
     @State private var editing: ChatMessage?
     @State private var recalling: ChatMessage?
@@ -117,6 +120,9 @@ struct ChatDetailView: View {
             #endif
             ToolbarItem(placement: .primaryAction) {
                 Menu {
+                    Button("Search messages and files", systemImage: "magnifyingglass") { searching = true }
+                    if connected { BatchFileMenu(contact: contact, confirming: $cancelBatch) }
+                    Button("Clear conversation", systemImage: "trash", role: .destructive) { clearing = true }
                     Button("Conversation details", systemImage: "info.circle") { readVisibility = ReadVisibility(); details = true }
                     Button("Safety code", systemImage: "lock.shield") { readVisibility = ReadVisibility(); safety = true }.disabled(!connected)
                     if connected { Button("Disconnect", systemImage: "xmark.circle") { model.disconnect() } }
@@ -124,6 +130,40 @@ struct ChatDetailView: View {
                 } label: { Label("Conversation actions", systemImage: "ellipsis.circle") }
                 .accessibilityIdentifier("conversationActions")
             }
+        }
+        .sheet(isPresented: $searching) { HistorySearch(peerID: contact.id) }
+        .confirmationDialog("Clear conversation", isPresented: $clearing) {
+            Button("Clear conversation", role: .destructive) {
+                Task {
+                    if await model.clearHistory(contact) {
+                        messages = []
+                        reply = nil
+                        replyRow = ""
+                        jumpRow = nil
+                        showLatest()
+                    }
+                }
+            }
+        } message: { Text("Remove local messages, drafts and finished transfer history? Saved files and active transfers will stay.") }
+        .confirmationDialog("Cancel all transfers", isPresented: $cancelBatch) {
+            Button("Cancel all transfers", role: .destructive) {
+                model.controlFiles(model.batchFiles(contact).filter { $0.state != "failed" }, cancel: true)
+            }
+        }
+        .task(id: contact.id + String(model.selectedHit?.id ?? 0)) {
+            guard let hit = model.selectedHit, hit.peerID == contact.id else { return }
+            let cursor = await model.anchor(peerID: contact.id, row: hit.row)
+            guard !Task.isCancelled else { return }
+            model.selectedHit = nil
+            if let cursor {
+                followingLatest = false
+                jumpRow = hit.row
+                before = cursor
+                if displayedPage == cursor {
+                    pendingScroll = true
+                    pageRevision &+= 1
+                }
+            } else { model.show(WozaiError.missingMessage) }
         }
         .task(id: refreshKey) {
             let loaded = await model.messagePage(peerID: contact.id, before: before)
@@ -205,7 +245,7 @@ struct ChatDetailView: View {
     #if os(iOS)
     private var tabletHeader: some View {
         HStack(spacing: 8) {
-            ContactMonogram(name: contact.nickname, size: 34, connected: connected)
+            ContactPicture(contact: contact, size: 34, connected: connected)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: contact.nickname).font(.headline).lineLimit(1)
                 Group {
@@ -612,7 +652,7 @@ private struct MessageBubble: View {
         HStack {
             if message.outgoing { Spacer(minLength: 48) }
             VStack(alignment: .leading, spacing: 6) {
-                QuotedMessageBody(bodyText: message.recalled ? String(localized: "Message recalled") : message.body, jump: message.replyRow.isEmpty ? nil : jump)
+                QuotedMessageBody(bodyText: message.recalled ? String(appLocalized: "Message recalled") : message.body, jump: message.replyRow.isEmpty ? nil : jump)
                     .onGeometryChange(for: Bool.self) { geometry in
                         let frame = geometry.frame(in: .scrollView)
                         let height = geometry.bounds(of: .scrollView)?.height ?? 0

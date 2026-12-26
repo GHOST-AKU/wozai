@@ -58,6 +58,10 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record a voice message to review and send.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save received pictures to your Photos library.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan the other device’s identity QR code to compare the full safety code. Camera images stay on this device.</string>
 	<key>CFBundleLocalizations</key>
