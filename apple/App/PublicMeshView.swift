@@ -17,10 +17,10 @@ private struct MeshReport: FileDocument {
 struct PublicMeshView: View {
     @Environment(PublicMeshModel.self) private var model
     @Environment(\.wozaiAccent) private var accent
+    @Environment(\.palette) private var palette
     #if os(macOS)
     @State private var consent = false
     #else
-    @Environment(\.palette) private var palette
     @State private var emoji = false
     @FocusState private var composerFocused: Bool
     #endif
@@ -66,9 +66,15 @@ struct PublicMeshView: View {
                 .frame(maxWidth: 760).padding(.horizontal, 16).padding(.vertical, 6)
             }
             #else
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { networkStatus; Spacer(minLength: 8); receptionButton }
-                VStack(alignment: .leading, spacing: 8) { networkStatus; receptionButton }
+            HStack(spacing: 12) {
+                Image(systemName: "dot.radiowaves.left.and.right").font(.headline)
+                    .foregroundStyle(palette.ink).frame(width: 32, height: 32)
+                    .background(palette.fill, in: RoundedRectangle(cornerRadius: 9))
+                    .accessibilityHidden(true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { networkStatus.labelStyle(.titleOnly); Spacer(minLength: 8); receptionButton }
+                    VStack(alignment: .leading, spacing: 8) { networkStatus.labelStyle(.titleOnly); receptionButton }
+                }
             }
             .frame(maxWidth: 760)
             .padding(.horizontal, 16).padding(.vertical, 8)
@@ -82,8 +88,8 @@ struct PublicMeshView: View {
                 timeline
             }
         }
-        #if os(iOS)
         .background(palette.paper)
+        #if os(iOS)
         .modifier(MobileChatInput(draft: Binding(get: { model.draft }, set: { model.draft = $0 }), showsEmoji: $emoji) { composer })
         .onChange(of: composerFocused) { _, focused in
             if focused { emoji = false }
@@ -242,12 +248,7 @@ struct PublicMeshView: View {
                     .accessibilityHint(model.running ? Text("Composes a public message") : Text("Start public reception before sending."))
                     #endif
                 Button { model.send(composed, clearingDraft: model.draft) } label: {
-                    #if os(iOS)
                     MobileSendSymbol(title: "Send")
-                    #else
-                    Label("Send", systemImage: "arrow.up.circle.fill").labelStyle(.iconOnly).font(.system(size: 30))
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                    #endif
                 }.buttonStyle(.borderless).disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.canSend(composed))
             }
         }
@@ -314,19 +315,9 @@ struct PublicMeshView: View {
                 })
                 Text(message.time, format: .dateTime.hour().minute())
                     .font(.caption2)
-                    #if os(iOS)
                     .foregroundStyle(message.own ? palette.ink : Color.secondary)
-                    #else
-                    .foregroundStyle(.secondary)
-                    #endif
             }
-            #if os(iOS)
             .modifier(MessageSurface(outgoing: message.own))
-            #else
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(message.own ? accent.opacity(0.14) : Color.secondary.opacity(0.10),
-                        in: RoundedRectangle(cornerRadius: 16))
-            #endif
             .modifier(TextMessageMenu(text: message.body, canReply: !model.isSending, canReact: model.running && !model.isSending,
                 reply: { quote in
                     replyID = message.id

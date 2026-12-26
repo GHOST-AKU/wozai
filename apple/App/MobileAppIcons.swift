@@ -1,6 +1,9 @@
-#if os(iOS)
 import SwiftUI
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 
 private struct PaperIcon: Identifiable {
     let name: String?
@@ -28,11 +31,19 @@ private struct PaperIcon: Identifiable {
     }()
 
     @ViewBuilder var image: some View {
+        #if os(macOS)
+        if name == nil {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)).resizable()
+        } else {
+            Image("InkMark").resizable().foregroundStyle(mark).background(paper)
+        }
+        #else
         if name == nil, let primary = UIImage(named: "AppIcon60x60") ?? UIImage(named: "AppIcon76x76") {
             Image(uiImage: primary).resizable()
         } else {
             Image("InkMark").resizable().foregroundStyle(mark).background(paper)
         }
+        #endif
     }
 }
 
@@ -40,14 +51,23 @@ private struct PaperIcon: Identifiable {
 struct AppIconSetting: View {
     let accent: AppAccent
     @AppStorage("vividAccent") private var vivid = false
+    #if os(iOS)
     @Environment(\.scenePhase) private var phase
     @State private var current = UIApplication.shared.alternateIconName
+    private var supported: Bool { UIApplication.shared.supportsAlternateIcons }
+    private let title: LocalizedStringKey = "App icon"
+    #else
+    @AppStorage("dockIcon") private var savedName = ""
+    private var current: String? { savedName.isEmpty ? nil : savedName }
+    private let supported = true
+    private let title: LocalizedStringKey = "Dock icon"
+    #endif
     @State private var changing = false
     @State private var failed = false
     @ScaledMetric private var minimumWidth: CGFloat = 96
 
     var body: some View {
-        if UIApplication.shared.supportsAlternateIcons {
+        if supported {
             NavigationLink {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
@@ -67,7 +87,7 @@ struct AppIconSetting: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        icons("App icon", [.original, .ink, .inverse])
+                        icons(title, [.original, .ink, .inverse])
                         icons("Soft", AppAccent.standard.map { .color($0, vivid: false) })
                         icons("Vivid", AppAccent.standard.map { .color($0, vivid: true) })
                         icons("Support colors", AppAccent.support.map { .color($0, vivid: false) })
@@ -75,9 +95,11 @@ struct AppIconSetting: View {
                     .padding().frame(maxWidth: 720).disabled(changing)
                 }
                 .frame(maxWidth: .infinity)
-                .background(Color(uiColor: .systemGroupedBackground))
-                .navigationTitle("App icon")
+                .background(MobilePalette.grouped)
+                .navigationTitle(title)
+                #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
+                #endif
                 .alert("Could not change the app icon.", isPresented: $failed) {
                     Button("OK", role: .cancel) {}
                 }
@@ -86,12 +108,14 @@ struct AppIconSetting: View {
                     let icon = PaperIcon.all.first { $0.name == current } ?? .original
                     thumbnail(icon, size: 32)
                 } label: {
-                    Label { Text("App icon") } icon: { SettingGlyph(symbol: "app.badge") }
+                    Label { Text(title) } icon: { SettingGlyph(symbol: "app.badge") }
                 }
             }
+            #if os(iOS)
             .onChange(of: phase) { _, value in
                 if value == .active { current = UIApplication.shared.alternateIconName }
             }
+            #endif
         }
     }
 
@@ -129,6 +153,10 @@ struct AppIconSetting: View {
 
     private func choose(_ icon: PaperIcon) {
         guard current != icon.name, !changing else { return }
+        #if os(macOS)
+        if DockIcon.apply(icon) { savedName = icon.name ?? "" }
+        else { failed = true }
+        #else
         changing = true
         Task {
             defer { changing = false }
@@ -137,6 +165,33 @@ struct AppIconSetting: View {
                 current = UIApplication.shared.alternateIconName
             } catch { failed = true }
         }
+        #endif
+    }
+}
+
+#if os(macOS)
+@MainActor
+enum DockIcon {
+    static func restore() {
+        guard let name = UserDefaults.standard.string(forKey: "dockIcon"),
+              let icon = PaperIcon.all.first(where: { $0.name == name }) else { return }
+        _ = apply(icon)
+    }
+
+    // Keep the signed app bundle untouched. AppKit resets this override at termination.
+    fileprivate static func apply(_ icon: PaperIcon) -> Bool {
+        guard icon.name != nil else {
+            NSApp.applicationIconImage = nil
+            return true
+        }
+        let renderer = ImageRenderer(content: icon.image
+            .frame(width: 824, height: 824)
+            .clipShape(RoundedRectangle(cornerRadius: 186, style: .continuous))
+            .shadow(color: .black.opacity(0.2), radius: 16, y: 10)
+            .frame(width: 1024, height: 1024))
+        guard let image = renderer.nsImage else { return false }
+        NSApp.applicationIconImage = image
+        return true
     }
 }
 #endif

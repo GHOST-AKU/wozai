@@ -426,11 +426,13 @@ private struct MacNavigation: View {
                     Label("Nearby", systemImage: "antenna.radiowaves.left.and.right").tag("mesh")
                     Section("Chats") {
                         ForEach(model.conversations) { contact in
-                            ConversationLabel(contact: contact).tag("chat:" + contact.id)
+                            ConversationLabel(contact: contact, connected: model.connectionState == .connected && model.activePeer?.id == contact.id)
+                                .tag("chat:" + contact.id)
                                 .accessibilityIdentifier("conversation-" + contact.id)
                         }
                     }
                 }
+                .listStyle(.sidebar)
                 .navigationTitle("NearbyIM")
                 .modifier(AdjustableSidebar(key: "macColumnFraction", total: geometry.size.width, initial: 240, minimum: 180))
             } detail: {
@@ -539,8 +541,7 @@ struct ConversationLabel: View {
 
     #if os(macOS)
     private var avatar: some View {
-            Image(systemName: "person.crop.circle.fill").font(.system(size: 36))
-                .symbolRenderingMode(.hierarchical).foregroundStyle(accent).accessibilityHidden(true)
+        ContactMonogram(name: contact.nickname, size: 36, connected: connected)
     }
     private var summary: some View {
         VStack(alignment: .leading, spacing: 4) {

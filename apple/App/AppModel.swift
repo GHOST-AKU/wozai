@@ -4,6 +4,29 @@ import Observation
 import UniformTypeIdentifiers
 import WozaiCore
 
+enum ProfileAvatarStorage {
+    private static func file(createDirectory: Bool = false) throws -> URL {
+        let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                     appropriateFor: nil, create: createDirectory)
+            .appendingPathComponent("NearbyIM", isDirectory: true)
+        if createDirectory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        return directory.appendingPathComponent("profile-avatar.jpg")
+    }
+
+    static func load() -> Data? {
+        guard let url = try? file(), let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size > 0, size <= 1_048_576 else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    static func save(_ data: Data) throws { try data.write(to: file(createDirectory: true), options: .atomic) }
+
+    static func remove() throws {
+        do { try FileManager.default.removeItem(at: file()) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile {}
+    }
+}
+
 @MainActor @Observable
 final class ConversationDraft {
     var text = ""
@@ -82,9 +105,9 @@ final class AppModel {
     var nickname = UserDefaults.standard.string(forKey: "nickname") ?? "NearbyIM"
     #if os(iOS)
     @ObservationIgnored var onIncoming: ((VerifiedPeer, NIMFrame) -> Void)?
+    #endif
     var profileAvatar: Data?
     var savingProfileAvatar = false
-    #endif
     var conversations: [Conversation] = []
     var nearby: [DiscoveredPeer] = []
     var bluetoothNearby: [BLEPrivatePeer] = []
@@ -151,9 +174,7 @@ final class AppModel {
         do {
             let identity = try IdentityKeychain.loadOrCreate()
             let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("NearbyIM", isDirectory: true)
-            #if os(iOS)
-            profileAvatar = MobileProfileAvatar.load()
-            #endif
+            profileAvatar = ProfileAvatarStorage.load()
             store = try ChatStore(url: directory.appendingPathComponent("chat.sqlite"))
             readReceiptsEnabled = try await store!.readReceiptsEnabled()
             self.identity = identity

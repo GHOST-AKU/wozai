@@ -1,6 +1,9 @@
-#if os(iOS)
 import SwiftUI
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 
 enum AppAccent: String, CaseIterable, Identifiable {
     case system, purple, blue, teal, green, orange, rose
@@ -66,19 +69,45 @@ struct MobilePalette {
     let paper: Color
     let received: Color
 
+    #if os(macOS)
+    static let card = Color(nsColor: .controlBackgroundColor)
+    static let grouped = Color(nsColor: .windowBackgroundColor)
+    static let disabled = Color(nsColor: .quaternaryLabelColor)
+    #else
+    static let card = Color(uiColor: .secondarySystemGroupedBackground)
+    static let grouped = Color(uiColor: .systemGroupedBackground)
+    static let disabled = Color(uiColor: .systemGray5)
+    #endif
+
     init(_ accent: AppAccent, scheme: ColorScheme, vivid: Bool) {
         let dark = scheme == .dark
         let hex = accent.rgb(dark: dark, vivid: vivid)
-        let r = Double((hex >> 16) & 255) / 255
-        let g = Double((hex >> 8) & 255) / 255
-        let b = Double(hex & 255) / 255
+        var r = Double((hex >> 16) & 255) / 255
+        var g = Double((hex >> 8) & 255) / 255
+        var b = Double(hex & 255) / 255
+        #if os(macOS)
+        if accent == .system {
+            let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            appearance?.performAsCurrentDrawingAppearance {
+                if let color = NSColor.controlAccentColor.usingColorSpace(.sRGB) {
+                    r = Double(color.redComponent)
+                    g = Double(color.greenComponent)
+                    b = Double(color.blueComponent)
+                }
+            }
+        }
+        #endif
         func linear(_ c: Double) -> Double {
             c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
         }
         func luminance(_ r: Double, _ g: Double, _ b: Double) -> Double {
             linear(r) * 0.2126 + linear(g) * 0.7152 + linear(b) * 0.0722
         }
+        #if os(macOS)
+        fill = Color(.sRGB, red: r, green: g, blue: b)
+        #else
         fill = accent == .system ? Color(uiColor: .systemBlue) : Color(.sRGB, red: r, green: g, blue: b)
+        #endif
         ink = luminance(r, g, b) > 0.179 ? .black : .white
 
         // Preserve the exact fill. Adjust only small controls and text on neutral surfaces.
@@ -95,9 +124,14 @@ struct MobilePalette {
         tint = readable
         let base = dark ? 0.0 : 1.0
         func wash(_ channel: Double) -> Double { base * 0.955 + channel * 0.045 }
-        paper = vivid ? Color(uiColor: .systemBackground) :
-            Color(.sRGB, red: wash(r), green: wash(g), blue: wash(b))
+        #if os(macOS)
+        let neutral = Color(nsColor: .textBackgroundColor)
+        received = Color(.sRGB, white: dark ? 0.19 : 0.92)
+        #else
+        let neutral = Color(uiColor: .systemBackground)
         received = Color(uiColor: dark ? .tertiarySystemBackground : .secondarySystemBackground)
+        #endif
+        paper = vivid ? neutral : Color(.sRGB, red: wash(r), green: wash(g), blue: wash(b))
     }
 }
 
@@ -162,7 +196,7 @@ struct MobileSendSymbol: View {
             .labelStyle(.iconOnly).font(.body.bold())
             .foregroundStyle(enabled ? palette.ink : Color.secondary)
             .frame(width: 34, height: 34)
-            .background(enabled ? palette.fill : Color(uiColor: .systemGray5), in: Circle())
+            .background(enabled ? palette.fill : MobilePalette.disabled, in: Circle())
             .frame(width: 44, height: 44).contentShape(Rectangle())
             .animation(reduce ? nil : .snappy(duration: 0.2), value: enabled)
     }
@@ -223,10 +257,15 @@ private struct PalettePicker: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduce
+    #if os(iOS)
     @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric private var minimumWidth: CGFloat = 94
     private var pinned: Bool { heightClass != .compact && !typeSize.isAccessibilitySize }
+    #else
+    private let minimumWidth: CGFloat = 98
+    private let pinned = true
+    #endif
 
     var body: some View {
         ScrollView {
@@ -247,10 +286,12 @@ private struct PalettePicker: View {
                     .frame(maxWidth: .infinity).background(.bar)
             }
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(MobilePalette.grouped)
         .navigationTitle("Accent color")
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .modifier(PrivateRequestInset())
+        #endif
     }
 
     private var preview: some View {
@@ -289,7 +330,7 @@ private struct PalettePicker: View {
                                 .lineLimit(2, reservesSpace: true).multilineTextAlignment(.center)
                         }
                         .padding(.vertical, 12).frame(maxWidth: .infinity)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground),
+                        .background(MobilePalette.card,
                                     in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .overlay {
                             if selected { RoundedRectangle(cornerRadius: 18).strokeBorder(sample.tint, lineWidth: 2) }
@@ -300,7 +341,8 @@ private struct PalettePicker: View {
                 }
             }
         }
+        #if os(iOS)
         .sensoryFeedback(.selection, trigger: selection) { _, value in options.contains(value) }
+        #endif
     }
 }
-#endif

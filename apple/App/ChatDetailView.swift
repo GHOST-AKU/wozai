@@ -15,9 +15,7 @@ struct ChatDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.findNearby) private var findNearby
     @Environment(\.scenePhase) private var scenePhase
-    #if os(iOS)
     @Environment(\.palette) private var palette
-    #endif
     #if os(macOS)
     @Environment(\.controlActiveState) private var controlActiveState
     #endif
@@ -86,8 +84,8 @@ struct ChatDetailView: View {
 
     var body: some View {
         timeline
-        #if os(iOS)
         .background(palette.paper)
+        #if os(iOS)
         .modifier(MobileChatInput(draft: Binding(get: { draft }, set: { draft = $0 }), showsEmoji: $emoji) { composer })
         .onChange(of: composerFocused) { _, focused in
             if focused { emoji = false }
@@ -472,13 +470,7 @@ struct ChatDetailView: View {
                 .accessibilityIdentifier("emojiPicker")
                 #endif
                 Button { Task { await send() } } label: {
-                    #if os(iOS)
                     MobileSendSymbol(title: sendLabel, connected: connected)
-                    #else
-                    Label(sendLabel, systemImage: connected ? "arrow.up.circle.fill" : "clock.arrow.circlepath")
-                        .labelStyle(.iconOnly).font(.system(size: 30))
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                    #endif
                 }
                 .buttonStyle(.borderless)
                 .keyboardShortcut(.return, modifiers: .command)
@@ -561,11 +553,7 @@ struct UserScrollObserver: ViewModifier {
 
 @MainActor
 private struct MessageBubble: View {
-    #if os(iOS)
     @Environment(\.palette) private var palette
-    #else
-    @Environment(\.wozaiAccent) private var accent
-    #endif
     let message: ChatMessage
     let jump: () -> Void
     let visibilityChanged: (Bool) -> Void
@@ -602,27 +590,14 @@ private struct MessageBubble: View {
                     Text(time, format: .dateTime.hour().minute())
                     if message.outgoing {
                         Label(status, systemImage: symbol)
-                        #if os(iOS)
                         .symbolVariant(message.status == .read ? .fill : .none)
-                        #else
-                        .foregroundStyle(message.status == .read ? accent : Color.secondary)
-                        #endif
                         .accessibilityIdentifier("deliveryStatus")
                     }
                 }
                 .font(.caption2)
-                #if os(iOS)
                 .foregroundStyle(message.outgoing ? palette.ink : Color.secondary)
-                #else
-                .foregroundStyle(.secondary)
-                #endif
             }
-            #if os(iOS)
             .modifier(MessageSurface(outgoing: message.outgoing))
-            #else
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(message.outgoing ? accent.opacity(0.14) : Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
-            #endif
             .modifier(menu)
             .modifier(BubbleReactions(values: [message.mine, message.theirs], outgoing: message.outgoing))
             .frame(maxWidth: 520, alignment: message.outgoing ? .trailing : .leading)

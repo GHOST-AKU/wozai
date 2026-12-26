@@ -1,39 +1,12 @@
 import SwiftUI
 import WozaiCore
-#if os(iOS)
 import ImageIO
 import PhotosUI
-import UIKit
 import UniformTypeIdentifiers
-#endif
-
-#if os(macOS)
-enum AppAccent: String, CaseIterable, Identifiable {
-    case system, purple, blue, teal, orange
-    var id: Self { self }
-    var title: LocalizedStringKey {
-        switch self {
-        case .system: return "System accent"
-        case .purple: return "Purple"
-        case .blue: return "Blue"
-        case .teal: return "Teal"
-        case .orange: return "Orange"
-        }
-    }
-    func color(_ scheme: ColorScheme) -> Color {
-        let rgb: UInt32
-        switch self {
-        case .system: return .accentColor
-        case .purple: rgb = scheme == .dark ? 0xD8BFFF : 0x624398
-        case .blue: rgb = scheme == .dark ? 0xAAC9FF : 0x185BAA
-        case .teal: rgb = scheme == .dark ? 0x85D6C8 : 0x006B61
-        case .orange: rgb = scheme == .dark ? 0xFFB783 : 0x984500
-        }
-        return Color(red: Double((rgb >> 16) & 255) / 255, green: Double((rgb >> 8) & 255) / 255,
-                     blue: Double(rgb & 255) / 255)
-    }
-}
-
+#if os(iOS)
+import UIKit
+#else
+import AppKit
 #endif
 
 private struct WozaiAccentKey: EnvironmentKey { static let defaultValue = Color.accentColor }
@@ -47,12 +20,8 @@ extension EnvironmentValues {
 @MainActor
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    #if os(macOS)
-    @Environment(\.colorScheme) private var colorScheme
-    #endif
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("accent") private var accent = AppAccent.purple
-    #if os(iOS)
     @AppStorage("lastManualAccent") private var lastManual = AppAccent.purple
     private var systemAccent: Binding<Bool> {
         Binding(get: { accent == .system }, set: { useSystem in
@@ -64,15 +33,12 @@ struct SettingsView: View {
             }
         })
     }
-    #endif
     @State private var name = ""
 
     var body: some View {
         Form {
             Section("This device") {
-                #if os(iOS)
                 ProfileAvatarRow()
-                #endif
                 HStack(spacing: 12) {
                     #if os(iOS)
                     SettingGlyph(symbol: "person.text.rectangle")
@@ -92,21 +58,11 @@ struct SettingsView: View {
                 } label: {
                     SettingsLabel("Theme", systemImage: "circle.lefthalf.filled")
                 }
-                #if os(iOS)
                 Toggle(isOn: systemAccent) {
                     SettingsLabel("System accent", systemImage: "circle.hexagongrid.fill")
                 }
                 AccentColorSetting(selection: $accent).disabled(accent == .system)
                 AppIconSetting(accent: accent)
-                #else
-                Picker("Accent color", selection: $accent) {
-                    ForEach(AppAccent.allCases) { swatch in
-                        Label { Text(swatch.title) } icon: {
-                            Image(systemName: "circle.fill").foregroundStyle(swatch.color(colorScheme))
-                        }.tag(swatch)
-                    }
-                }
-                #endif
             }
             #if os(iOS)
             Section {
@@ -208,29 +164,29 @@ private struct SettingsLabel: View {
     }
 
     var body: some View {
-        #if os(iOS)
         Label { Text(title) } icon: { SettingGlyph(symbol: systemImage) }
-        #else
-        Text(title)
-        #endif
     }
 }
 
-#if os(iOS)
 @MainActor
 private struct ProfileAvatarRow: View {
     @Environment(AppModel.self) private var model
     @State private var selection: PhotosPickerItem?
     @Environment(\.palette) private var palette
     @State private var editing: MobileProfileAvatar?
+    #if os(macOS)
+    @State private var importingAvatar = false
+    #endif
     @State private var failed = false
 
     var body: some View {
         PhotosPicker(selection: $selection, matching: .images) {
             HStack(spacing: 12) {
                 Group {
-                    if let data = model.profileAvatar, let image = UIImage(data: data) {
-                        Image(uiImage: image).resizable().scaledToFill()
+                    if let data = model.profileAvatar,
+                       let source = CGImageSourceCreateWithData(data as CFData, nil),
+                       let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                        Image(decorative: image, scale: 1).resizable().scaledToFill()
                     } else {
                         Circle().fill(palette.fill.gradient)
                             .overlay { Image(systemName: "person.fill").font(.title).foregroundStyle(palette.ink) }
@@ -241,7 +197,7 @@ private struct ProfileAvatarRow: View {
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: "camera.fill").font(.caption2.bold()).foregroundStyle(palette.ink)
                         .frame(width: 23, height: 23).background(palette.fill, in: Circle())
-                        .overlay { Circle().stroke(Color(uiColor: .secondarySystemGroupedBackground), lineWidth: 2) }
+                        .overlay { Circle().stroke(MobilePalette.card, lineWidth: 2) }
                 }
                 .accessibilityHidden(true)
                 VStack(alignment: .leading) {
@@ -253,6 +209,9 @@ private struct ProfileAvatarRow: View {
                 if model.savingProfileAvatar { ProgressView().controlSize(.small) }
             }
         }
+        #if os(macOS)
+        .buttonStyle(.plain)
+        #endif
         .disabled(model.savingProfileAvatar)
         .onChange(of: selection) { _, item in
             guard let item, !model.savingProfileAvatar else { return }
@@ -270,18 +229,41 @@ private struct ProfileAvatarRow: View {
         }
         .sheet(item: $editing) { photo in
             AvatarEditor(source: photo.image) { data in
-                try MobileProfileAvatar.save(data)
+                try ProfileAvatarStorage.save(data)
                 model.profileAvatar = data
             }
+            #if os(iOS)
             .presentationDetents([.large])
+            #else
+            .frame(width: 460, height: 540)
+            #endif
         }
         .alert("Could not update the avatar.", isPresented: $failed) {
             Button("OK", role: .cancel) {}
         }
+        #if os(macOS)
+        Button("Choose image from Finder…", systemImage: "folder.badge.plus") { importingAvatar = true }
+            .disabled(model.savingProfileAvatar)
+            .fileImporter(isPresented: $importingAvatar, allowedContentTypes: [.image]) { result in
+                guard !model.savingProfileAvatar else { return }
+                guard case let .success(url) = result else { failed = true; return }
+                model.savingProfileAvatar = true
+                Task {
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if access { url.stopAccessingSecurityScopedResource() }
+                        model.savingProfileAvatar = false
+                    }
+                    if let image = await MobileImages.shared.avatar(at: url) {
+                        editing = MobileProfileAvatar(image: image)
+                    } else { failed = true }
+                }
+            }
+        #endif
         if model.profileAvatar != nil {
             Button("Use default avatar", systemImage: "person.crop.circle") {
                 do {
-                    try MobileProfileAvatar.remove()
+                    try ProfileAvatarStorage.remove()
                     model.profileAvatar = nil
                 } catch { failed = true }
             }
@@ -303,29 +285,9 @@ struct MobileProfileAvatar: Identifiable, Transferable {
             return MobileProfileAvatar(image: image)
         }
     }
-
-    private static func file(createDirectory: Bool = false) throws -> URL {
-        let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                     appropriateFor: nil, create: createDirectory)
-            .appendingPathComponent("NearbyIM", isDirectory: true)
-        if createDirectory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
-        return directory.appendingPathComponent("profile-avatar.jpg")
-    }
-
-    static func load() -> Data? {
-        guard let url = try? file(), let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              size > 0, size <= 1_048_576 else { return nil }
-        return try? Data(contentsOf: url)
-    }
-
-    static func save(_ data: Data) throws { try data.write(to: file(createDirectory: true), options: .atomic) }
-
-    static func remove() throws {
-        do { try FileManager.default.removeItem(at: file()) }
-        catch let error as CocoaError where error.code == .fileNoSuchFile {}
-    }
 }
 
+#if os(iOS)
 private struct SettingsScrollEdge: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {

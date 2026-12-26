@@ -1,4 +1,3 @@
-#if os(iOS)
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
@@ -126,7 +125,11 @@ struct AvatarEditor: View {
                         let side = min(proxy.size.width, proxy.size.height, 480)
                         canvas(side: side).frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
+                    #if os(macOS)
+                    Text("Drag to move. Pinch or use the slider to zoom.").font(.subheadline).foregroundStyle(.secondary)
+                    #else
                     Text("Move and pinch to adjust").font(.subheadline).foregroundStyle(.secondary)
+                    #endif
                     HStack {
                         Image(systemName: "minus.magnifyingglass")
                         Slider(value: $zoom, in: 1...8).accessibilityLabel("Zoom")
@@ -139,7 +142,9 @@ struct AvatarEditor: View {
             .disabled(rendering)
             .overlay { if rendering { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
             .navigationTitle(preview == nil ? Text("Change avatar") : Text("Avatar preview"))
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if preview != nil {
@@ -209,4 +214,3 @@ struct AvatarEditor: View {
         }
     }
 }
-#endif

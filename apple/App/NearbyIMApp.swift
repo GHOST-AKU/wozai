@@ -26,7 +26,7 @@ struct NearbyIMApp: App {
                 .environment(mesh)
                 .preferredColorScheme(colorScheme)
                 .modifier(AccentTint(accent: accent))
-                .frame(minWidth: 420, idealWidth: 480)
+                .frame(minWidth: 460, idealWidth: 560, minHeight: 460, idealHeight: 620)
         }
         #endif
     }
@@ -35,7 +35,7 @@ struct NearbyIMApp: App {
         WindowGroup {
             RootView()
                 #if os(macOS)
-                .onAppear { appDelegate.model = model }
+                .onAppear { appDelegate.model = model; DockIcon.restore() }
                 #else
                 .onAppear { notifications.bind(model: model, mesh: mesh) }
                 .task(id: model.initialized) { if model.initialized { await notifications.handlePending() } }
@@ -58,17 +58,12 @@ struct NearbyIMApp: App {
 private struct AccentTint: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     let accent: AppAccent
-    #if os(iOS)
     @AppStorage("vividAccent") private var vivid = false
-    #endif
 
     func body(content: Content) -> some View {
-        #if os(iOS)
         let palette = MobilePalette(accent, scheme: scheme, vivid: vivid)
         content.tint(palette.tint).environment(\.wozaiAccent, palette.tint).environment(\.palette, palette)
-        #else
-        content.tint(accent.color(scheme)).environment(\.wozaiAccent, accent.color(scheme))
-        #endif
+
     }
 }
 

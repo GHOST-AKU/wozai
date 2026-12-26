@@ -6,10 +6,10 @@ import UIKit
 
 @MainActor
 struct NearbyView: View {
+    @Environment(\.palette) private var palette
     @Environment(AppModel.self) private var model
     #if os(iOS)
     private enum Transport: Hashable { case lan, bluetooth }
-    @Environment(\.palette) private var palette
     @State private var transport = Transport.lan
     @State private var showingNetworkDetails = false
     @State private var showingAddress = false
@@ -99,11 +99,7 @@ struct NearbyView: View {
                 }
                 ForEach(model.nearby) { peer in
                     Button { model.connect(peer) } label: {
-                        #if os(iOS)
                         deviceLabel(peer.nickname, symbol: "desktopcomputer.and.iphone")
-                        #else
-                        Label(peer.nickname, systemImage: "desktopcomputer.and.iphone")
-                        #endif
                     }.disabled(model.busy)
                 }
             } header: { Text("Nearby devices") } footer: {
@@ -140,11 +136,7 @@ struct NearbyView: View {
                 }
                 ForEach(model.bluetoothNearby) { peer in
                     Button { model.connect(peer) } label: {
-                        #if os(iOS)
                         deviceLabel(peer.name, symbol: "antenna.radiowaves.left.and.right")
-                        #else
-                        Label(peer.name, systemImage: "antenna.radiowaves.left.and.right")
-                        #endif
                     }.disabled(model.busy)
                 }
             } header: { Text("Nearby devices") } footer: {
@@ -153,7 +145,6 @@ struct NearbyView: View {
         }
     }
 
-    #if os(iOS)
     private func deviceLabel(_ name: String, symbol: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: symbol).font(.headline).foregroundStyle(palette.ink)
@@ -165,7 +156,6 @@ struct NearbyView: View {
         }
         .padding(.vertical, 4).contentShape(Rectangle())
     }
-    #endif
 
     @ViewBuilder private var networkDetails: some View {
         if !model.addresses.isEmpty {

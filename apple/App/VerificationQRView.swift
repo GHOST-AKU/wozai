@@ -2,9 +2,7 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 import WozaiCore
-#if os(iOS)
 import PhotosUI
-#endif
 
 struct VerificationPNG: FileDocument {
     static var readableContentTypes: [UTType] { [.png] }
@@ -29,10 +27,8 @@ struct VerificationQRControls: View {
     @State private var choosing = false
     @State private var reading = false
     @State private var matched: Bool?
-    #if os(iOS)
     @State private var camera = false
     @State private var photo: PhotosPickerItem?
-    #endif
     private var current: Bool { model.activePeer == peer && model.verificationGeneration == generation && model.connectionState == .connected }
 
     var body: some View {
@@ -44,7 +40,6 @@ struct VerificationQRControls: View {
             }
             Button("Save QR image", systemImage: "square.and.arrow.down") { exporting = true }.disabled(png.isEmpty)
             Button("Read QR image", systemImage: "photo") { choosing = true }.disabled(reading || !current)
-            #if os(iOS)
             PhotosPicker(selection: $photo, matching: .images) {
                 Label("Choose from Photos", systemImage: "photo.on.rectangle")
             }.disabled(reading || !current)
@@ -52,7 +47,6 @@ struct VerificationQRControls: View {
                 matched = nil
                 camera = true
             }.disabled(reading || !current)
-            #endif
             if reading { ProgressView() }
             if let matched {
                 Label(matched ? LocalizedStringKey("Scanned codes match") : LocalizedStringKey("The scanned code does not match"), systemImage: matched ? "checkmark.shield" : "exclamationmark.shield")
@@ -86,13 +80,15 @@ struct VerificationQRControls: View {
                 }
             }
         }
-        #if os(iOS)
         .sheet(isPresented: $camera) {
             MobileQRScanner(photo: $photo) { codes in
                 guard camera, current, photo == nil else { return }
                 camera = false
                 check(codes)
             }
+            #if os(macOS)
+            .frame(width: 540, height: 450)
+            #endif
         }
         .onChange(of: current) { _, active in
             if !active { camera = false; matched = nil; photo = nil }
@@ -114,7 +110,6 @@ struct VerificationQRControls: View {
                 if !Task.isCancelled { model.show(error) }
             }
         }
-        #endif
     }
     private func check(_ values: [String]) {
         guard current, let identity = model.identity else { matched = false; return }
@@ -122,7 +117,6 @@ struct VerificationQRControls: View {
     }
 }
 
-#if os(iOS)
 private struct VerificationImage: Transferable {
     let codes: [String]
 
@@ -136,4 +130,3 @@ private struct VerificationImage: Transferable {
         }
     }
 }
-#endif

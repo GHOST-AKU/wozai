@@ -104,15 +104,11 @@ private struct AttachmentReviewPage: View {
                         Text(verbatim: url.lastPathComponent)
                     } icon: {
                         let type = UTType(filenameExtension: url.pathExtension)
-                        #if os(iOS)
                         if type?.conforms(to: .image) == true {
                             ReviewThumbnail(url: url)
                         } else {
                             Image(systemName: "doc")
                         }
-                        #else
-                        Image(systemName: type?.conforms(to: .image) == true ? "photo" : "doc")
-                        #endif
                     }
                 }
             }
@@ -188,9 +184,7 @@ struct AttachmentBubble: View {
     @State private var photoVisible = false
     @State private var photoRead = false
     @Environment(\.wozaiAccent) private var accent
-    #if os(iOS)
     @Environment(\.palette) private var palette
-    #endif
     @State private var preview: URL?
     @State private var image: CGImage?
     @State private var details = false
@@ -225,25 +219,19 @@ struct AttachmentBubble: View {
             if let image {
                 photoBubble(image)
             } else {
-                #if os(iOS)
                 Label {
                     Text(verbatim: record.info.name).font(.headline).lineLimit(2)
                 } icon: {
                     Image(systemName: isImage ? "photo" : "doc.fill").foregroundStyle(palette.ink)
                         .frame(width: 36, height: 36).background(palette.fill, in: RoundedRectangle(cornerRadius: 10))
                 }
-                #else
-                Label { Text(verbatim: record.info.name).lineLimit(2) } icon: { Image(systemName: isImage ? "photo" : "doc") }
-                #endif
                 ViewThatFits(in: .horizontal) {
                     HStack { Text(status); Text(size) }
                     VStack(alignment: .leading) { Text(status); Text(size) }
                 }.font(.caption).foregroundStyle(.secondary)
                 if !complete && !["canceled", "failed"].contains(record.state) {
                     ProgressView(value: Double(record.offset), total: Double(max(1, record.info.size)))
-                        #if os(iOS)
                         .tint(palette.fill)
-                        #endif
                     Text("\(ByteCountFormatter.string(fromByteCount: Int64(record.offset), countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: Int64(record.info.size), countStyle: .file))").font(.caption.monospacedDigit())
                 }
                 HStack {
@@ -269,7 +257,6 @@ struct AttachmentBubble: View {
         }
         .padding(image == nil ? 12 : 0)
         .background {
-            #if os(iOS)
             if image == nil {
                 RoundedRectangle(cornerRadius: 18, style: .continuous).fill(palette.received)
                     .overlay {
@@ -278,9 +265,6 @@ struct AttachmentBubble: View {
                         }
                     }
             }
-            #else
-            if image == nil { RoundedRectangle(cornerRadius: 12).fill(.quaternary) }
-            #endif
         }
         .frame(maxWidth: 420, alignment: record.outgoing ? .trailing : .leading)
         .onChange(of: visibleToRead, initial: true) { _, visible in visibilityChanged(visible) }
@@ -306,13 +290,7 @@ struct AttachmentBubble: View {
             guard complete, isImage else { return }
             let sourceURL = file
             model.accessFile(sourceURL)
-            #if os(iOS)
             let thumbnail = await MobileImages.shared.thumbnail(at: sourceURL, attachment: record.key)
-            #else
-            let thumbnail = await Task.detached(priority: .utility) {
-                localImageThumbnail(at: sourceURL, maximumPixelSize: 1024)
-            }.value
-            #endif
             if !Task.isCancelled, let thumbnail {
                 previewWillAppear()
                 image = thumbnail
@@ -361,14 +339,9 @@ struct ReceiveFolderSettings: View {
     @State private var selecting = false
     var body: some View {
         Section("Files") {
-            #if os(iOS)
             Button { selecting = true } label: {
                 Label { Text("Choose receive folder") } icon: { SettingGlyph(symbol: "folder") }
             }.disabled(model.busy)
-            #else
-            Button("Choose receive folder", systemImage: "folder") { selecting = true }
-                .disabled(model.busy)
-            #endif
             Text(model.receiveFolderName).font(.caption).foregroundStyle(.secondary)
         }
         .fileImporter(isPresented: $selecting, allowedContentTypes: [.folder]) { result in

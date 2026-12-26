@@ -1,8 +1,12 @@
-#if os(iOS)
 @preconcurrency import AVFoundation
 import PhotosUI
 import SwiftUI
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+import Vision
+#endif
 
 @MainActor
 struct MobileQRScanner: View {
@@ -15,6 +19,9 @@ struct MobileQRScanner: View {
     @State private var failed = false
     @State private var choosing = false
     @State private var focus: FocusTarget?
+    #if os(macOS)
+    @State private var focusSupported = false
+    #endif
     @State private var zoom: CGFloat = 1
     @GestureState private var pinch: CGFloat = 1
     private var live: Bool {
@@ -26,9 +33,20 @@ struct MobileQRScanner: View {
             VStack(spacing: 16) {
                 if live {
                     viewfinder
+                    #if os(macOS)
+                    HStack {
+                        Button("Refocus", systemImage: "scope") { focus = FocusTarget(point: nil) }
+                            .disabled(!focusSupported)
+                        Slider(value: $zoom, in: 1...5) { Text("Zoom") }
+                            .frame(maxWidth: 220)
+                        Spacer()
+                        Button("Choose from Photos", systemImage: "photo.on.rectangle") { choosing = true }
+                    }.padding([.horizontal, .bottom])
+                    #else
                     Text("Point at the identity QR code. Tap to focus.")
                         .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .padding(.horizontal)
+                    #endif
                 } else if failed || authorization == .denied || authorization == .restricted {
                     ContentUnavailableView {
                         Label("Camera unavailable", systemImage: "camera.fill")
@@ -37,7 +55,13 @@ struct MobileQRScanner: View {
                     } actions: {
                         if authorization == .denied {
                             Button("Open Settings") {
+                                #if os(iOS)
                                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                                #else
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+                                    openURL(url)
+                                }
+                                #endif
                             }
                         } else if failed {
                             Button("Try again") { failed = false }
@@ -48,11 +72,20 @@ struct MobileQRScanner: View {
                 }
             }
             .navigationTitle("Scan QR code")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
+                #if os(macOS)
+                if !live {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Choose from Photos", systemImage: "photo.on.rectangle") { choosing = true }
+                    }
+                }
+                #else
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("Choose from Photos", systemImage: "photo.on.rectangle") { choosing = true }
                     Spacer()
@@ -60,6 +93,7 @@ struct MobileQRScanner: View {
                         Button("Refocus", systemImage: "scope") { focus = FocusTarget(point: nil) }
                     }
                 }
+                #endif
             }
             .photosPicker(isPresented: $choosing, selection: $photo, matching: .images)
             .onChange(of: photo) { _, selection in
@@ -79,9 +113,17 @@ struct MobileQRScanner: View {
         GeometryReader { proxy in
             let size = proxy.size
             let side = min(size.width, size.height) * 0.72
-            CameraFeed(zoom: max(1, min(5, zoom * pinch)), focus: focus, found: { codes in
+            #if os(macOS)
+            let feed = CameraFeed(zoom: max(1, min(5, zoom * pinch)), focus: focus,
+                                  focusAvailable: { focusSupported = $0 },
+                                  found: { if live { found($0) } },
+                                  unavailable: { if live { failed = true } })
+            #else
+            let feed = CameraFeed(zoom: max(1, min(5, zoom * pinch)), focus: focus, found: { codes in
                 if live { found(codes) }
             }, unavailable: { if live { failed = true } })
+            #endif
+            feed
             .frame(width: size.width, height: size.height)
             .background(.black)
             .overlay {
@@ -98,7 +140,12 @@ struct MobileQRScanner: View {
                 }
             }
             .contentShape(Rectangle())
-            .onTapGesture { point in focus = FocusTarget(point: point) }
+            .onTapGesture { point in
+                #if os(macOS)
+                guard focusSupported else { return }
+                #endif
+                focus = FocusTarget(point: point)
+            }
             .simultaneousGesture(MagnifyGesture()
                 .updating($pinch) { value, scale, _ in scale = value.magnification }
                 .onEnded { zoom = max(1, min(5, zoom * $0.magnification)) })
@@ -114,6 +161,7 @@ private struct FocusTarget: Identifiable {
 }
 
 /// AVFoundation requires a preview layer. Gestures, controls and presentation belong to SwiftUI.
+#if os(iOS)
 private struct CameraFeed: UIViewRepresentable {
     let zoom: CGFloat
     let focus: FocusTarget?
@@ -196,9 +244,99 @@ private struct CameraFeed: UIViewRepresentable {
     }
 }
 
-/// A single serial queue owns the session, device configuration and metadata callbacks.
-/// The output supplies QR strings only. No video frames are recorded or exported.
-private final class QRReader: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
+#else
+private struct CameraFeed: NSViewRepresentable {
+    let zoom: CGFloat
+    let focus: FocusTarget?
+    let focusAvailable: (Bool) -> Void
+    let found: ([String]) -> Void
+    let unavailable: () -> Void
+
+    func makeNSView(context: Context) -> Preview {
+        let view = Preview()
+        view.start(found: found, unavailable: unavailable, focusAvailable: focusAvailable)
+        return view
+    }
+
+    func updateNSView(_ view: Preview, context: Context) {
+        if view.zoom != zoom {
+            view.zoom = zoom
+            view.needsLayout = true
+        }
+        if let focus, view.lastFocus != focus.id {
+            view.lastFocus = focus.id
+            let point = focus.point ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+            view.focus(at: point)
+        }
+    }
+
+    static func dismantleNSView(_ view: Preview, coordinator: ()) { view.stop() }
+
+    final class Preview: NSView {
+        private let reader = QRReader()
+        private lazy var video = AVCaptureVideoPreviewLayer(session: reader.session)
+        private var failure: (() -> Void)?
+        var lastFocus: UUID?
+        var zoom: CGFloat = 1
+
+        func start(found: @escaping ([String]) -> Void, unavailable: @escaping () -> Void,
+                   focusAvailable: @escaping (Bool) -> Void) {
+            wantsLayer = true
+            layer?.masksToBounds = true
+            video.videoGravity = .resizeAspectFill
+            layer?.addSublayer(video)
+            failure = unavailable
+            for name in [AVCaptureSession.runtimeErrorNotification, AVCaptureSession.wasInterruptedNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)),
+                                                       name: name, object: reader.session)
+            }
+            reader.start { [weak self] event in
+                guard let self, self.failure != nil else { return }
+                switch event {
+                case .ready(let camera):
+                    focusAvailable(camera.isFocusPointOfInterestSupported && camera.isFocusModeSupported(.autoFocus))
+                    self.needsLayout = true
+                case .codes(let codes): found(codes)
+                case .unavailable: unavailable()
+                }
+            }
+        }
+
+        override func layout() {
+            super.layout()
+            guard bounds.width > 0, bounds.height > 0 else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            video.frame = bounds.insetBy(dx: (1 - zoom) * bounds.width / 2,
+                                         dy: (1 - zoom) * bounds.height / 2)
+            CATransaction.commit()
+            guard video.connection != nil, let layer else { return }
+            let viewport = video.convert(layer.bounds, from: layer)
+            reader.setRegion(video.metadataOutputRectConverted(fromLayerRect: viewport))
+        }
+
+        func focus(at point: CGPoint) {
+            guard let layer, video.connection != nil else { return }
+            let local = CGPoint(x: point.x, y: isFlipped ? point.y : bounds.height - point.y)
+            let pixel = video.convert(local, from: layer)
+            reader.focus(at: video.captureDevicePointConverted(fromLayerPoint: pixel))
+        }
+
+        @objc private nonisolated func interrupted(_ notification: Notification) {
+            DispatchQueue.main.async { [weak self] in self?.failure?() }
+        }
+
+        func stop() {
+            failure = nil
+            NotificationCenter.default.removeObserver(self)
+            reader.stop()
+        }
+    }
+}
+#endif
+
+/// One serial queue owns capture and recognition. No video frames are saved or exported.
+private final class QRReader: NSObject, @unchecked Sendable {
     enum Event { case ready(AVCaptureDevice), codes([String]), unavailable }
     let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "wozai.identity-camera", qos: .userInitiated)
@@ -209,21 +347,33 @@ private final class QRReader: NSObject, AVCaptureMetadataOutputObjectsDelegate, 
     func start(_ notify: @escaping @MainActor (Event) -> Void) {
         queue.async { [self] in
             callback = notify
-            guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-                    ?? AVCaptureDevice.default(for: .video),
-                  let input = try? AVCaptureDeviceInput(device: camera) else { send(.unavailable); return }
+            #if os(macOS)
+            let selected = AVCaptureDevice.default(for: .video)
+            let output = AVCaptureVideoDataOutput()
+            output.alwaysDiscardsLateVideoFrames = true
+            #else
+            let selected = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+                ?? AVCaptureDevice.default(for: .video)
             let output = AVCaptureMetadataOutput()
+            #endif
+            guard let camera = selected, let input = try? AVCaptureDeviceInput(device: camera) else {
+                send(.unavailable); return
+            }
             session.beginConfiguration()
             if session.canSetSessionPreset(.high) { session.sessionPreset = .high }
             guard session.canAddInput(input) else { session.commitConfiguration(); send(.unavailable); return }
             session.addInput(input)
             guard session.canAddOutput(output) else { session.commitConfiguration(); send(.unavailable); return }
             session.addOutput(output)
+            #if os(macOS)
+            output.setSampleBufferDelegate(self, queue: queue)
+            #else
             guard output.availableMetadataObjectTypes.contains(.qr) else {
                 session.commitConfiguration(); send(.unavailable); return
             }
             output.metadataObjectTypes = [.qr]
             output.setMetadataObjectsDelegate(self, queue: queue)
+            #endif
             session.commitConfiguration()
             device = camera
             session.startRunning()
@@ -236,6 +386,37 @@ private final class QRReader: NSObject, AVCaptureMetadataOutputObjectsDelegate, 
         DispatchQueue.main.async { callback(event) }
     }
 
+    #if os(macOS)
+    private var nextFrame: Double = 0
+    private var region: CGRect?
+
+    // Preview coordinates start at the top left. Vision uses the lower left.
+    func setRegion(_ visible: CGRect) {
+        let rect = visible.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard !rect.isEmpty else { return }
+        queue.async { [self] in
+            region = CGRect(x: rect.minX, y: 1 - rect.maxY, width: rect.width, height: rect.height)
+        }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
+                       from connection: AVCaptureConnection) {
+        let now = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+        guard callback != nil, let region, now >= nextFrame,
+              let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        nextFrame = now + 0.25
+        let request = VNDetectBarcodesRequest()
+        request.symbologies = [.qr]
+        request.regionOfInterest = region
+        do {
+            try VNImageRequestHandler(cvPixelBuffer: pixels, options: [:]).perform([request])
+            guard let results = request.results, results.count == 1,
+                  let code = results.first?.payloadStringValue, code.utf8.count <= 128 else { return }
+            send(.codes([code]))
+            callback = nil
+        } catch { return }
+    }
+    #else
     func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject],
                         from connection: AVCaptureConnection) {
         let values = objects.compactMap { ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }
@@ -251,6 +432,8 @@ private final class QRReader: NSObject, AVCaptureMetadataOutputObjectsDelegate, 
             device.videoZoomFactor = max(device.minAvailableVideoZoomFactor, min(device.maxAvailableVideoZoomFactor, factor))
         }
     }
+
+    #endif
 
     func focus(at point: CGPoint) {
         queue.async { [self] in
@@ -285,4 +468,9 @@ private final class QRReader: NSObject, AVCaptureMetadataOutputObjectsDelegate, 
         }
     }
 }
+
+#if os(macOS)
+extension QRReader: AVCaptureVideoDataOutputSampleBufferDelegate {}
+#else
+extension QRReader: AVCaptureMetadataOutputObjectsDelegate {}
 #endif
