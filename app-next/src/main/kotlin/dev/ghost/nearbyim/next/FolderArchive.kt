@@ -11,7 +11,7 @@ import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
 
-internal data class Archive(val name: String, val files: Int)
+internal data class Archive(val name: String, val files: Int, val entries: List<String> = emptyList(), val truncated: Boolean = false)
 
 // Read only the granted tree. Reject ambiguous names, duplicate paths and incomplete listings.
 internal suspend fun archiveTree(resolver: ContentResolver, tree: Uri, output: File): Archive {
@@ -27,6 +27,8 @@ internal suspend fun archiveTree(resolver: ContentResolver, tree: Uri, output: F
         check(it.moveToFirst())
         safe(it.getString(0))
     }
+    val entries = mutableListOf<String>()
+    var truncated = false
     val seen = hashSetOf<String>()
     var count = 0
     var total = 0L
@@ -46,7 +48,10 @@ internal suspend fun archiveTree(resolver: ContentResolver, tree: Uri, output: F
                     coroutineContext.ensureActive()
                     val child = rows.getString(0)
                     val entry = path + safe(rows.getString(1))
-                    if (rows.getString(2) == Document.MIME_TYPE_DIR) {
+                    val directory = rows.getString(2) == Document.MIME_TYPE_DIR
+                    if (entries.size < 40) entries.add(entry.substringAfter('/').take(240) + if (directory) "/" else "")
+                    else truncated = true
+                    if (directory) {
                         add(child,entry+"/",depth+1)
                     } else {
                         zip.putNextEntry(ZipEntry(entry))
@@ -74,5 +79,5 @@ internal suspend fun archiveTree(resolver: ContentResolver, tree: Uri, output: F
         add(root,"$title/",0)
     }
     require(output.length() <= TransferLimits.MAX_FILE_BYTES)
-    return Archive(title.take(200)+".zip",count)
+    return Archive(title.take(200)+".zip",count,entries,truncated)
 }

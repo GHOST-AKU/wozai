@@ -31,7 +31,7 @@
     <string name="mesh_enable_bt">Bluetooth is off. Enable it to send and receive.</string>
     <string name="mesh_too_long">The message exceeds %1$d UTF-8 bytes.</string>
     <string name="mesh_notification_channel">Public Mesh networking</string>
-    <string name="mesh_notification_title">WoZai next · Mesh active</string>
+    <string name="mesh_notification_title">WoZai · Mesh active</string>
     <string name="mesh_details">Diagnostics</string>
     <string name="mesh_close">Close</string>
     <string name="mesh_diagnostics_hint">Diagnostics omit message bodies. Public keys may still be linkable.</string>

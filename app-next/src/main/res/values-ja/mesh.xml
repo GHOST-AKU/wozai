@@ -31,7 +31,7 @@
     <string name="mesh_enable_bt">Bluetooth がオフです。送受信するにはオンにしてください。</string>
     <string name="mesh_too_long">本文が UTF-8 の上限（%1$d バイト）を超えています。</string>
     <string name="mesh_notification_channel">公開 Mesh ネットワーク</string>
-    <string name="mesh_notification_title">我在next · Mesh 実行中</string>
+    <string name="mesh_notification_title">我在 · Mesh 実行中</string>
     <string name="mesh_details">診断</string>
     <string name="mesh_close">閉じる</string>
     <string name="mesh_diagnostics_hint">診断に本文は含みませんが、公開鍵からノードを関連付けられる場合があります。</string>

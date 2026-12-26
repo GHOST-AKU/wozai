@@ -1,0 +1,18 @@
+<resources>
+    <string name="detail_public_key">公開鍵</string>
+    <string name="detail_device_id">デバイス ID</string>
+    <string name="detail_technical">技術情報</string>
+    <string name="detail_mime">ファイル形式</string>
+    <string name="detail_time">日時</string>
+    <string name="detail_destination">保存先</string>
+    <string name="detail_space">空き容量</string>
+    <string name="detail_raw_report">レポートを表示</string>
+    <string name="detail_tree">フォルダのプレビュー</string>
+    <string name="detail_target">送信先</string>
+    <string name="detail_forward_confirm">転送を確認</string>
+    <string name="detail_build">ビルド</string>
+    <string name="detail_connection">接続方法</string>
+    <string name="detail_rerecord">録り直す</string>
+    <string name="detail_first_entries">最初の %1$d 件</string>
+    <string name="detail_version">バージョン</string>
+</resources>

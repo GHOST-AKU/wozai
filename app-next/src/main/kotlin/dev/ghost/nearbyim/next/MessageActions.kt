@@ -1,5 +1,6 @@
 package dev.ghost.nearbyim.next
 
+import androidx.compose.foundation.lazy.items
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ClipDescription
@@ -228,18 +229,37 @@ internal fun ReplyPreview(quote: String, onCancel: () -> Unit) {
 @Composable
 internal fun ForwardTextDialog(conversations: List<dev.ghost.nearbyim.ChatStore.Conversation>,
                                onDismiss: () -> Unit, title: String = stringResource(R.string.next_forward_message),
+                               preview: String? = null,
                                onSelect: (dev.ghost.nearbyim.ChatStore.Conversation) -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
-        text = {
-            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                if (conversations.isEmpty()) Text(t("emptyChat"))
-                for (conversation in conversations) {
-                    MessageActionItem(conversation.name.ifBlank { t("unnamedDevice") },
-                        R.drawable.outline_chat_bubble_24) { onSelect(conversation) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var selected by remember { mutableStateOf<String?>(null) }
+    val target = conversations.firstOrNull { it.id == selected }
+    DetailSheet(title, onDismiss) {
+        if (preview != null) Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(16.dp)) {
+            Text(preview, Modifier.fillMaxWidth().padding(14.dp), maxLines = 4, overflow = TextOverflow.Ellipsis)
+        }
+        if (target != null) {
+            Fact(stringResource(R.string.detail_target),target.name.ifBlank { t("unnamedDevice") })
+            Row {
+                TextButton(onClick = { selected=null }) { Text(t("cancel")) }
+                Button(onClick = { onSelect(target) }) { Text(stringResource(R.string.detail_forward_confirm)) }
+            }
+        } else {
+            OutlinedTextField(query,{query=it},singleLine=true,modifier=Modifier.fillMaxWidth(),
+                label={Text(t("searchChats"))},leadingIcon={AppIcon(R.drawable.outline_search_24)})
+            val matches = conversations.filter { it.name.contains(query,true) }
+            if (matches.isEmpty()) Text(t(if (query.isBlank()) "emptyChat" else "noSearchResultsTitle"))
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max=320.dp)) {
+                items(matches,key={it.id}) { chat ->
+                    ListItem(modifier=Modifier.clickable {
+                        if (preview == null) onSelect(chat) else selected=chat.id
+                    },headlineContent={Text(chat.name.ifBlank { t("unnamedDevice") })},
+                        leadingContent={ InitialAvatar(chat.name) })
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(t("cancel")) } })
+        }
+    }
 }
 
 @Composable

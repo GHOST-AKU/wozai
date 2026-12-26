@@ -47,7 +47,13 @@ fun NearbyScreen(state: NextState, host: MainActivity, showTitle: Boolean = true
                         shape = SegmentedButtonDefaults.itemShape(index, 2)) { Text(t(key)) }
                 }
             }
+            ElevatedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp,vertical = 12.dp)) {
             ListItem(
+                colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                leadingContent = {
+                    if (searching) LoadingIndicator(Modifier.size(32.dp))
+                    else AppIcon(if (mode == Peer.LAN) R.drawable.outline_wifi_24 else R.drawable.outline_bluetooth_24)
+                },
                 headlineContent = {
                     Text(stringResource(when {
                         listening -> R.string.next_private_reception_active
@@ -67,9 +73,9 @@ fun NearbyScreen(state: NextState, host: MainActivity, showTitle: Boolean = true
                     }
                 },
             )
-            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { if (searching) host.stopSearch(mode) else host.search(mode) },
+                Button(onClick = { if (searching) host.stopSearch(mode) else host.search(mode) },
                     enabled = state.ready && !state.connecting && available) {
                     Text(t(if (searching) "stopSearch" else "searchDevices"))
                 }
@@ -79,15 +85,16 @@ fun NearbyScreen(state: NextState, host: MainActivity, showTitle: Boolean = true
                     Text(t("allowDiscoverable"))
                 }
             }
-            if (searching) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 24.dp))
+            if (searching) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+            }
             if (state.connecting && state.approvalId == null) ListItem(headlineContent = { Text(state.status) },
                 trailingContent = { TextButton(onClick = host::disconnect) { Text(t("cancelConnection")) } })
-            SectionLabel(t("discovered"))
+            SectionLabel(t("discovered") + " · " + peers.size)
             if (peers.isNotEmpty()) Text(stringResource(R.string.next_private_pick_device),
                 Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
-        if (peers.isEmpty()) item {
+        if (peers.isEmpty() && !searching) item {
             EmptyState(R.drawable.outline_wifi_tethering_24, t(if (searching) "searchingNearby" else "noDevicesTitle"),
                 t(if (mode == Peer.LAN) "lanNoDevicesBody" else "bluetoothNoDevicesBody"))
         }

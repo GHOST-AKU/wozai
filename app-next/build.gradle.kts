@@ -14,7 +14,13 @@ require((signingStore == null) == (signingPassword == null)) {
 // Kotlin's Java source discovery ignores SourceDirectorySet exclusions. Feed both
 // compilers the same generated, byte-for-byte view of the shared sources instead.
 val sharedJava by tasks.registering(Sync::class) {
-    from(rootProject.file("app/src/main/java")) { exclude("**/MainActivity.java") }
+    from(rootProject.file("app/src/main/java")) {
+        // All screen entry points belong to the Compose app. Keep the frozen UI out of both compilers.
+        exclude(
+            "**/*Activity.java", "**/AdaptiveScaffold.java", "**/AdaptiveReconnectActions.java",
+            "**/AvatarCropView.java", "**/AvatarView.java", "**/AndroidAvatars.java"
+        )
+    }
     from(rootProject.file("third_party/noise-java/src"))
     into(layout.buildDirectory.dir("generated/sharedJava"))
 }

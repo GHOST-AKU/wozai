@@ -57,6 +57,7 @@ data class NextState(
     val encrypted: Boolean = false,
     val verification: IdentityVerification? = null,
     val identityBusy: Boolean = false,
+    val folderConfigured: Boolean = false,
     val receiveFolder: String = "",
     val revision: Long = 0,
 ) {
@@ -72,6 +73,6 @@ data class NextState(
         draftLoading = draftLoading,
         notice = notice,
         readReceipts = readReceipts,
-        receiveFolder = receiveFolder,
+        folderConfigured = folderConfigured, receiveFolder = receiveFolder,
     )
 }

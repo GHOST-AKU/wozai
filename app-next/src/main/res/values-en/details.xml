@@ -1,0 +1,18 @@
+<resources>
+    <string name="detail_public_key">Public key</string>
+    <string name="detail_device_id">Device ID</string>
+    <string name="detail_technical">Technical details</string>
+    <string name="detail_mime">File type</string>
+    <string name="detail_time">Time</string>
+    <string name="detail_destination">Destination</string>
+    <string name="detail_space">Free space</string>
+    <string name="detail_raw_report">View raw report</string>
+    <string name="detail_tree">Folder preview</string>
+    <string name="detail_target">Send to</string>
+    <string name="detail_forward_confirm">Confirm forward</string>
+    <string name="detail_build">Build</string>
+    <string name="detail_connection">Connection</string>
+    <string name="detail_rerecord">Record again</string>
+    <string name="detail_first_entries">First %1$d entries</string>
+    <string name="detail_version">Version</string>
+</resources>

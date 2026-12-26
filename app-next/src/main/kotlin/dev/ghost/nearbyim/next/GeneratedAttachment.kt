@@ -5,6 +5,10 @@ package dev.ghost.nearbyim.next
 import android.Manifest
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
+import android.media.MediaMetadataRetriever
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.SystemClock
@@ -36,6 +40,8 @@ internal fun GeneratedAttachment(host: MainActivity, peer: String, kind: String,
     var allowed by remember { mutableStateOf(false) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var elapsed by remember { mutableIntStateOf(0) }
+    val levels = remember { mutableStateListOf<Float>() }
+    var take by remember { mutableIntStateOf(0) }
     var pending by remember { mutableStateOf<File?>(null) }
     var ready by remember { mutableStateOf<Archive?>(null) }
     fun fail() {
@@ -78,7 +84,7 @@ internal fun GeneratedAttachment(host: MainActivity, peer: String, kind: String,
             pending?.delete()
         }
     }
-    LaunchedEffect(allowed,tree) {
+    LaunchedEffect(allowed,tree,take) {
         if (!allowed && tree == null) return@LaunchedEffect
         try {
             val file = File.createTempFile("outgoing-",if (voice) ".m4a" else ".zip",host.cacheDir)
@@ -97,7 +103,10 @@ internal fun GeneratedAttachment(host: MainActivity, peer: String, kind: String,
                 active.start()
                 val start = SystemClock.elapsedRealtime()
                 while (recorder != null) {
-                    delay(200)
+                    delay(80)
+                    if (recorder !== active) break
+                    if (levels.size >= 48) levels.removeAt(0)
+                    levels.add(kotlin.math.sqrt(active.maxAmplitude.coerceIn(0,32767)/32767f))
                     elapsed = ((SystemClock.elapsedRealtime()-start)/1000).toInt()
                     if (elapsed >= 300) stop()
                 }
@@ -109,37 +118,55 @@ internal fun GeneratedAttachment(host: MainActivity, peer: String, kind: String,
         catch (_: Exception) { fail() }
     }
     if (!allowed && tree == null) return
-    AlertDialog(onDismissRequest = dismiss,
-        title = { Text(stringResource(if (voice) R.string.next_voice else R.string.next_folder)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val info = ready
-                if (info == null && voice) {
-                    Text("●  " + clockText(elapsed) + " / 05:00",style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.error)
-                    LinearWavyProgressIndicator(progress = { elapsed/300f }, modifier = Modifier.fillMaxWidth())
-                } else if (info == null) {
-                    Text(stringResource(R.string.next_packing))
-                    LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-                } else {
-                    if (voice) AudioControl(pending?.absolutePath, host)
-                    else {
-                        Text(info.name)
-                        Text(stringResource(R.string.next_file_count,info.files))
-                    }
-                    Text(Formatter.formatShortFileSize(host,pending?.length() ?: 0L))
-                    Text(host.state.selectedName, style = MaterialTheme.typography.labelLarge)
+    DetailSheet(stringResource(if (voice) R.string.next_voice else R.string.next_folder),dismiss) {
+        val info = ready
+        Fact(stringResource(R.string.detail_target),host.state.selectedName)
+        if (voice) {
+            val ink = if (info == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            Text(clockText(elapsed) + " / 05:00",style = MaterialTheme.typography.headlineMedium,color = ink)
+            Canvas(Modifier.fillMaxWidth().height(72.dp)) {
+                val step = size.width/48
+                repeat(48) { i ->
+                    val level = levels.getOrNull(i-48+levels.size) ?: 0f
+                    val h = size.height * (.035f + .42f * level)
+                    val x = (i+.5f)*step
+                    drawLine(ink.copy(alpha=if (level>0) 1f else .24f), Offset(x,center.y-h),
+                        Offset(x,center.y+h),step*.55f,StrokeCap.Round)
                 }
             }
-        },
-        dismissButton = { TextButton(onClick = dismiss) { Text(t("cancel")) } },
-        confirmButton = {
-            if (voice && ready == null) {
-                TextButton(enabled = elapsed >= 1, onClick = { stop() }) { Text(stringResource(R.string.next_stop_recording)) }
+            if (info == null) LinearWavyProgressIndicator(progress = { elapsed/300f },modifier=Modifier.fillMaxWidth())
+            else {
+                AudioControl(pending?.absolutePath,host)
+                TextButton(onClick = {
+                    pending?.delete(); pending=null; elapsed=0; levels.clear(); ready=null; take++
+                }) { Text(stringResource(R.string.detail_rerecord)) }
+            }
+        } else if (info == null) {
+            Text(stringResource(R.string.next_packing))
+            LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+        } else {
+            Fact(info.name,stringResource(R.string.next_file_count,info.files))
+            Disclosure(stringResource(R.string.detail_tree)) {
+                if (info.truncated) Text(stringResource(R.string.detail_first_entries,info.entries.size))
+                info.entries.forEach { entry ->
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        AppIcon(if (entry.endsWith('/')) R.drawable.send_folder else R.drawable.outline_description_24)
+                        Text(entry,style=MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+        if (info != null) Text(Formatter.formatShortFileSize(host,pending?.length() ?: 0L))
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+            TextButton(onClick=dismiss) { Text(t("cancel")) }
+            if (voice && info == null) {
+                Button(enabled=elapsed>=1,onClick={stop()},colors=ButtonDefaults.buttonColors(
+                    containerColor=MaterialTheme.colorScheme.error,contentColor=MaterialTheme.colorScheme.onError)) {
+                    Text(stringResource(R.string.next_stop_recording))
+                }
             } else {
-                Button(enabled = ready != null, onClick = {
+                Button(enabled=info!=null,onClick={
                     val file = pending
-                    val info = ready
                     if (file == null || info == null || token == null || controller == null || identity == null ||
                         host.chatController !== controller || controller.attachmentSelectionSession(peer) != identity) {
                         host.showNotice(host.text("notConnected"))
@@ -150,7 +177,8 @@ internal fun GeneratedAttachment(host: MainActivity, peer: String, kind: String,
                     dismiss()
                 }) { Text(t("send")) }
             }
-        })
+        }
+    }
 }
 
 private fun clockText(seconds: Int) = "%02d:%02d".format(seconds/60,seconds%60)
@@ -172,10 +200,25 @@ private fun AudioControl(path: String?, host: MainActivity, onAccent: Boolean = 
     var player by remember(path) { mutableStateOf<MediaPlayer?>(null) }
     var duration by remember(path) { mutableIntStateOf(0) }
     var position by remember(path) { mutableIntStateOf(0) }
+    var prepared by remember(path) { mutableStateOf(false) }
     var playing by remember(path) { mutableStateOf(false) }
+    LaunchedEffect(path) {
+        if (path == null) return@LaunchedEffect
+        val length = withContext(Dispatchers.IO) {
+            runCatching {
+                val reader = MediaMetadataRetriever()
+                try {
+                    reader.setDataSource(path)
+                    reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toIntOrNull()
+                } finally { reader.release() }
+            }.getOrNull()
+        }
+        if (length != null && player == null) duration = length
+    }
     fun release() {
         player?.release()
         player = null
+        prepared = false
         playing = false
         position = 0
     }
@@ -186,20 +229,24 @@ private fun AudioControl(path: String?, host: MainActivity, onAccent: Boolean = 
     }
     LaunchedEffect(playing) {
         while (playing) {
+            if (!playing) break
             position = player?.currentPosition ?: 0
             delay(200)
         }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(colors = attachmentButtonColors(onAccent), enabled = path != null && (player == null || duration > 0),onClick = {
+        val wave = if (onAccent) LocalContentColor.current else MaterialTheme.colorScheme.primary
+        FilledIconButton(colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor=wave,contentColor=wave.contrastingInk()),
+            enabled = path != null && (player == null || prepared),onClick = {
             try {
                 val audio = player
                 if (audio == null) {
                     val next = MediaPlayer()
                     player = next
-                    duration = 0
                     next.setOnPreparedListener {
                         if (player === it) {
+                            prepared = true
                             duration = it.duration
                             it.start()
                             playing = true
@@ -210,14 +257,20 @@ private fun AudioControl(path: String?, host: MainActivity, onAccent: Boolean = 
                     next.setDataSource(requireNotNull(path))
                     next.prepareAsync()
                 } else {
-                    if (playing) audio.pause() else audio.start()
+                    if (playing) { position = audio.currentPosition; audio.pause() } else audio.start()
                     playing = !playing
                 }
             } catch (_: Exception) { release(); host.showNotice(host.text("attachmentFailed")) }
-        }) { Text(stringResource(if (playing) R.string.next_pause_audio else R.string.next_play_audio)) }
-        val wave = if (onAccent) LocalContentColor.current else MaterialTheme.colorScheme.primary
-        LinearWavyProgressIndicator(progress = { position.toFloat()/duration.coerceAtLeast(1) },
-            color = wave, trackColor = wave.copy(alpha = .25f), modifier = Modifier.weight(1f))
-        Text(clockText((if (playing) position else duration)/1000),Modifier.padding(start = 8.dp))
+        }) {
+            AppIcon(if (playing) R.drawable.voice_pause else R.drawable.voice_play,
+                stringResource(if (playing) R.string.next_pause_audio else R.string.next_play_audio))
+        }
+        Column(Modifier.weight(1f).padding(start=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            val length = if (duration > 0) clockText((duration+999)/1000) else "–:––"
+            Text(if (player == null) length else clockText(position/1000)+" / "+length,
+                style=MaterialTheme.typography.labelLarge)
+            LinearWavyProgressIndicator(progress = { position.toFloat()/duration.coerceAtLeast(1) },
+                color = wave, trackColor = wave.copy(alpha = .25f), modifier = Modifier.fillMaxWidth())
+        }
     }
 }

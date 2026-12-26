@@ -71,20 +71,23 @@ fun ChatScreen(
         var replacement by remember(original.id) { mutableStateOf(quote?.second ?: original.text) }
         val body = quotedText(quote?.first, replacement)
         val action = stringResource(if (recalling) R.string.next_recall else R.string.next_edit)
-        AlertDialog(onDismissRequest = { changing = null }, title = { Text(action) },
-            text = {
-                if (recalling) Text(stringResource(R.string.next_recall_prompt))
-                else OutlinedTextField(replacement, { replacement = it }, maxLines = 8,
-                    isError = !TextLimits.canSend(body, state.textLimit))
-            },
-            confirmButton = {
-                TextButton(enabled = state.canMutate && (recalling || replacement.isNotBlank() &&
+        DetailSheet(action, { changing = null }) {
+            Text(original.text, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (recalling) Text(stringResource(R.string.next_recall_prompt))
+            else OutlinedTextField(replacement, { replacement = it }, minLines = 3, maxLines = 8,
+                modifier = Modifier.fillMaxWidth(), label = { Text(action) },
+                supportingText = { Text("${TextLimits.utf8Bytes(body)} / ${state.textLimit} B") },
+                isError = !TextLimits.canSend(body, state.textLimit))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { changing = null }) { Text(t("cancel")) }
+                Button(enabled = state.canMutate && (recalling || replacement.isNotBlank() &&
                     body != original.text && TextLimits.canSend(body, state.textLimit)), onClick = {
                     if (host.chatController?.changeText(peer, original.id, if (recalling) null else body) == true)
                         changing = null
                 }) { Text(action) }
-            },
-            dismissButton = { TextButton(onClick = { changing = null }) { Text(t("cancel")) } })
+            }
+        }
     }
     var attachments by remember { mutableStateOf(false) }
     var media by remember(peer) { mutableStateOf<String?>(null) }
@@ -366,7 +369,7 @@ fun ChatScreen(
         }
     }
     forwarding?.let { text ->
-        ForwardTextDialog(state.conversations, onDismiss = { forwarding = null }) {
+        ForwardTextDialog(state.conversations, onDismiss = { forwarding = null }, preview = text) {
             forwarding = null
             onForward(it, text)
         }
@@ -599,27 +602,23 @@ private fun AttachmentActionsMenu(expanded: Boolean, onDismiss: () -> Unit, reco
     val label = stringResource(R.string.next_copy_filename)
     val route = host.attachmentRoute(record)
     var details by remember(peer, record.info.id) { mutableStateOf(false) }
-    if (details) AlertDialog(onDismissRequest = { details = false },
-        title = { Text(stringResource(R.string.next_transfer_details)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(name, style = MaterialTheme.typography.titleMedium)
-                val direction = stringResource(if (record.outgoing) R.string.next_outbound else R.string.next_inbound)
-                Text("$direction · " + t(record.stateKey()), color = MaterialTheme.colorScheme.primary)
-                LiveTransferMeasurements(record, peer, host.chatController)
-                if (route.isNotBlank()) Text(route)
-                HorizontalDivider()
-                Text(record.info.mime)
-                Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.info.time)))
-                androidx.compose.foundation.text.selection.SelectionContainer {
-                    Column {
-                        Text("ID  " + record.info.id, style = MaterialTheme.typography.bodySmall)
-                        record.info.hash?.let { Text("SHA-256  $it", style = MaterialTheme.typography.bodySmall) }
-                    }
+    if (details) DetailSheet(stringResource(R.string.next_transfer_details), { details = false }) {
+        ListItem(headlineContent = { Text(name) }, leadingContent = { AppIcon(R.drawable.outline_description_24) },
+            supportingContent = { Text(stringResource(if (record.outgoing) R.string.next_outbound else R.string.next_inbound)
+                + " · " + t(record.stateKey())) })
+        LiveTransferMeasurements(record, peer, host.chatController)
+        if (route.isNotBlank()) Fact(stringResource(R.string.detail_connection),route)
+        Fact(stringResource(R.string.detail_time),java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.info.time)))
+        Fact(stringResource(R.string.detail_mime),record.info.mime)
+        Disclosure(stringResource(R.string.detail_technical)) {
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Fact("ID",record.info.id)
+                    record.info.hash?.let { Fact("SHA-256",it) }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = { details = false }) { Text(stringResource(android.R.string.ok)) } })
+        }
+    }
     var showLocation by remember(peer, record.info.id) { mutableStateOf(false) }
     if (showLocation) SavedLocationDialog(host, peer, record) { showLocation = false }
     MessageActionMenu(expanded, onDismiss) {

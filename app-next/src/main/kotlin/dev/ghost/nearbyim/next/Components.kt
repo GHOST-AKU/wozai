@@ -15,9 +15,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.ghost.nearbyim.AndroidText
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import dev.ghost.nearbyim.AndroidAvatars
-import dev.ghost.nearbyim.AvatarView
+import dev.ghost.nearbyim.core.Identicon
 
 @Composable
 fun t(key: String, vararg args: Any): String = AndroidText.get(LocalContext.current, key, *args)
@@ -51,10 +59,25 @@ fun InitialAvatar(name: String, modifier: Modifier = Modifier, large: Boolean = 
 @Composable
 fun DeviceAvatar(root: String?, name: String, modifier: Modifier = Modifier, large: Boolean = false) {
     if (root == null) InitialAvatar(name, modifier, large)
-    else AndroidView(factory = { AvatarView(it) }, modifier = modifier.size(if (large) 72.dp else 48.dp),
-        update = { view ->
-            if (view.tag != root) { view.tag = root; AndroidAvatars.get(view.context).bind(view, root) }
-        })
+    else {
+        val cache = AndroidAvatars.get(LocalContext.current)
+        var entry by remember(root) { mutableStateOf(AndroidAvatars.Entry(Identicon.neutral(),null)) }
+        DisposableEffect(cache,root) {
+            val subscription = cache.observe(root) { entry = it }
+            onDispose { subscription.close() }
+        }
+        val frame = modifier.size(if (large) 72.dp else 48.dp)
+        val image = entry.bitmap
+        val dark = isSystemInDarkTheme()
+        if (image != null) Image(image.asImageBitmap(),null,frame.clip(CircleShape))
+        else Canvas(frame.clip(RoundedCornerShape(13))) {
+            val model = entry.model
+            drawRect(Color(model.background(dark)))
+            val unit = size.minDimension/9
+            for (y in 0..6) for (x in 0..6) if (model.filled(x,y))
+                drawRect(Color(model.foreground(dark)),Offset((x+1)*unit,(y+1)*unit),Size(unit,unit))
+        }
+    }
 }
 
 @Composable

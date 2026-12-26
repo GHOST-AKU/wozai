@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="next_app_name" translatable="false">我在next</string>
+    <string name="next_app_name" translatable="false">我在</string>
     <string name="next_experiment">Android 实验客户端</string>
     <string name="next_independent_profile">此版本的设备身份、信任和聊天记录独立保存。</string>
     <style name="NextTheme" parent="android:style/Theme.Material.Light.NoActionBar">

@@ -454,8 +454,9 @@ class MainActivity : ComponentActivity() {
             }
             draft = draftAfterSave(draftPeer, draft, c.savedMessagePeer, c.savedMessageBody)
         }
-        val folderName = try { AttachmentLocations.get(this).directory()?.name() ?: text("receiveFolderPrivate") }
-            catch (_: Exception) { text("receiveFolderPrivate") }
+        val folder = try { AttachmentLocations.get(this).directory() } catch (_: Exception) { null }
+        val folderConfigured = folder != null
+        val folderName = folder?.name() ?: text("receiveFolderPrivate")
         val selected = c.selectedId
         val lane = c.focused()
         val approval = c.approvalSession()
@@ -487,7 +488,7 @@ class MainActivity : ComponentActivity() {
             draft = draft, draftLoading = draftLoading, notice = notice, readReceipts = c.readReceiptsEnabled(),
             encrypted = lane.endToEndEncrypted(selected), verification = lane.verification(selected),
             identityBusy = identityRequest != null || identityWorking,
-            receiveFolder = folderName, revision = ++revision,
+            folderConfigured = folderConfigured, receiveFolder = folderName, revision = ++revision,
         )
         schedulePrivateWork(c)
     }

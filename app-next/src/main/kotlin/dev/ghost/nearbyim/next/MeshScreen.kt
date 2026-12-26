@@ -140,6 +140,11 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
         else -> null
     }
     val bodyLimit = MeshText.bodyLimit(nickname)
+    val statusIssue = when (error) {
+        null -> null
+        R.string.mesh_too_long -> stringResource(error, bodyLimit)
+        else -> stringResource(error)
+    }
     val visible = state.copy(messages = state.messages.filterNot { it.id in composer.deleted })
     MeshChatContent(visible, composer.text, composer.pending != null,
         onDraft = { composer.text = it },
@@ -153,11 +158,7 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
             }
         },
         onOptions = { options = true }, onPrivate = onPrivate,
-        statusIssue = when (error) {
-            null -> null
-            R.string.mesh_too_long -> stringResource(error, bodyLimit)
-            else -> stringResource(error)
-        },
+        statusIssue = statusIssue,
         statusAction = {
             when {
                 permissionError -> TextButton(onClick = {
@@ -188,7 +189,7 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
             )
         })
     forwarding?.let { text ->
-        ForwardTextDialog(privateState.conversations, onDismiss = { forwarding = null }) {
+        ForwardTextDialog(privateState.conversations, onDismiss = { forwarding = null }, preview = text) {
             forwarding = null
             onForward(it, text)
         }
@@ -250,14 +251,31 @@ internal fun MeshNearbyScreen(privateState: NextState, composer: MeshComposer, o
             }
         }
     }
-    if (diagnostics) AlertDialog(onDismissRequest = { diagnostics = false }, title = { Text(stringResource(R.string.mesh_details)) },
-        text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) { Text(stringResource(R.string.mesh_diagnostics_hint)); SelectionContainer { Text(diagnosticReport) } } },
-        dismissButton = { TextButton(onClick = {
+    if (diagnostics) DetailSheet(stringResource(R.string.mesh_details),{diagnostics=false}) {
+        val snapshot = remember(diagnosticReport) { runCatching { org.json.JSONObject(diagnosticReport).optJSONObject("mesh") }.getOrNull() }
+        val radio = snapshot?.optString("mode") ?: state.mode
+        Fact(stringResource(R.string.mesh_transport),when(radio) {
+            "ble" -> stringResource(R.string.mesh_ble)
+            "aware" -> stringResource(R.string.mesh_aware)
+            else -> t("disconnected")
+        })
+        Fact(t("connectionStatus"),when {
+            snapshot?.optBoolean("starting") == true -> stringResource(R.string.mesh_starting)
+            snapshot?.optBoolean("running") == true -> stringResource(R.string.mesh_neighbors,snapshot.optInt("direct_neighbors"))
+            else -> t("disconnected")
+        })
+        if (snapshot?.optBoolean("relay") == true) Text(stringResource(R.string.mesh_relay_on))
+        if (statusIssue != null) Text(statusIssue,color=MaterialTheme.colorScheme.error)
+        Text(stringResource(R.string.mesh_diagnostics_hint),style = MaterialTheme.typography.bodyMedium)
+        Button(onClick = {
             pendingExport = diagnosticReport
             exporting = true
             saveDiagnostics.launch("nearby-mesh-${System.currentTimeMillis()}.txt")
-        }, enabled = !exporting && pendingExport == null) { Text(stringResource(R.string.mesh_export_diagnostics)) } },
-        confirmButton = { TextButton(onClick = { diagnostics = false }) { Text(stringResource(R.string.mesh_close)) } })
+        }, enabled = !exporting && pendingExport == null) { Text(stringResource(R.string.mesh_export_diagnostics)) }
+        Disclosure(stringResource(R.string.detail_raw_report)) {
+            SelectionContainer { Text(diagnosticReport,style = MaterialTheme.typography.bodySmall) }
+        }
+    }
 }
 
 @Composable

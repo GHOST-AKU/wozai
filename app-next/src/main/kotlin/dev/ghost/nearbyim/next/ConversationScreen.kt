@@ -2,6 +2,9 @@
 
 package dev.ghost.nearbyim.next
 
+import kotlinx.coroutines.flow.first
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -175,50 +178,68 @@ internal fun HistoryResults(
     host: MainActivity, query: String, peer: String?, state: NextState,
     open: (ChatStore.Conversation, String?) -> Unit
 ) {
-    var page by remember(query, peer) { mutableIntStateOf(0) }
-    var hits by remember(query, peer, page) { mutableStateOf<List<ChatStore.Hit>?>(null) }
     val source = host.chatController
-    LaunchedEffect(query, peer, page, source, state.messages, state.conversations.firstOrNull()?.time) {
+    val rows = remember(query, peer, source) { mutableStateListOf<ChatStore.Hit>() }
+    var more by remember(query,peer,source) { mutableStateOf(true) }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val direct = if (peer != null) emptyList() else state.conversations.filter { it.name.contains(query,true) }
+    LaunchedEffect(query, peer, source, state.messages, state.conversations.firstOrNull()?.time) {
+        rows.clear()
+        more = source != null
         if (source == null) return@LaunchedEffect
+        list.scrollToItem(0)
         kotlinx.coroutines.delay(200)
         try {
-            val rows = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                source.search(query, peer, page * 50).get()
+            var offset = 0
+            while (more) {
+                if (offset > 0) snapshotFlow {
+                    (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= direct.size + rows.size - 5
+                }.first { it }
+                val batch = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    source.search(query, peer, offset).get()
+                }
+                rows.addAll(batch.take(50))
+                offset += 50
+                more = batch.size > 50
             }
-            if (page > 0 && rows.isEmpty()) page-- else hits = rows
-        } catch (error: java.util.concurrent.ExecutionException) {
+        } catch (_: java.util.concurrent.ExecutionException) {
             host.showNotice(host.text("androidStorageFailure"))
-            hits = emptyList()
+            more = false
         }
     }
-    val direct = if (peer != null || page > 0) emptyList() else state.conversations.filter { it.name.contains(query,true) }
-    val results = hits
-    if (results == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-    else if (results.isEmpty() && direct.isEmpty()) {
+    if (!more && rows.isEmpty() && direct.isEmpty()) {
         Text(t("noSearchResultsTitle"), Modifier.padding(24.dp))
-    } else key(query, peer, page) {
-        LazyColumn(Modifier.fillMaxSize()) {
+    } else {
+        LazyColumn(Modifier.fillMaxSize(),state = list) {
             items(direct) { chat ->
-                ListItem(headlineContent = { Text(chat.name) },
+                ListItem(headlineContent = { Text(highlightMatches(chat.name,query)) },
                     leadingContent = { AppIcon(R.drawable.outline_chat_bubble_24) },
                     modifier = Modifier.clickable { open(chat,null) })
             }
-            items(results.take(50)) { hit ->
+            items(rows) { hit ->
                 val chat = hit.conversation()
                 ListItem(
-                    headlineContent = { Text(chat.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text(hit.excerpt(), maxLines = 3, overflow = TextOverflow.Ellipsis) },
+                    headlineContent = { Text(highlightMatches(chat.name,query), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(highlightMatches(hit.excerpt(),query), maxLines = 3, overflow = TextOverflow.Ellipsis) },
                     overlineContent = { Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(chat.time))) },
                     leadingContent = { AppIcon(R.drawable.outline_search_24) },
                     modifier = Modifier.clickable { open(chat, hit.key()) })
             }
-            if (page > 0 || results.size > 50) item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(enabled = page > 0, onClick = { page-- }) { Text("←") }
-                    Text((page+1).toString())
-                    TextButton(enabled = results.size > 50, onClick = { page++ }) { Text("→") }
-                }
-            }
+            if (more) item { LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
         }
     }
+}
+
+@Composable
+private fun highlightMatches(value: String, query: String): AnnotatedString {
+    val result = AnnotatedString.Builder(value)
+    val style = SpanStyle(background = accentFill, color = accentFill.contrastingInk(), fontWeight = FontWeight.Bold)
+    if (query.isNotEmpty()) {
+        var start = value.indexOf(query, ignoreCase = true)
+        while (start >= 0) {
+            result.addStyle(style,start,start+query.length)
+            start = value.indexOf(query,start+query.length,ignoreCase = true)
+        }
+    }
+    return result.toAnnotatedString()
 }

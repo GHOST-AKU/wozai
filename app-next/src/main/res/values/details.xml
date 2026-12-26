@@ -1,0 +1,18 @@
+<resources>
+    <string name="detail_public_key">设备公钥</string>
+    <string name="detail_device_id">设备 ID</string>
+    <string name="detail_technical">更多技术信息</string>
+    <string name="detail_mime">文件类型</string>
+    <string name="detail_time">时间</string>
+    <string name="detail_destination">接收位置</string>
+    <string name="detail_space">剩余空间</string>
+    <string name="detail_raw_report">查看原始报告</string>
+    <string name="detail_tree">文件夹预览</string>
+    <string name="detail_target">发送给</string>
+    <string name="detail_forward_confirm">确认转发</string>
+    <string name="detail_build">构建号</string>
+    <string name="detail_connection">连接方式</string>
+    <string name="detail_rerecord">重录</string>
+    <string name="detail_first_entries">预览前 %1$d 项</string>
+    <string name="detail_version">版本</string>
+</resources>

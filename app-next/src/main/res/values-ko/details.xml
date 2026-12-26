@@ -1,0 +1,18 @@
+<resources>
+    <string name="detail_public_key">공개 키</string>
+    <string name="detail_device_id">기기 ID</string>
+    <string name="detail_technical">기술 정보</string>
+    <string name="detail_mime">파일 형식</string>
+    <string name="detail_time">시간</string>
+    <string name="detail_destination">저장 위치</string>
+    <string name="detail_space">여유 공간</string>
+    <string name="detail_raw_report">원본 보고서 보기</string>
+    <string name="detail_tree">폴더 미리보기</string>
+    <string name="detail_target">받는 사람</string>
+    <string name="detail_forward_confirm">전달 확인</string>
+    <string name="detail_build">빌드</string>
+    <string name="detail_connection">연결 방식</string>
+    <string name="detail_rerecord">다시 녹음</string>
+    <string name="detail_first_entries">처음 %1$d개 항목</string>
+    <string name="detail_version">버전</string>
+</resources>

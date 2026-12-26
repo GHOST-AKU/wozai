@@ -1,0 +1,18 @@
+<resources>
+    <string name="detail_public_key">裝置公開金鑰</string>
+    <string name="detail_device_id">裝置 ID</string>
+    <string name="detail_technical">技術資訊</string>
+    <string name="detail_mime">檔案類型</string>
+    <string name="detail_time">時間</string>
+    <string name="detail_destination">接收位置</string>
+    <string name="detail_space">可用空間</string>
+    <string name="detail_raw_report">檢視原始報告</string>
+    <string name="detail_tree">資料夾預覽</string>
+    <string name="detail_target">傳送給</string>
+    <string name="detail_forward_confirm">確認轉傳</string>
+    <string name="detail_build">建置編號</string>
+    <string name="detail_connection">連線方式</string>
+    <string name="detail_rerecord">重新錄音</string>
+    <string name="detail_first_entries">預覽前 %1$d 項</string>
+    <string name="detail_version">版本</string>
+</resources>

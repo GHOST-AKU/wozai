@@ -31,7 +31,7 @@
     <string name="mesh_enable_bt">藍牙未開啟；開啟後才能接收與傳送。</string>
     <string name="mesh_too_long">正文超過 %1$d 個 UTF-8 位元組。</string>
     <string name="mesh_notification_channel">Mesh 公共組網</string>
-    <string name="mesh_notification_title">我在next · Mesh 已開啟</string>
+    <string name="mesh_notification_title">我在 · Mesh 已開啟</string>
     <string name="mesh_details">查看診斷</string>
     <string name="mesh_close">關閉</string>
     <string name="mesh_diagnostics_hint">診斷不含訊息正文；節點公鑰仍可能關聯身分。</string>

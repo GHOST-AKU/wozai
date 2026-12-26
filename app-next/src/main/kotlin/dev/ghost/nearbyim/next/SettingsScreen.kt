@@ -1,6 +1,11 @@
 package dev.ghost.nearbyim.next
 
 import android.os.Build
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.text.selection.SelectionContainer
+import dev.ghost.nearbyim.transport.Peer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.scale
@@ -38,6 +43,7 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
     var iconChoice by remember(host) { mutableStateOf(LauncherIcon.read(host)) }
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
     var nickname by rememberSaveable(state.nickname) { mutableStateOf(state.nickname) }
+    var deviceId by rememberSaveable { mutableStateOf<String?>(null) }
     var revoke by remember { mutableStateOf<ChatStore.TrustedDevice?>(null) }
     val scheme = MaterialTheme.colorScheme
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -94,7 +100,7 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         items(state.trusted, key = { it.id }) { device ->
-            ListItem(modifier = Modifier.settingCard(true, true).clickable { revoke = device },
+            ListItem(modifier = Modifier.settingCard(true, true).clickable { deviceId = device.id },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 headlineContent = { Text(device.name) }, supportingContent = { Text(t("trustedConnect")) },
                 leadingContent = { DeviceAvatar(device.publicKey, device.name) }, trailingContent = {
@@ -129,20 +135,53 @@ fun SettingsScreen(state: NextState, host: MainActivity) {
         "language" -> ChoiceDialog(t("language"), listOf("system" to t("systemLanguage")) +
             LanguageRegistry.languages().map { it.tag to it.nativeName }, AppLanguage.selection(host),
             { dialog = null }) { dialog = null; host.setLanguage(it) }
-        "folder" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text(t("receiveFolder")) },
-            text = { Text(t("receiveFolderSummary")) },
-            confirmButton = { TextButton(onClick = { dialog = null; host.chooseFolder() }) { Text(t("receiveFolderChoose")) } },
-            dismissButton = { TextButton(onClick = { dialog = null; host.stopFolder() }) { Text(t("receiveFolderStop")) } })
-        "about" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("我在next") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(LanguageRegistry.VERSION)
-                Text(stringResource(R.string.next_experiment))
-                Text(stringResource(R.string.next_independent_profile))
-            } }, confirmButton = { TextButton(onClick = { dialog = null }) { Text(t("close")) } })
+        "folder" -> DetailSheet(t("receiveFolder"), { dialog = null }) {
+            Fact(stringResource(R.string.detail_destination), state.receiveFolder)
+            Fact(stringResource(R.string.detail_space), android.text.format.Formatter.formatFileSize(host,host.filesDir.usableSpace)
+                + " · " + t("receiveFolderPrivate"))
+            Text(t("receiveFolderSummary"), style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = { dialog = null; host.chooseFolder() }) { Text(t("receiveFolderChoose")) }
+            if (state.folderConfigured) TextButton(onClick = { dialog = null; host.stopFolder() }) { Text(t("receiveFolderStop")) }
+        }
+        "about" -> DetailSheet(t("about"), { dialog = null }) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Surface(shape = CircleShape, color = accentFill, contentColor = accentFill.contrastingInk()) {
+                    AppIcon(R.drawable.paper_mono, modifier = Modifier.size(68.dp))
+                }
+                Column {
+                    Text(stringResource(R.string.next_app_name), style = MaterialTheme.typography.headlineMedium)
+                    Text(t("versionAndroid",LanguageRegistry.VERSION),style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            val build = remember { host.packageManager.getPackageInfo(host.packageName,0).versionCode }
+            Fact(stringResource(R.string.detail_build), "$build · ARM64")
+            Text(t("privacy"),style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = { dialog = "licenses" }) { Text(stringResource(R.string.next_licenses)) }
+        }
+    }
+    state.trusted.firstOrNull { it.id == deviceId }?.let { device ->
+        DetailSheet(t("deviceInfo"), { deviceId = null }) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                DeviceAvatar(device.publicKey,device.name)
+                Column {
+                    Text(device.name,style = MaterialTheme.typography.titleLarge)
+                    Text(t(if (device.id in state.connectedPeers) "connectedIndicator" else "disconnected"))
+                }
+            }
+            val mode = t(when (device.mode) { Peer.BLUETOOTH -> "bluetooth"; Peer.WIFI_DIRECT -> "wifiDirect"; else -> "lan" })
+            Text(t("trustedLastConnection",mode,AndroidText.date(host,device.time,"yMMMdjm")))
+            SelectionContainer { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Fact(stringResource(R.string.detail_device_id),device.id)
+                Fact(stringResource(R.string.detail_public_key),device.publicKey)
+            } }
+            OutlinedButton(onClick = { deviceId = null; revoke = device },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.error)) { Text(t("revoke")) }
+        }
     }
     revoke?.let { device ->
         AlertDialog(onDismissRequest = { revoke = null }, title = { Text(device.name) }, text = { Text(t("trustHint")) },
-            confirmButton = { TextButton(onClick = { host.revokeTrust(device.id); revoke = null }) { Text(t("revoke")) } },
+            confirmButton = { TextButton(onClick = { if (host.state.trusted.any { it.id == device.id && it.publicKey == device.publicKey }) host.revokeTrust(device.id)
+                revoke = null }) { Text(t("revoke")) } },
             dismissButton = { TextButton(onClick = { revoke = null }) { Text(t("cancel")) } })
     }
 }
@@ -220,16 +259,16 @@ private fun AccentDialog(selected: NextAccent, initialVivid: Boolean, dismiss: (
                     LinearWavyProgressIndicator(progress = { .54f }, color = preview.primary,
                         trackColor = preview.tertiaryContainer, modifier = Modifier.fillMaxWidth())
                 }
-                NextAccent.entries.chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        pair.forEach { accent ->
+                LazyVerticalGrid(GridCells.Adaptive(80.dp), modifier = Modifier.fillMaxWidth().height(252.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(NextAccent.entries, key = { it.name }) { accent ->
                             val colors = remember(accent, dark, vivid) { nextColors(dark, accent, vivid) }
                             val swatch = accent.supportColor ?: colors.primary
                             val active = candidate == accent
                             val scale by animateFloatAsState(if (active) 1f else .87f,
                                 MaterialTheme.motionScheme.fastSpatialSpec(), label = "Palette selection")
                             val shape = RoundedCornerShape(22.dp)
-                            Column(Modifier.weight(1f).clip(shape).background(colors.surfaceContainerHigh)
+                            Column(Modifier.fillMaxWidth().clip(shape).background(colors.surfaceContainerHigh)
                                 .border(2.dp, if (active) colors.primary else Color.Transparent, shape)
                                 .selectable(active, role = Role.RadioButton) { candidate = accent }.padding(10.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
@@ -246,7 +285,6 @@ private fun AccentDialog(selected: NextAccent, initialVivid: Boolean, dismiss: (
                                 Text(stringResource(accent.label), color = colors.onSurface,
                                     style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
                             }
-                        }
                     }
                 }
             }
@@ -260,7 +298,8 @@ private fun LauncherDialog(selected: String, host: MainActivity, dismiss: () -> 
     val options = listOf(LauncherIcon.INK, LauncherIcon.INVERSE, LauncherIcon.FOLLOW) +
         NextAccent.entries.map { it.name }
     AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.next_icon)) }, text = {
-        LazyColumn(Modifier.heightIn(max = 380.dp)) {
+        LazyVerticalGrid(GridCells.Adaptive(80.dp), modifier = Modifier.heightIn(max = 380.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(options) { choice ->
                 val inverse = choice == LauncherIcon.INVERSE
                 val tint = when (choice) {
@@ -270,16 +309,17 @@ private fun LauncherDialog(selected: String, host: MainActivity, dismiss: () -> 
                         androidx.compose.ui.res.colorResource(R.color.launcher_wallpaper) else if (host.vividAccent) host.accent.vivid(false) else Color(host.accent.ink)
                     else -> Color(NextAccent.valueOf(choice).ink)
                 }
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                    .selectable(selected == choice, role = Role.RadioButton, onClick = { select(choice) }),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    RadioButton(selected == choice, onClick = null)
+                val shape = RoundedCornerShape(16.dp)
+                Column(Modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .border(2.dp, if (selected == choice) MaterialTheme.colorScheme.primary else Color.Transparent,shape)
+                    .selectable(selected == choice, role = Role.RadioButton, onClick = { select(choice) }).padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.size(40.dp).clip(CircleShape).background(if (inverse) Color.Black else Color.White),
                         contentAlignment = Alignment.Center) {
                         Icon(androidx.compose.ui.res.painterResource(R.drawable.paper_mono), null,
                             Modifier.requiredSize(60.dp), tint = tint)
                     }
-                    Text(stringResource(LauncherIcon.label(choice)), Modifier.weight(1f))
+                    Text(stringResource(LauncherIcon.label(choice)), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
