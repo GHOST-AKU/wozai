@@ -100,7 +100,7 @@ struct NearbyView: View {
                 ForEach(model.nearby) { peer in
                     Button { model.connect(peer) } label: {
                         deviceLabel(peer.nickname, symbol: "desktopcomputer.and.iphone")
-                    }.disabled(model.busy)
+                    }.disabled(!model.canConnect)
                 }
             } header: { Text("Nearby devices") } footer: {
                 if !model.nearby.isEmpty { Text("Choose a device to start a private chat. Your device remembers it after connecting.") }
@@ -137,7 +137,7 @@ struct NearbyView: View {
                 ForEach(model.bluetoothNearby) { peer in
                     Button { model.connect(peer) } label: {
                         deviceLabel(peer.name, symbol: "antenna.radiowaves.left.and.right")
-                    }.disabled(model.busy)
+                    }.disabled(!model.canConnect)
                 }
             } header: { Text("Nearby devices") } footer: {
                 Text("A new device asks for permission before chatting. Use the safety code in the conversation to verify its identity.")
@@ -200,7 +200,7 @@ private struct ManualConnectionFields: View {
             focus = nil
             model.connect(host: host, port: port)
         }
-        .disabled(model.busy || host.isEmpty || port.isEmpty)
+        .disabled(!model.canConnect || host.isEmpty || port.isEmpty)
         .accessibilityIdentifier("manualConnect")
         .onDisappear { focus = nil }
     }

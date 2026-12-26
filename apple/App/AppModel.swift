@@ -39,12 +39,9 @@ final class AppModel {
     struct Notice: Identifiable { let id = UUID(); let message: String }
     struct ConversationOpening: Equatable { let peerID: String; let generation: UUID }
     private struct DeferredText: Equatable {
+        let id = UUID()
         let peerID: String
-        let root: Data
-        let body: String
         let draft: String
-        let replyRow: String
-        let deadline: ContinuousClock.Instant
     }
 
     var sharedItem: SharedItem?
@@ -103,9 +100,7 @@ final class AppModel {
     var startupError: String?
     var identity: DeviceIdentity?
     var nickname = UserDefaults.standard.string(forKey: "nickname") ?? "NearbyIM"
-    #if os(iOS)
     @ObservationIgnored var onIncoming: ((VerifiedPeer, NIMFrame) -> Void)?
-    #endif
     var profileAvatar: Data?
     var savingProfileAvatar = false
     var conversations: [Conversation] = []
@@ -136,18 +131,67 @@ final class AppModel {
     private var fileConsent = AttachmentConsent()
     var fileOffer: AttachmentInfo? { fileConsent.pending }
     var fileOfferToken: UUID { fileConsent.token }
-    var fileOfferPresentation: AttachmentConsent.Prompt? { fileConsent.prompt }
+    func fileSender(_ id: UUID) -> String {
+        if fileConsent.token == id { return activePeer?.nickname ?? "" }
+        return background.values.first(where: { $0.files.token == id })?.peer.nickname ?? ""
+    }
+    var fileOfferPresentation: AttachmentConsent.Prompt? {
+        fileConsent.prompt ?? background.values.compactMap { $0.files.prompt }.first
+    }
     var transfers: [String: AttachmentRecord] = [:]
     var revision: [String: UInt64] = [:]
     var receiveFolderName = String(localized: "Documents / Received files")
     @ObservationIgnored private var fileLeases = Set<URL>()
-    var busy: Bool { connectionState != .idle }
+    // The selected connection owns the composer. Background sessions keep their
+    // own authenticated stream, generation, attachment consent and text limits.
+    private struct LiveChat {
+        let peer: VerifiedPeer
+        let generation: UUID
+        let session: ChatSession
+        let stream: any ByteStream
+        var path: LocalPathSnapshot
+        var limit: Int
+        var mutations: Bool
+        var files: AttachmentConsent
+    }
+    private var background: [String: LiveChat] = [:]
+    var canMutate = false
+    var busy: Bool { connectionState != .idle || !background.isEmpty }
+    var canConnect: Bool {
+        connectionState == .idle || (connectionState == .connected && background.count < 3 && fileSubmissionCount == 0)
+    }
+    func connected(_ id: String) -> Bool {
+        (activePeer?.id == id && connectionState == .connected) || background[id] != nil
+    }
+    func generation(for id: String) -> UUID? { activePeer?.id == id ? token : background[id]?.generation }
+    private func park() {
+        guard connectionState == .connected, let peer = activePeer, let session, let stream else { return }
+        background[peer.id] = LiveChat(peer: peer, generation: token, session: session, stream: stream,
+            path: connectionPath, limit: textLimit, mutations: canMutate, files: fileConsent)
+        self.session = nil; self.stream = nil; connectionTask = nil
+        activePeer = nil; connectionState = .idle; token = UUID()
+        fileConsent = AttachmentConsent(); canMutate = false
+        connectionPath = .unavailable; textLimit = TextLimits.legacy
+    }
+    private func focus(_ id: String) {
+        guard connectionState == .idle || connectionState == .connected,
+              let next = background.removeValue(forKey: id) else { return }
+        park()
+        activePeer = next.peer; session = next.session; stream = next.stream; token = next.generation
+        connectionPath = next.path; textLimit = next.limit; canMutate = next.mutations
+        fileConsent = next.files; connectionState = .connected
+        automaticAttempt = false; navigateOnReady = false
+    }
+    private func retire(_ id: String) {
+        guard let old = background.removeValue(forKey: id) else { return }
+        old.stream.close()
+        Task { await old.session.stop() }
+    }
 
     @ObservationIgnored private var foreground = true
     @ObservationIgnored private var viewedConversation: Conversation?
     @ObservationIgnored private var automaticTask: Task<Void, Never>?
     @ObservationIgnored private var automaticTaskID: UUID?
-    @ObservationIgnored private var deferredExpiry: Task<Void, Never>?
     @ObservationIgnored private var automaticAttempts = 0
     @ObservationIgnored private var automaticPaused = false
     @ObservationIgnored private var automaticAttempt = false
@@ -186,7 +230,7 @@ final class AppModel {
                 }
             }, incoming: { [weak self] incoming in
                 Task { @MainActor in
-                    guard let self, self.bluetoothEnabled, self.foreground, !self.busy, !incoming.isClosed else { incoming.close(); return }
+                    guard let self, self.bluetoothEnabled, self.foreground, self.canConnect, !incoming.isClosed else { incoming.close(); return }
                     self.open(incoming, expectedID: nil, initiator: false)
                 }
             }, status: { [weak self] status in
@@ -200,7 +244,7 @@ final class AppModel {
                 }
             }, incoming: { [weak self] incoming in
                 Task { @MainActor in
-                    guard let self, self.discoveryEnabled, self.foreground, !self.busy else { incoming.close(); return }
+                    guard let self, self.discoveryEnabled, self.foreground, self.canConnect else { incoming.close(); return }
                     self.open(incoming, expectedID: nil, initiator: false)
                 }
             }, state: { [weak self] addresses, error in
@@ -238,6 +282,7 @@ final class AppModel {
         if enabled && foreground { bluetooth?.start(name: nickname) }
         else {
             bluetooth?.stop(); bluetoothNearby = []
+            for chat in Array(background.values) where chat.stream is BLEByteStream { retire(chat.peer.id) }
             if stream is BLEByteStream || bluetoothConnecting { disconnect() }
         }
         scheduleAutomaticConnection()
@@ -245,7 +290,8 @@ final class AppModel {
     func connect(_ peer: BLEPrivatePeer) { connectBluetooth(peer) }
 
     private func connectBluetooth(_ peer: BLEPrivatePeer, contact: Conversation? = nil) {
-        guard foreground, !busy, let bluetooth else { return }
+        guard foreground, canConnect, let bluetooth else { return }
+        park()
         token = UUID(); let attempt = token; connectionState = .connecting; bluetoothConnecting = true
         connectingPeerID = contact?.id
         automaticAttempt = contact != nil
@@ -277,7 +323,14 @@ final class AppModel {
 
     private func open(_ stream: any ByteStream, expectedID: String?, initiator: Bool, expectedRoot: Data? = nil,
                       explicitRequest: Bool = false, bluetoothID: UUID? = nil) {
-        guard foreground, !busy, let identity, let store else { stream.close(); return }
+        guard foreground, canConnect, let identity, let store else { stream.close(); return }
+        if let expectedID, connected(expectedID) {
+            stream.close()
+            if initiator { focus(expectedID); openConversation(expectedID) }
+            return
+        }
+        park()
+        canMutate = false
         token = UUID()
         let generation = token
         self.stream = stream
@@ -288,8 +341,11 @@ final class AppModel {
         connectionPath = stream is BLEByteStream ? .bluetoothLE : .unavailable
         (stream as? NWByteStream)?.observePath { [weak self] path in
             Task { @MainActor in
-                guard let self, self.token == generation, self.stream != nil else { return }
-                self.connectionPath = path
+                guard let self else { return }
+                if self.token == generation { self.connectionPath = path }
+                else if let key = self.background.first(where: { $0.value.generation == generation })?.key {
+                    self.background[key]?.path = path
+                }
             }
         }
         connectionState = .connecting
@@ -311,6 +367,22 @@ final class AppModel {
 
     private func handle(_ event: SessionEvent, generation: UUID) {
         guard token == generation else {
+            if let id = background.first(where: { $0.value.generation == generation })?.key {
+                switch event {
+                case .closed: background[id] = nil
+                case .mutations: background[id]?.mutations = true
+                case .textLimit(_, let value): background[id]?.limit = value
+                case .incomingText(let peer, let frame):
+                    if !isViewing(peerID: peer.id) { onIncoming?(peer, frame) }
+                case .attachmentOffer(let info):
+                    background[id]?.files.replace(info)
+
+                case .transfer(let record):
+                    SharedItem.releaseSource(record)
+                    transferPaths[record.key] = background[id]?.path
+                default: break
+                }
+            }
             // Durable history changes survive session retirement; connection events stay fenced.
             if case .changed(let peer) = event { changed(peer) }
             if case .transfer(let record) = event { transfers[record.key] = record }
@@ -330,14 +402,13 @@ final class AppModel {
             automaticAttempts = 0
             privateStatus = nil
             changed(peer.id)
-            if let deferredText { Task { await sendDeferred(deferredText, peer: peer, generation: generation) } }
+            if !navigateOnReady, let id = viewedConversation?.id { focus(id) }
+        case .mutations(let id): if activePeer?.id == id { canMutate = true }
         case .textLimit(let peer, let limit):
             if activePeer?.id == peer { textLimit = limit }
         case .changed(let peer): changed(peer)
         case .incomingText(let peer, let frame):
-            #if os(iOS)
             if !isViewing(peerID: peer.id) { onIncoming?(peer, frame) }
-            #endif
         case .attachmentOffer(let info): fileConsent.replace(info)
         case .transfer(let record):
             SharedItem.releaseSource(record)
@@ -360,6 +431,7 @@ final class AppModel {
                 privateStatus = error ?? String(localized: "The other device ended the request.")
             } else if let error { notice = Notice(message: error) }
             else if outgoingRequest { privateStatus = String(localized: "The other device ended the request.") }
+            if let id = viewedConversation?.id { focus(id) }
             scheduleAutomaticConnection()
         }
     }
@@ -443,6 +515,11 @@ final class AppModel {
         }
     }
     func decideFile(_ accept: Bool, expected: UUID) {
+        if let id = background.first(where: { $0.value.files.token == expected })?.key,
+           let session = background[id]?.session, let offer = background[id]?.files.take(expected: expected) {
+            Task { do { try await session.acceptFile(offer.id, accept: accept) } catch { show(error) } }
+            return
+        }
         guard let session, let offer = fileConsent.take(expected: expected) else { return }
         Task { do { try await session.acceptFile(offer.id, accept: accept) } catch { show(error) } }
     }
@@ -492,6 +569,7 @@ final class AppModel {
     }
 
     func showConversation(_ contact: Conversation) {
+        focus(contact.id)
         guard viewedConversation?.id != contact.id || viewedConversation?.root != contact.root ||
               viewedConversation?.remembered != contact.remembered else { return }
         viewedConversation = contact
@@ -558,12 +636,8 @@ final class AppModel {
             let routes = self.availableRoutes(contact)
             guard !routes.isEmpty else { return }
             let route = routes[self.automaticAttempts % routes.count]
-            if self.connectionState == .connected {
-                guard self.fileSubmissionCount == 0, let session = self.session,
-                      await session.yieldIfIdle(), !Task.isCancelled, self.automaticTaskID == attemptID,
-                      self.viewedConversation?.id == contact.id else { return }
-            }
-            guard self.connectionState == .idle, !Task.isCancelled else { return }
+            guard self.canConnect, !Task.isCancelled else { return }
+            if self.connected(contact.id) { self.focus(contact.id); return }
             self.automaticAttempts += 1
             switch route {
             case .lan(let peer):
@@ -576,14 +650,23 @@ final class AppModel {
     func hasDeferredSend(to peerID: String) -> Bool { deferredText?.peerID == peerID }
 
     func queueText(_ body: String, draft: String, to contact: Conversation, replyRow: String = "") {
-        guard foreground, viewedConversation?.id == contact.id, hasAutomaticRoute(contact), deferredText == nil,
+        guard foreground, viewedConversation?.id == contact.id, contact.remembered, deferredText == nil,
               TextLimits.canSend(body, limit: TextLimits.legacy) else { return }
-        let request = DeferredText(peerID: contact.id, root: contact.root, body: body, draft: draft, replyRow: replyRow,
-                                   deadline: ContinuousClock.now.advanced(by: .seconds(60)))
+        let request = DeferredText(peerID: contact.id, draft: draft)
         deferredText = request
-        deferredExpiry = Task { [weak self] in
-            do { try await Task.sleep(until: request.deadline, clock: .continuous) } catch { return }
-            if self?.deferredText == request { self?.cancelDeferred(keepNotice: true) }
+        Task {
+            defer { if deferredText == request { cancelDeferred() } }
+            guard let store else { return }
+            do {
+                try await store.queueOffline(contact, body: body, replyRow: replyRow)
+                changed(contact.id)
+                if draftState(peerID: contact.id).text == draft {
+                    saveDraft(peerID: contact.id, text: "")
+                    lastDeferredSend = ConversationOpening(peerID: contact.id, generation: UUID())
+                }
+                let target = activePeer?.id == contact.id ? session : background[contact.id]?.session
+                await target?.drainQueue()
+            } catch { show(error) }
         }
         if automaticAttempts >= 4 || automaticPaused { retryAutomaticConnection(contact) }
         else { scheduleAutomaticConnection() }
@@ -591,18 +674,7 @@ final class AppModel {
 
     func cancelDeferred(keepNotice: Bool = false) {
         if deferredText != nil, keepNotice { privateStatus = String(localized: "Message kept in your draft.") }
-        deferredExpiry?.cancel(); deferredExpiry = nil; deferredText = nil
-    }
-
-    private func sendDeferred(_ request: DeferredText, peer: VerifiedPeer, generation: UUID) async {
-        guard deferredText == request, token == generation, foreground, viewedConversation?.id == peer.id,
-              peer.id == request.peerID, peer.root == request.root, request.deadline > .now,
-              draftState(peerID: peer.id).text == request.draft else { return }
-        cancelDeferred()
-        if await send(request.body, peerID: peer.id, replyRow: request.replyRow), draftState(peerID: peer.id).text == request.draft {
-            saveDraft(peerID: peer.id, text: "")
-            lastDeferredSend = ConversationOpening(peerID: peer.id, generation: UUID())
-        }
+        deferredText = nil
     }
 
     func path(for record: AttachmentRecord) -> LocalPathSnapshot {
@@ -626,9 +698,11 @@ final class AppModel {
         readPolicyRevision &+= 1
         readReceiptsEnabled = false
         do {
+            for chat in background.values { try await chat.session.configureReadReceipts(false) }
             try await session?.configureReadReceipts(false)
             try await store.setReadReceiptsEnabled(enabled)
             readReceiptsEnabled = enabled
+            for chat in background.values { try await chat.session.configureReadReceipts(enabled) }
             try await session?.configureReadReceipts(enabled)
         } catch { notice = Notice(message: error.localizedDescription) }
     }
@@ -652,6 +726,7 @@ final class AppModel {
         discovery?.stop()
         nearby = []; addresses = []
         bluetooth?.stop(); bluetoothNearby = []
+        for id in Array(background.keys) { retire(id) }
         let wasPaused = automaticPaused
         disconnect()
         automaticPaused = wasPaused
@@ -755,13 +830,19 @@ final class AppModel {
     }
 
     func send(_ text: String, peerID: String, replyRow: String = "") async -> Bool {
-        guard connectionState == .connected, activePeer?.id == peerID, let session else { return false }
+        let current = activePeer?.id == peerID ? session : background[peerID]?.session
+        guard connected(peerID), let session = current else { return false }
         do { try await session.sendText(text, replyRow: replyRow); return true } catch { show(error); return false }
     }
 
-    #if os(iOS)
-    func isViewing(peerID: String) -> Bool { foreground && viewedConversation?.id == peerID }
+    func changeText(_ message: ChatMessage, to text: String?) async {
+        guard canMutate, activePeer?.id == message.peerID, let session else { return }
+        do { try await session.change(message, replacement: text) } catch { show(error) }
+    }
+    @ObservationIgnored var windowActive = true
+    func isViewing(peerID: String) -> Bool { windowActive && foreground && viewedConversation?.id == peerID }
 
+    #if os(iOS)
     func hasConversation(_ peerID: String) async -> Bool {
         if !conversations.contains(where: { $0.id == peerID }) { await refreshConversations() }
         return conversations.contains(where: { $0.id == peerID })
@@ -771,7 +852,8 @@ final class AppModel {
         guard readReceiptsEnabled, let store else { return }
         do {
             try await store.observed(peerID: peerID, ids: [id])
-            if activePeer?.id == peerID { _ = try await session?.observedMessages(peerID: peerID, ids: [id]) }
+            let current = activePeer?.id == peerID ? session : background[peerID]?.session
+            _ = try await current?.observedMessages(peerID: peerID, ids: [id])
         } catch { show(error) }
     }
     #endif
@@ -830,6 +912,7 @@ final class AppModel {
 
     func forget(_ contact: Conversation) async {
         clearViewedConversation(peerID: contact.id)
+        retire(contact.id)
         if activePeer?.id == contact.id || connectingPeerID == contact.id { disconnect() }
         bluetoothHints.removeValue(forKey: contact.id)
         UserDefaults.standard.set(bluetoothHints, forKey: "private-bluetooth-hints")

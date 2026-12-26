@@ -45,9 +45,7 @@ final class PublicMeshModel {
         let message = Message(id: id, body: content, own: own, author: author, time: .now, state: own ? "queued" : "received",
                               replyID: replyID, reactions: earlyReactions.removeValue(forKey: id) ?? [:])
         messages.append(message)
-        #if os(iOS)
-        if !own && !timelineVisible { onIncoming?(message) }
-        #endif
+        if !own && (!timelineVisible || !windowActive) { onIncoming?(message) }
     }
 
     var starting=false
@@ -60,11 +58,10 @@ final class PublicMeshModel {
     private(set) var lastAcceptedDraft: UUID?
     var isSending: Bool { !pending.isEmpty }
     var bodyLimit: Int { MeshText.bodyLimit(nickname: nickname) }
-    #if os(iOS)
+    @ObservationIgnored var windowActive = true
     @ObservationIgnored var onIncoming: ((Message) -> Void)?
     @ObservationIgnored var timelineVisible = false
     var openFromNotification: UUID?
-    #endif
     var failed=false
     var sendFailed=false
     var radioCode=""

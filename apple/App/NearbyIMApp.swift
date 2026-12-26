@@ -35,7 +35,8 @@ struct NearbyIMApp: App {
         WindowGroup {
             RootView()
                 #if os(macOS)
-                .onAppear { appDelegate.model = model; DockIcon.restore() }
+                .onAppear { appDelegate.bind(model, mesh); DockIcon.restore() }
+                .task(id: model.initialized) { appDelegate.routePending() }
                 #else
                 .onAppear { notifications.bind(model: model, mesh: mesh) }
                 .task(id: model.initialized) { if model.initialized { await notifications.handlePending() } }

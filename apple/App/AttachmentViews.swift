@@ -279,6 +279,17 @@ struct AttachmentBubble: View {
                     LabeledContent("File") { Text(verbatim: record.info.name) }
                     LabeledContent("Status", value: status)
                     LabeledContent("Size", value: size)
+                    LabeledContent("MIME", value: record.info.mime)
+                    LabeledContent("ID", value: record.id).textSelection(.enabled)
+                    LabeledContent("Progress") {
+                        Text(verbatim: "\(record.offset) / \(record.info.size) B")
+                    }
+                    ProgressView(value: Double(record.offset), total: Double(max(1, record.info.size)))
+                    if record.digest.count == 32 {
+                        LabeledContent("SHA-256", value: record.digest.map { String(format: "%02x", $0) }.joined())
+                            .textSelection(.enabled)
+                    }
+                    Text(time, format: .dateTime)
                     LocalPathLabel(path: model.path(for: record))
                 }
                 .navigationTitle("Transfer details")

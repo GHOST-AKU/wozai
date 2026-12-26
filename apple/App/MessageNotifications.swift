@@ -45,7 +45,7 @@ final class MobileMessageNotifications: NSObject, UIApplicationDelegate, UNUserN
         model.onIncoming = { [weak model] peer, frame in
             guard let model else { return }
             Self.post(target: peer.id, id: frame.id, title: peer.nickname, body: frame.body,
-                      generation: model.verificationGeneration.uuidString)
+                      generation: model.generation(for: peer.id)?.uuidString)
         }
         mesh.onIncoming = { message in
             Self.post(target: "nearby", id: message.id, title: String(localized: "Nearby"),
@@ -124,7 +124,7 @@ final class MobileMessageNotifications: NSObject, UIApplicationDelegate, UNUserN
         if response.action == Self.read, let id = response.id {
             await model.markNotificationRead(peerID: response.target, id: id)
         } else if let text = response.text {
-            if response.generation == model.verificationGeneration.uuidString,
+            if let generation = model.generation(for: response.target), response.generation == generation.uuidString,
                await model.send(text, peerID: response.target) { return }
             _ = await model.appendToDraft(text, peerID: response.target)
             model.openConversation(response.target)

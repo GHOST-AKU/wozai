@@ -104,6 +104,8 @@ struct PublicMeshView: View {
         #else
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .navigationTitle("Nearby")
+        .onAppear { model.timelineVisible = true }
+        .onDisappear { model.timelineVisible = false }
         #endif
         .toolbar {
             if let onPrivate {

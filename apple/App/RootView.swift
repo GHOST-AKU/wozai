@@ -77,6 +77,7 @@ struct RootView: View {
         }) { prompt in
             VStack(alignment: .leading, spacing: 20) {
                 Label("Receive file?", systemImage: "doc.badge.arrow.down").font(.title2)
+                Text(verbatim: model.fileSender(prompt.id)).font(.subheadline)
                 Text(verbatim: prompt.info.name).textSelection(.enabled)
                 Text(ByteCountFormatter.string(fromByteCount: Int64(prompt.info.size), countStyle: .file)).foregroundStyle(.secondary)
                 HStack {
@@ -98,6 +99,9 @@ struct RootView: View {
             #if os(iOS)
             if phase == .background { mesh.suspend();Task { await model.suspend() } }
             if phase == .active { mesh.resume();model.resume() }
+            #else
+            model.windowActive = phase == .active
+            mesh.windowActive = phase == .active
             #endif
         }
     }
@@ -273,7 +277,7 @@ private struct ChatsView: View {
                     Section(group.title) {
                         ForEach(contacts) { contact in
                             let selected = usesTabletLayout && selection == contact.id
-                            let connected = model.connectionState == .connected && model.activePeer?.id == contact.id
+                            let connected = model.connected(contact.id)
                             Button { openConversation(contact.id) } label: {
                                 ConversationLabel(contact: contact, connected: connected, selected: selected)
                             }
@@ -447,8 +451,8 @@ private struct MacNavigation: View {
         .toolbar {
             ToolbarItem { Button("New chat", systemImage: "square.and.pencil") { selection = "nearby" }.help("Find nearby devices") }
         }
-        .onChange(of: model.connectionState) { _, value in
-            if value == .connected, let id = model.activePeer?.id { selection = "chat:" + id }
+        .onChange(of: mesh.openFromNotification, initial: true) { _, request in
+            if request != nil { selection = "mesh"; mesh.openFromNotification = nil }
         }
         .onChange(of: model.openedConversation) { _, opening in
             if let opening { selection = "chat:" + opening.peerID }
@@ -632,6 +636,7 @@ private struct FileRequestBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Label("Receive file?", systemImage: "doc.badge.arrow.down").font(.subheadline.weight(.semibold))
+            Text(verbatim: model.fileSender(prompt.id)).font(.caption)
             Text(verbatim: prompt.info.name).font(.headline).lineLimit(2)
             Text(ByteCountFormatter.string(fromByteCount: Int64(prompt.info.size), countStyle: .file))
                 .font(.caption).foregroundStyle(.secondary)

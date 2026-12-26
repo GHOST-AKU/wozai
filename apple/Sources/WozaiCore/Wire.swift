@@ -67,7 +67,7 @@ func hasJavaTrimmedContent(_ value: String) -> Bool {
 }
 
 public struct NIMFrame: Equatable, Sendable {
-    public enum Kind: UInt8, Sendable { case ready = 2, text = 3, ack = 4, bye = 5, ping = 6, pong = 7, attachment = 16, readReceipt = 20, reply = 21, reaction = 22 }
+    public enum Kind: UInt8, Sendable { case ready = 2, text = 3, ack = 4, bye = 5, ping = 6, pong = 7, attachment = 16, readReceipt = 20, reply = 21, reaction = 22, edit = 23, recall = 24 }
     public let type: Kind
     public let id: String
     public let body: String
@@ -100,6 +100,11 @@ public struct NIMFrame: Equatable, Sendable {
         guard [TextLimits.legacy, TextLimits.extended].contains(textLimit) else { throw WozaiError.protocolViolation }
         guard timestamp <= UInt64(Int64.max) else { throw WozaiError.protocolViolation }
         switch type {
+        case .edit, .recall:
+            guard validFrameID(id), timestamp > 0, binary.isEmpty,
+                  validFrameID(String(decoding: body.utf8.prefix(36), as: UTF8.self)) else { throw WozaiError.protocolViolation }
+            let value = String(decoding: body.utf8.dropFirst(36), as: UTF8.self)
+            guard type == .edit ? TextLimits.canSend(value, limit: textLimit) : value.isEmpty else { throw WozaiError.invalidText }
         case .reply, .reaction:
             guard validFrameID(id), binary.isEmpty, let reference else { throw WozaiError.protocolViolation }
             if type == .reply {
@@ -134,7 +139,7 @@ public struct NIMFrame: Equatable, Sendable {
         guard data.count >= 22, data.count <= 48 * 1024 else { throw WozaiError.protocolViolation }
         var input = WireReader(data)
         guard try input.u32() == 0x4e494d34, try input.byte() == 4, let type = Kind(rawValue: try input.byte()) else { throw WozaiError.protocolViolation }
-        let time = try input.u64(), id = try input.text(maximum: 64), body = try input.text(maximum: type == .reply ? textLimit + 37 : (type == .text ? textLimit : TextLimits.legacy))
+        let time = try input.u64(), id = try input.text(maximum: 64), body = try input.text(maximum: type == .reply || type == .edit ? textLimit + 37 : (type == .text ? textLimit : TextLimits.legacy))
         var binary = Data()
         if type == .attachment || type == .readReceipt {
             let count = try input.u32(); guard count <= 40 * 1024 else { throw WozaiError.protocolViolation }

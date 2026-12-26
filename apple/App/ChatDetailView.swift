@@ -22,7 +22,7 @@ struct ChatDetailView: View {
     @State private var readVisible = Set<String>()
     @State private var readVisibility = ReadVisibility()
     private var readUnobscured: Bool {
-        !safety && !details && !forget && !emoji && messageAction == nil && deletion == nil && model.consent == nil && model.fileOfferPresentation == nil && model.notice == nil
+        !safety && !details && !forget && !emoji && messageAction == nil && deletion == nil && editing == nil && recalling == nil && model.consent == nil && model.fileOfferPresentation == nil && model.notice == nil
     }
     private var readForeground: Bool {
         #if os(macOS)
@@ -47,6 +47,9 @@ struct ChatDetailView: View {
     @State private var reply: String?
     @State private var replyRow = ""
     @State private var jumpRow: String?
+    @State private var editing: ChatMessage?
+    @State private var recalling: ChatMessage?
+    @State private var replacement = ""
     @State private var deletion: ChatMessage?
     @State private var deletedRows = Set<String>()
     @State private var messageAction: MessageAction?
@@ -68,7 +71,7 @@ struct ChatDetailView: View {
     @FocusState private var composerFocused: Bool
     private var connected: Bool { model.connectionState == .connected && model.activePeer?.id == contact.id }
     private var queued: Bool { model.hasDeferredSend(to: contact.id) }
-    private var canReconnect: Bool { model.hasAutomaticRoute(contact) }
+    private var canReconnect: Bool { contact.remembered }
     private var sendLabel: LocalizedStringKey { connected ? "Send" : "Send when connected" }
     private var limit: Int { connected ? model.textLimit : TextLimits.legacy }
     private var composed: String { QuotedText.compose(draft, replyingTo: reply) }
@@ -151,6 +154,28 @@ struct ChatDetailView: View {
         #else
         .sheet(isPresented: $safety) { NavigationStack { safetyPage } }
         #endif
+        .sheet(item: $editing) { message in
+            NavigationStack {
+                TextEditor(text: $replacement).padding().frame(minWidth: 260, minHeight: 160)
+                    .navigationTitle("Edit message")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = nil } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Save") {
+                                let value = replacement
+                                editing = nil
+                                Task { await model.changeText(message, to: value) }
+                            }.disabled(!connected || !model.canMutate || replacement == message.body ||
+                                        !TextLimits.canSend(replacement, limit: limit))
+                        }
+                    }
+            }
+        }
+        .alert("Recall message", isPresented: Binding(get: { recalling != nil }, set: { if !$0 { recalling = nil } }),
+               presenting: recalling) { message in
+            Button("Recall message", role: .destructive) { Task { await model.changeText(message, to: nil) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("Saved copies and notifications may remain.") }
         .sheet(item: $messageAction) { MessageActionPage(action: $0) }
         .alert("Delete message?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
                presenting: deletion) { message in
@@ -244,7 +269,9 @@ struct ChatDetailView: View {
                                 react: { quote, emoji in Task { await model.react(message, emoji: emoji, quote: quote) } },
                                 forward: { messageAction = .forward(message.body) },
                                 delete: { deletion = message },
-                                select: { messageAction = .select(message.body) }))
+                                select: { messageAction = .select(message.body) },
+                                edit: mutable(message) ? { replacement = message.body; editing = message } : nil,
+                                recall: mutable(message) ? { recalling = message } : nil))
                             .id(message.rowID)
                         case .file(_, let record):
                             AttachmentBubble(record: record, previewWillAppear: {
@@ -475,7 +502,7 @@ struct ChatDetailView: View {
                 .buttonStyle(.borderless)
                 .keyboardShortcut(.return, modifiers: .command)
                 .help(sendLabel)
-                .accessibilityHint(connected ? Text("Send to this device.") : Text("Tries for up to one minute. Otherwise the text stays in your draft."))
+                .accessibilityHint(connected ? Text("Send to this device.") : Text("Queued until this device reconnects."))
                 .disabled((!connected && !canReconnect) || !draftLoaded || queued || sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !TextLimits.canSend(composed, limit: limit))
                 .accessibilityIdentifier("sendMessage")
             }
@@ -484,6 +511,11 @@ struct ChatDetailView: View {
         .padding(.horizontal, 12).padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .background(.bar)
+    }
+
+    private func mutable(_ message: ChatMessage) -> Bool {
+        connected && model.canMutate && message.outgoing && !message.recalled && !message.queued &&
+            (message.status == .delivered || message.status == .read)
     }
 
     private func send() async {
@@ -580,7 +612,7 @@ private struct MessageBubble: View {
         HStack {
             if message.outgoing { Spacer(minLength: 48) }
             VStack(alignment: .leading, spacing: 6) {
-                QuotedMessageBody(bodyText: message.body, jump: message.replyRow.isEmpty ? nil : jump)
+                QuotedMessageBody(bodyText: message.recalled ? String(localized: "Message recalled") : message.body, jump: message.replyRow.isEmpty ? nil : jump)
                     .onGeometryChange(for: Bool.self) { geometry in
                         let frame = geometry.frame(in: .scrollView)
                         let height = geometry.bounds(of: .scrollView)?.height ?? 0
@@ -588,7 +620,9 @@ private struct MessageBubble: View {
                     } action: { visibilityChanged($0) }
                 HStack(spacing: 8) {
                     Text(time, format: .dateTime.hour().minute())
-                    if message.outgoing {
+                    if message.edited && !message.recalled { Text("Edited") }
+                    if message.queued { Label("Pending", systemImage: "clock") }
+                    else if message.outgoing && !message.edited {
                         Label(status, systemImage: symbol)
                         .symbolVariant(message.status == .read ? .fill : .none)
                         .accessibilityIdentifier("deliveryStatus")

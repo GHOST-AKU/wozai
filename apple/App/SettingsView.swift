@@ -70,6 +70,12 @@ struct SettingsView: View {
                     SettingsLabel("Message notifications", systemImage: "bell")
                 }
             }
+            #else
+            Section {
+                Button { Task { await MacAppDelegate.enable(settings: true) } } label: {
+                    SettingsLabel("Message notifications", systemImage: "bell")
+                }
+            }
             #endif
             ReceiveFolderSettings()
             Section {
