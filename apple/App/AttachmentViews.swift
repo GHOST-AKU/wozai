@@ -104,7 +104,15 @@ private struct AttachmentReviewPage: View {
                         Text(verbatim: url.lastPathComponent)
                     } icon: {
                         let type = UTType(filenameExtension: url.pathExtension)
+                        #if os(iOS)
+                        if type?.conforms(to: .image) == true {
+                            ReviewThumbnail(url: url)
+                        } else {
+                            Image(systemName: "doc")
+                        }
+                        #else
                         Image(systemName: type?.conforms(to: .image) == true ? "photo" : "doc")
+                        #endif
                     }
                 }
             }
@@ -272,9 +280,13 @@ struct AttachmentBubble: View {
             guard complete, isImage else { return }
             let sourceURL = file
             model.accessFile(sourceURL)
+            #if os(iOS)
+            let thumbnail = await MobileImages.shared.thumbnail(at: sourceURL, attachment: record.key)
+            #else
             let thumbnail = await Task.detached(priority: .utility) {
                 localImageThumbnail(at: sourceURL, maximumPixelSize: 1024)
             }.value
+            #endif
             if !Task.isCancelled, let thumbnail {
                 previewWillAppear()
                 image = thumbnail

@@ -253,6 +253,7 @@ private struct AccentColorSetting: View {
 private struct ProfileAvatarRow: View {
     @Environment(AppModel.self) private var model
     @State private var selection: PhotosPickerItem?
+    @State private var editing: MobileProfileAvatar?
     @State private var failed = false
 
     var body: some View {
@@ -288,10 +289,16 @@ private struct ProfileAvatarRow: View {
                     guard let photo = try await item.loadTransferable(type: MobileProfileAvatar.self) else {
                         throw CocoaError(.fileReadCorruptFile)
                     }
-                    try MobileProfileAvatar.save(photo.data)
-                    model.profileAvatar = photo.data
+                    editing = photo
                 } catch { failed = true }
             }
+        }
+        .sheet(item: $editing) { photo in
+            AvatarEditor(source: photo.image) { data in
+                try MobileProfileAvatar.save(data)
+                model.profileAvatar = data
+            }
+            .presentationDetents([.large])
         }
         .alert("Could not update the avatar.", isPresented: $failed) {
             Button("OK", role: .cancel) {}
@@ -308,24 +315,17 @@ private struct ProfileAvatarRow: View {
     }
 }
 
-struct MobileProfileAvatar: Transferable {
-    let data: Data
+struct MobileProfileAvatar: Identifiable, Transferable {
+    let id = UUID()
+    let image: CGImage
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .image) { imported in
-            guard let image = localImageThumbnail(at: imported.file, maximumPixelSize: 512) else {
+            let url = imported.file
+            guard let image = await MobileImages.shared.avatar(at: url) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            let side = min(image.width, image.height)
-            let crop = CGRect(x: (image.width - side) / 2, y: (image.height - side) / 2, width: side, height: side)
-            let data = NSMutableData()
-            guard let square = image.cropping(to: crop),
-                  let output = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
-                throw CocoaError(.fileWriteUnknown)
-            }
-            CGImageDestinationAddImage(output, square, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
-            guard CGImageDestinationFinalize(output) else { throw CocoaError(.fileWriteUnknown) }
-            return MobileProfileAvatar(data: data as Data)
+            return MobileProfileAvatar(image: image)
         }
     }
 
