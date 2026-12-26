@@ -2,10 +2,7 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 import WozaiCore
-#if os(iOS)
-import AVFoundation
-import VisionKit
-#endif
+import PhotosUI
 
 struct VerificationPNG: FileDocument {
     static var readableContentTypes: [UTType] { [.png] }
@@ -30,9 +27,8 @@ struct VerificationQRControls: View {
     @State private var choosing = false
     @State private var reading = false
     @State private var matched: Bool?
-    #if os(iOS)
     @State private var camera = false
-    #endif
+    @State private var photo: PhotosPickerItem?
     private var current: Bool { model.activePeer == peer && model.verificationGeneration == generation && model.connectionState == .connected }
 
     var body: some View {
@@ -44,11 +40,13 @@ struct VerificationQRControls: View {
             }
             Button("Save QR image", systemImage: "square.and.arrow.down") { exporting = true }.disabled(png.isEmpty)
             Button("Read QR image", systemImage: "photo") { choosing = true }.disabled(reading || !current)
-            #if os(iOS)
-            if DataScannerViewController.isSupported {
-                Button("Scan QR code", systemImage: "qrcode.viewfinder", action: requestCamera).disabled(!current)
-            }
-            #endif
+            PhotosPicker(selection: $photo, matching: .images) {
+                Label("Choose from Photos", systemImage: "photo.on.rectangle")
+            }.disabled(reading || !current)
+            Button("Scan QR code", systemImage: "qrcode.viewfinder") {
+                matched = nil
+                camera = true
+            }.disabled(reading || !current)
             if reading { ProgressView() }
             if let matched {
                 Label(matched ? LocalizedStringKey("Scanned codes match") : LocalizedStringKey("The scanned code does not match"), systemImage: matched ? "checkmark.shield" : "exclamationmark.shield")
@@ -82,59 +80,53 @@ struct VerificationQRControls: View {
                 }
             }
         }
-        #if os(iOS)
         .sheet(isPresented: $camera) {
-            NavigationStack {
-                NativeQRScanner { value in check([value]); camera = false } failed: { error in
-                    camera = false; model.notice = AppModel.Notice(message: error)
-                }
-                .ignoresSafeArea(edges: .bottom)
-                .navigationTitle("Scan QR code")
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { camera = false } } }
+            MobileQRScanner(photo: $photo) { codes in
+                guard camera, current, photo == nil else { return }
+                camera = false
+                check(codes)
+            }
+            #if os(macOS)
+            .frame(width: 540, height: 450)
+            #endif
+        }
+        .onChange(of: current) { _, active in
+            if !active { camera = false; matched = nil; photo = nil }
+        }
+        .task(id: photo) {
+            guard let selection = photo else { return }
+            camera = false
+            matched = nil
+            reading = true
+            defer {
+                if photo == selection { photo = nil }
+                reading = false
+            }
+            do {
+                let image = try await selection.loadTransferable(type: VerificationImage.self)
+                guard !Task.isCancelled, current else { return }
+                check(image?.codes ?? [])
+            } catch {
+                if !Task.isCancelled { model.show(error) }
             }
         }
-        #endif
     }
     private func check(_ values: [String]) {
         guard current, let identity = model.identity else { matched = false; return }
         matched = values.count == 1 && (try? VerificationQR.matches(values[0], local: identity.root, remote: peer.root)) == true
     }
-    #if os(iOS)
-    private func requestCamera() {
-        Task {
-            let allowed = await AVCaptureDevice.requestAccess(for: .video)
-            guard allowed, DataScannerViewController.isAvailable else {
-                model.notice = AppModel.Notice(message: String(localized: "Camera unavailable. Read an exported QR image or compare the full code.")); return
-            }
-            guard current else { return }; camera = true
-        }
-    }
-    #endif
 }
 
-#if os(iOS)
-@MainActor
-private struct NativeQRScanner: UIViewControllerRepresentable {
-    let found: (String) -> Void
-    let failed: (String) -> Void
-    final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-        let found: (String) -> Void
-        init(_ found: @escaping (String) -> Void) { self.found = found }
-        func dataScanner(_ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
-            for item in addedItems {
-                if case .barcode(let barcode) = item, let value = barcode.payloadStringValue, value.utf8.count <= 128 { found(value); return }
-            }
+private struct VerificationImage: Transferable {
+    let codes: [String]
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { file in
+            let url = file.file
+            let codes = try await Task.detached(priority: .userInitiated) {
+                try VerificationQR.read(url)
+            }.value
+            return VerificationImage(codes: codes)
         }
     }
-    func makeCoordinator() -> Coordinator { Coordinator(found) }
-    func makeUIViewController(context: Context) -> DataScannerViewController {
-        let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], qualityLevel: .balanced,
-            recognizesMultipleItems: false, isHighFrameRateTrackingEnabled: false, isPinchToZoomEnabled: true, isGuidanceEnabled: true, isHighlightingEnabled: true)
-        scanner.delegate = context.coordinator
-        do { try scanner.startScanning() } catch { DispatchQueue.main.async { failed(error.localizedDescription) } }
-        return scanner
-    }
-    func updateUIViewController(_ controller: DataScannerViewController, context: Context) {}
-    static func dismantleUIViewController(_ controller: DataScannerViewController, coordinator: Coordinator) { controller.stopScanning() }
 }
-#endif

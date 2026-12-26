@@ -15,13 +15,14 @@ struct ChatDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.findNearby) private var findNearby
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.palette) private var palette
     #if os(macOS)
     @Environment(\.controlActiveState) private var controlActiveState
     #endif
     @State private var readVisible = Set<String>()
     @State private var readVisibility = ReadVisibility()
     private var readUnobscured: Bool {
-        !safety && !details && !forget && !emoji && messageAction == nil && deletion == nil && model.consent == nil && model.fileOfferPresentation == nil && model.notice == nil
+        !searching && !clearing && !cancelBatch && !safety && !details && !forget && !emoji && messageAction == nil && deletion == nil && editing == nil && recalling == nil && model.consent == nil && model.fileOfferPresentation == nil && model.notice == nil
     }
     private var readForeground: Bool {
         #if os(macOS)
@@ -45,7 +46,13 @@ struct ChatDetailView: View {
     @State private var safety = false
     @State private var reply: String?
     @State private var replyRow = ""
+    @State private var searching = false
+    @State private var clearing = false
+    @State private var cancelBatch = false
     @State private var jumpRow: String?
+    @State private var editing: ChatMessage?
+    @State private var recalling: ChatMessage?
+    @State private var replacement = ""
     @State private var deletion: ChatMessage?
     @State private var deletedRows = Set<String>()
     @State private var messageAction: MessageAction?
@@ -67,7 +74,7 @@ struct ChatDetailView: View {
     @FocusState private var composerFocused: Bool
     private var connected: Bool { model.connectionState == .connected && model.activePeer?.id == contact.id }
     private var queued: Bool { model.hasDeferredSend(to: contact.id) }
-    private var canReconnect: Bool { model.hasAutomaticRoute(contact) }
+    private var canReconnect: Bool { contact.remembered }
     private var sendLabel: LocalizedStringKey { connected ? "Send" : "Send when connected" }
     private var limit: Int { connected ? model.textLimit : TextLimits.legacy }
     private var composed: String { QuotedText.compose(draft, replyingTo: reply) }
@@ -83,6 +90,7 @@ struct ChatDetailView: View {
 
     var body: some View {
         timeline
+        .background(palette.paper)
         #if os(iOS)
         .modifier(MobileChatInput(draft: Binding(get: { draft }, set: { draft = $0 }), showsEmoji: $emoji) { composer })
         .onChange(of: composerFocused) { _, focused in
@@ -112,6 +120,9 @@ struct ChatDetailView: View {
             #endif
             ToolbarItem(placement: .primaryAction) {
                 Menu {
+                    Button("Search messages and files", systemImage: "magnifyingglass") { searching = true }
+                    if connected { BatchFileMenu(contact: contact, confirming: $cancelBatch) }
+                    Button("Clear conversation", systemImage: "trash", role: .destructive) { clearing = true }
                     Button("Conversation details", systemImage: "info.circle") { readVisibility = ReadVisibility(); details = true }
                     Button("Safety code", systemImage: "lock.shield") { readVisibility = ReadVisibility(); safety = true }.disabled(!connected)
                     if connected { Button("Disconnect", systemImage: "xmark.circle") { model.disconnect() } }
@@ -119,6 +130,40 @@ struct ChatDetailView: View {
                 } label: { Label("Conversation actions", systemImage: "ellipsis.circle") }
                 .accessibilityIdentifier("conversationActions")
             }
+        }
+        .sheet(isPresented: $searching) { HistorySearch(peerID: contact.id) }
+        .confirmationDialog("Clear conversation", isPresented: $clearing) {
+            Button("Clear conversation", role: .destructive) {
+                Task {
+                    if await model.clearHistory(contact) {
+                        messages = []
+                        reply = nil
+                        replyRow = ""
+                        jumpRow = nil
+                        showLatest()
+                    }
+                }
+            }
+        } message: { Text("Remove local messages, drafts and finished transfer history? Saved files and active transfers will stay.") }
+        .confirmationDialog("Cancel all transfers", isPresented: $cancelBatch) {
+            Button("Cancel all transfers", role: .destructive) {
+                model.controlFiles(model.batchFiles(contact).filter { $0.state != "failed" }, cancel: true)
+            }
+        }
+        .task(id: contact.id + String(model.selectedHit?.id ?? 0)) {
+            guard let hit = model.selectedHit, hit.peerID == contact.id else { return }
+            let cursor = await model.anchor(peerID: contact.id, row: hit.row)
+            guard !Task.isCancelled else { return }
+            model.selectedHit = nil
+            if let cursor {
+                followingLatest = false
+                jumpRow = hit.row
+                before = cursor
+                if displayedPage == cursor {
+                    pendingScroll = true
+                    pageRevision &+= 1
+                }
+            } else { model.show(WozaiError.missingMessage) }
         }
         .task(id: refreshKey) {
             let loaded = await model.messagePage(peerID: contact.id, before: before)
@@ -149,6 +194,28 @@ struct ChatDetailView: View {
         #else
         .sheet(isPresented: $safety) { NavigationStack { safetyPage } }
         #endif
+        .sheet(item: $editing) { message in
+            NavigationStack {
+                TextEditor(text: $replacement).padding().frame(minWidth: 260, minHeight: 160)
+                    .navigationTitle("Edit message")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = nil } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Save") {
+                                let value = replacement
+                                editing = nil
+                                Task { await model.changeText(message, to: value) }
+                            }.disabled(!connected || !model.canMutate || replacement == message.body ||
+                                        !TextLimits.canSend(replacement, limit: limit))
+                        }
+                    }
+            }
+        }
+        .alert("Recall message", isPresented: Binding(get: { recalling != nil }, set: { if !$0 { recalling = nil } }),
+               presenting: recalling) { message in
+            Button("Recall message", role: .destructive) { Task { await model.changeText(message, to: nil) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("Saved copies and notifications may remain.") }
         .sheet(item: $messageAction) { MessageActionPage(action: $0) }
         .alert("Delete message?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
                presenting: deletion) { message in
@@ -178,9 +245,7 @@ struct ChatDetailView: View {
     #if os(iOS)
     private var tabletHeader: some View {
         HStack(spacing: 8) {
-            Image(systemName: "person.crop.circle.fill")
-                .font(.title2).symbolRenderingMode(.hierarchical).foregroundStyle(.tint)
-                .accessibilityHidden(true)
+            ContactPicture(contact: contact, size: 34, connected: connected)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: contact.nickname).font(.headline).lineLimit(1)
                 Group {
@@ -244,7 +309,9 @@ struct ChatDetailView: View {
                                 react: { quote, emoji in Task { await model.react(message, emoji: emoji, quote: quote) } },
                                 forward: { messageAction = .forward(message.body) },
                                 delete: { deletion = message },
-                                select: { messageAction = .select(message.body) }))
+                                select: { messageAction = .select(message.body) },
+                                edit: mutable(message) ? { replacement = message.body; editing = message } : nil,
+                                recall: mutable(message) ? { recalling = message } : nil))
                             .id(message.rowID)
                         case .file(_, let record):
                             AttachmentBubble(record: record, previewWillAppear: {
@@ -436,7 +503,15 @@ struct ChatDetailView: View {
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .frame(minHeight: 44)
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22))
+                    #if os(iOS)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(composerFocused ? palette.tint : Color(uiColor: .separator),
+                                          lineWidth: composerFocused ? 1.5 : 0.5)
+                    }
+                    #else
                     .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary) }
+                    #endif
                     .focused($composerFocused)
                     .disabled(!draftLoaded)
                     .accessibilityIdentifier("composer")
@@ -462,14 +537,12 @@ struct ChatDetailView: View {
                 .accessibilityIdentifier("emojiPicker")
                 #endif
                 Button { Task { await send() } } label: {
-                    Label(sendLabel, systemImage: connected ? "arrow.up.circle.fill" : "clock.arrow.circlepath")
-                        .labelStyle(.iconOnly).font(.system(size: 30))
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                    MobileSendSymbol(title: sendLabel, connected: connected)
                 }
                 .buttonStyle(.borderless)
                 .keyboardShortcut(.return, modifiers: .command)
                 .help(sendLabel)
-                .accessibilityHint(connected ? Text("Send to this device.") : Text("Tries for up to one minute. Otherwise the text stays in your draft."))
+                .accessibilityHint(connected ? Text("Send to this device.") : Text("Queued until this device reconnects."))
                 .disabled((!connected && !canReconnect) || !draftLoaded || queued || sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !TextLimits.canSend(composed, limit: limit))
                 .accessibilityIdentifier("sendMessage")
             }
@@ -478,6 +551,11 @@ struct ChatDetailView: View {
         .padding(.horizontal, 12).padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .background(.bar)
+    }
+
+    private func mutable(_ message: ChatMessage) -> Bool {
+        connected && model.canMutate && message.outgoing && !message.recalled && !message.queued &&
+            (message.status == .delivered || message.status == .read)
     }
 
     private func send() async {
@@ -547,7 +625,7 @@ struct UserScrollObserver: ViewModifier {
 
 @MainActor
 private struct MessageBubble: View {
-    @Environment(\.wozaiAccent) private var accent
+    @Environment(\.palette) private var palette
     let message: ChatMessage
     let jump: () -> Void
     let visibilityChanged: (Bool) -> Void
@@ -574,7 +652,7 @@ private struct MessageBubble: View {
         HStack {
             if message.outgoing { Spacer(minLength: 48) }
             VStack(alignment: .leading, spacing: 6) {
-                QuotedMessageBody(bodyText: message.body, jump: message.replyRow.isEmpty ? nil : jump)
+                QuotedMessageBody(bodyText: message.recalled ? String(appLocalized: "Message recalled") : message.body, jump: message.replyRow.isEmpty ? nil : jump)
                     .onGeometryChange(for: Bool.self) { geometry in
                         let frame = geometry.frame(in: .scrollView)
                         let height = geometry.bounds(of: .scrollView)?.height ?? 0
@@ -582,17 +660,18 @@ private struct MessageBubble: View {
                     } action: { visibilityChanged($0) }
                 HStack(spacing: 8) {
                     Text(time, format: .dateTime.hour().minute())
-                    if message.outgoing {
+                    if message.edited && !message.recalled { Text("Edited") }
+                    if message.queued { Label("Pending", systemImage: "clock") }
+                    else if message.outgoing && !message.edited {
                         Label(status, systemImage: symbol)
-                        .foregroundStyle(message.status == .read ? accent : Color.secondary)
+                        .symbolVariant(message.status == .read ? .fill : .none)
                         .accessibilityIdentifier("deliveryStatus")
                     }
                 }
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(message.outgoing ? palette.ink : Color.secondary)
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(message.outgoing ? accent.opacity(0.14) : Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+            .modifier(MessageSurface(outgoing: message.outgoing))
             .modifier(menu)
             .modifier(BubbleReactions(values: [message.mine, message.theirs], outgoing: message.outgoing))
             .frame(maxWidth: 520, alignment: message.outgoing ? .trailing : .leading)

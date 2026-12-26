@@ -13,6 +13,7 @@ public actor NIMChannel {
     private let identity: DeviceIdentity
     private let nickname: String
     private let initiator: Bool
+    private let avatars: Bool
     private var transport: NoiseTransport?
     private var started = false
     private var established = false
@@ -24,12 +25,15 @@ public actor NIMChannel {
     private var readEnabled = true
     var readReceiptsActive: Bool { readCapability?.active == true && !ended }
 
+    var acceptsMutations: Bool { textCapability?.acceptsMutations == true }
+    var sendsMutations: Bool { textCapability?.sendsMutations == true }
     var acceptsEvents: Bool { textCapability?.acceptsEvents == true }
     var sendsEvents: Bool { textCapability?.sendsEvents == true }
     public var textLimit: Int { textCapability?.outgoing ?? TextLimits.legacy }
     public private(set) var connectionGeneration: String?
 
-    public init(stream: any ByteStream, identity: DeviceIdentity, nickname: String, initiator: Bool) {
+    public init(stream: any ByteStream, identity: DeviceIdentity, nickname: String, initiator: Bool, avatars: Bool = false) {
+        self.avatars = avatars
         self.stream = stream; self.identity = identity; self.nickname = nickname; self.initiator = initiator
     }
 
@@ -40,7 +44,7 @@ public actor NIMChannel {
             let handshake = try NoiseHandshake(initiator: initiator, staticPrivateKey: identity.noise.rawRepresentation,
                 prologue: Data("wozai-nim4\0Noise_XX_25519_AESGCM_SHA256\0file-v2-32k\0".utf8))
             let local = try PeerClaim(initiator: initiator, id: identity.id, nickname: nickname, root: identity.root,
-                noisePublic: identity.noise.publicKey.rawRepresentation, capabilities: 3).encoded()
+                noisePublic: identity.noise.publicKey.rawRepresentation, capabilities: avatars ? 7 : 3).encoded()
             let remote: Data
             if initiator {
                 try await sendEnvelope(.handshake, bytes: handshake.write(Data()))
@@ -154,6 +158,7 @@ public actor NIMChannel {
     func startTextNegotiation() async throws {
         if let request = textCapability?.start(), let offer = textCapability?.offer {
             try await send(NIMFrame(type: .pong, timestamp: offer))
+            if let token = textCapability?.mutationOffer { try await send(NIMFrame(type: .pong, timestamp: token)) }
             try await send(NIMFrame(type: .pong, timestamp: request))
         }
     }

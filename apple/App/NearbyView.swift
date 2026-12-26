@@ -6,6 +6,7 @@ import UIKit
 
 @MainActor
 struct NearbyView: View {
+    @Environment(\.palette) private var palette
     @Environment(AppModel.self) private var model
     #if os(iOS)
     private enum Transport: Hashable { case lan, bluetooth }
@@ -98,8 +99,8 @@ struct NearbyView: View {
                 }
                 ForEach(model.nearby) { peer in
                     Button { model.connect(peer) } label: {
-                        Label(peer.nickname, systemImage: "desktopcomputer.and.iphone")
-                    }.disabled(model.busy)
+                        deviceLabel(peer.nickname, symbol: "desktopcomputer.and.iphone")
+                    }.disabled(!model.canConnect)
                 }
             } header: { Text("Nearby devices") } footer: {
                 if !model.nearby.isEmpty { Text("Choose a device to start a private chat. Your device remembers it after connecting.") }
@@ -135,13 +136,25 @@ struct NearbyView: View {
                 }
                 ForEach(model.bluetoothNearby) { peer in
                     Button { model.connect(peer) } label: {
-                        Label(peer.name, systemImage: "antenna.radiowaves.left.and.right")
-                    }.disabled(model.busy)
+                        deviceLabel(peer.name, symbol: "antenna.radiowaves.left.and.right")
+                    }.disabled(!model.canConnect)
                 }
             } header: { Text("Nearby devices") } footer: {
                 Text("A new device asks for permission before chatting. Use the safety code in the conversation to verify its identity.")
             }
         }
+    }
+
+    private func deviceLabel(_ name: String, symbol: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.headline).foregroundStyle(palette.ink)
+                .frame(width: 40, height: 40).background(palette.fill, in: Circle())
+                .accessibilityHidden(true)
+            Text(verbatim: name).font(.body.weight(.medium)).foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            Image(systemName: "arrow.up.right").accessibilityHidden(true)
+        }
+        .padding(.vertical, 4).contentShape(Rectangle())
     }
 
     @ViewBuilder private var networkDetails: some View {
@@ -187,7 +200,7 @@ private struct ManualConnectionFields: View {
             focus = nil
             model.connect(host: host, port: port)
         }
-        .disabled(model.busy || host.isEmpty || port.isEmpty)
+        .disabled(!model.canConnect || host.isEmpty || port.isEmpty)
         .accessibilityIdentifier("manualConnect")
         .onDisappear { focus = nil }
     }

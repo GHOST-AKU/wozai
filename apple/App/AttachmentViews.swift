@@ -14,6 +14,8 @@ import UIKit
 struct AttachmentControls: View {
     @Environment(AppModel.self) private var model
     let peerID: String
+    @State private var choosingFolder = false
+    @State private var recording = false
     @State private var choosingFiles = false
     @State private var choosingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
@@ -23,6 +25,14 @@ struct AttachmentControls: View {
 
     var body: some View {
         Menu {
+            Button("Voice message", systemImage: "mic") {
+                selectionGeneration = model.verificationGeneration
+                recording = true
+            }
+            Button("Send folder as ZIP", systemImage: "doc.zipper") {
+                selectionGeneration = model.verificationGeneration
+                choosingFolder = true
+            }
             Button("Choose files", systemImage: "folder") {
                 selectionGeneration = model.verificationGeneration
                 choosingFiles = true
@@ -36,6 +46,24 @@ struct AttachmentControls: View {
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .disabled(importing || model.connectionState != .connected || model.activePeer?.id != peerID)
+        .overlay { if importing { ProgressView() } }
+        .sheet(isPresented: $recording) {
+            if let generation = selectionGeneration { VoiceRecorder(peerID: peerID, generation: generation) }
+        }
+        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+            guard let generation = selectionGeneration else { return }
+            selectionGeneration = nil
+            importing = true
+            Task {
+                defer { importing = false }
+                do {
+                    let folder = try result.get()
+                    let (zip, entries) = try await Task.detached { try MediaStaging.archive(folder) }.value
+                    guard model.generation(for: peerID) == generation else { ImportedMedia.discard([zip]); return }
+                    review = AttachmentReview(urls: [zip], generation: generation, importedPhotos: true, entries: entries)
+                } catch { if (error as NSError).code != NSUserCancelledError { model.show(error) } }
+            }
+        }
         .sheet(item: $review) { selection in
             AttachmentReviewPage(selection: selection, peerID: peerID)
         }
@@ -81,6 +109,7 @@ private struct AttachmentReview: Identifiable {
     let urls: [URL]
     let generation: UUID
     let importedPhotos: Bool
+    var entries: [String] = []
 }
 
 @MainActor
@@ -104,7 +133,18 @@ private struct AttachmentReviewPage: View {
                         Text(verbatim: url.lastPathComponent)
                     } icon: {
                         let type = UTType(filenameExtension: url.pathExtension)
-                        Image(systemName: type?.conforms(to: .image) == true ? "photo" : "doc")
+                        if type?.conforms(to: .image) == true {
+                            ReviewThumbnail(url: url)
+                        } else {
+                            Image(systemName: "doc")
+                        }
+                    }
+                }
+                if !selection.entries.isEmpty {
+                    Section("Folder contents") {
+                        ForEach(Array(selection.entries.enumerated()), id: \.offset) { _, name in
+                            Text(verbatim: name).font(.caption)
+                        }
                     }
                 }
             }
@@ -180,6 +220,7 @@ struct AttachmentBubble: View {
     @State private var photoVisible = false
     @State private var photoRead = false
     @Environment(\.wozaiAccent) private var accent
+    @Environment(\.palette) private var palette
     @State private var preview: URL?
     @State private var image: CGImage?
     @State private var details = false
@@ -191,14 +232,15 @@ struct AttachmentBubble: View {
     private var size: String { ByteCountFormatter.string(fromByteCount: Int64(record.info.size), countStyle: .file) }
     private var status: String {
         switch record.state {
-        case "queued": return String(localized: "Queued")
-        case "offered": return String(localized: "Waiting for acceptance")
-        case "paused": return String(localized: "Paused")
-        case "saved", "received": return record.outgoing ? String(localized: "Saved on other device") : String(localized: "Saved")
-        case "canceled": return String(localized: "Canceled")
-        case "failed": return String(localized: "Failed")
-        case "awaiting_saved": return String(localized: "Waiting for saved receipt")
-        default: return String(localized: "Transferring")
+        case "queued": return String(appLocalized: "Queued")
+        case "offered": return String(appLocalized: "Waiting for acceptance")
+        case "paused": return String(appLocalized: "Paused")
+        case "saved", "received": return record.outgoing ? String(appLocalized: "Saved on other device") : String(appLocalized: "Saved")
+        case "canceled": return String(appLocalized: "Canceled")
+        case "failed": return String(appLocalized: "Failed")
+        case "publishing": return String(appLocalized: "Could not save the received file.")
+        case "awaiting_saved": return String(appLocalized: "Waiting for saved receipt")
+        default: return String(appLocalized: "Transferring")
         }
     }
     var body: some View {
@@ -214,13 +256,22 @@ struct AttachmentBubble: View {
             if let image {
                 photoBubble(image)
             } else {
-                Label { Text(verbatim: record.info.name).lineLimit(2) } icon: { Image(systemName: isImage ? "photo" : "doc") }
+                Label {
+                    Text(verbatim: record.info.name).font(.headline).lineLimit(2)
+                } icon: {
+                    Image(systemName: isImage ? "photo" : "doc.fill").foregroundStyle(palette.ink)
+                        .frame(width: 36, height: 36).background(palette.fill, in: RoundedRectangle(cornerRadius: 10))
+                }
+                if complete && (record.info.mime.hasPrefix("audio/") || file.pathExtension.lowercased() == "m4a") {
+                    VoicePlayback(url: file)
+                }
                 ViewThatFits(in: .horizontal) {
                     HStack { Text(status); Text(size) }
                     VStack(alignment: .leading) { Text(status); Text(size) }
                 }.font(.caption).foregroundStyle(.secondary)
                 if !complete && !["canceled", "failed"].contains(record.state) {
                     ProgressView(value: Double(record.offset), total: Double(max(1, record.info.size)))
+                        .tint(palette.fill)
                     Text("\(ByteCountFormatter.string(fromByteCount: Int64(record.offset), countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: Int64(record.info.size), countStyle: .file))").font(.caption.monospacedDigit())
                 }
                 HStack {
@@ -231,11 +282,15 @@ struct AttachmentBubble: View {
                         #endif
                     } else if model.connectionState == .connected, model.activePeer?.id == record.peerID,
                               model.activePeer?.root == record.root {
-                        if record.state == "paused" { Button("Resume") { model.fileControl(record.id, resume: true) } }
-                        else if !["canceled", "failed"].contains(record.state) {
-                            Button("Pause") { model.fileControl(record.id) }.disabled(record.state == "offered")
+                        if record.state == "failed", record.outgoing {
+                            Button("Retry") { model.retryFiles([record]) }
                         }
-                        if !["canceled", "failed"].contains(record.state) { Button("Cancel", role: .destructive) { model.fileControl(record.id, cancel: true) } }
+                        if record.state == "publishing" { Button("Retry save") { model.fileControl(record, resume: true) } }
+                        else if record.state == "paused" { Button("Resume") { model.fileControl(record, resume: true) } }
+                        else if !["canceled", "failed"].contains(record.state) {
+                            Button("Pause") { model.fileControl(record) }.disabled(record.state == "offered")
+                        }
+                        if !["canceled", "failed"].contains(record.state) { Button("Cancel", role: .destructive) { model.fileControl(record, cancel: true) } }
                     }
                     Menu {
                         Button("Transfer details", systemImage: "info.circle") { details = true }
@@ -246,7 +301,14 @@ struct AttachmentBubble: View {
         }
         .padding(image == nil ? 12 : 0)
         .background {
-            if image == nil { RoundedRectangle(cornerRadius: 12).fill(.quaternary) }
+            if image == nil {
+                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(palette.received)
+                    .overlay {
+                        if record.outgoing {
+                            RoundedRectangle(cornerRadius: 18).strokeBorder(palette.fill, lineWidth: 1.5)
+                        }
+                    }
+            }
         }
         .frame(maxWidth: 420, alignment: record.outgoing ? .trailing : .leading)
         .onChange(of: visibleToRead, initial: true) { _, visible in visibilityChanged(visible) }
@@ -261,6 +323,22 @@ struct AttachmentBubble: View {
                     LabeledContent("File") { Text(verbatim: record.info.name) }
                     LabeledContent("Status", value: status)
                     LabeledContent("Size", value: size)
+                    LabeledContent("MIME", value: record.info.mime)
+                    LabeledContent("ID", value: record.id).textSelection(.enabled)
+                    LabeledContent("Progress") {
+                        Text(verbatim: "\(record.offset) / \(record.info.size) B")
+                    }
+                    ProgressView(value: Double(record.offset), total: Double(max(1, record.info.size)))
+                    if record.digest.count == 32 {
+                        LabeledContent("SHA-256", value: record.digest.map { String(format: "%02x", $0) }.joined())
+                            .textSelection(.enabled)
+                    }
+                    if complete && !record.outgoing && isImage { savePhotoButton }
+                    if let rate = model.transferRates[record.key], rate > 0 {
+                        LabeledContent("Speed", value: ByteCountFormatter.string(fromByteCount: Int64(rate), countStyle: .file) + "/s")
+                        LabeledContent("Remaining", value: Duration.seconds(Double(record.info.size - record.offset) / rate).formatted(.time(pattern: .hourMinuteSecond)))
+                    }
+                    Text(time, format: .dateTime)
                     LocalPathLabel(path: model.path(for: record))
                 }
                 .navigationTitle("Transfer details")
@@ -272,15 +350,19 @@ struct AttachmentBubble: View {
             guard complete, isImage else { return }
             let sourceURL = file
             model.accessFile(sourceURL)
-            let thumbnail = await Task.detached(priority: .utility) {
-                localImageThumbnail(at: sourceURL, maximumPixelSize: 1024)
-            }.value
+            let thumbnail = await MobileImages.shared.thumbnail(at: sourceURL, attachment: record.key)
             if !Task.isCancelled, let thumbnail {
                 previewWillAppear()
                 image = thumbnail
             }
         }
     }
+    private var savePhotoButton: some View {
+        Button("Save to Photos", systemImage: "square.and.arrow.down") {
+            Task { await model.savePhoto(record) }
+        }.disabled(model.savedPhotos.contains(record.key))
+    }
+
     private func photoBubble(_ image: CGImage) -> some View {
         Button { model.accessFile(file); preview = file } label: {
             Image(decorative: image, scale: 1).resizable().scaledToFit()
@@ -310,6 +392,7 @@ struct AttachmentBubble: View {
             return !record.outgoing && ReadVisibility.visible(top: Double(frame.minY), height: Double(frame.height), viewportHeight: Double(height))
         } action: { photoVisible = $0 }
         .contextMenu {
+            if !record.outgoing { savePhotoButton }
             Button("Open", systemImage: "photo") { model.accessFile(file); preview = file }
             ShareLink(item: file) { Label("Share", systemImage: "square.and.arrow.up") }
             Button("Transfer details", systemImage: "info.circle") { details = true }
@@ -323,9 +406,20 @@ struct ReceiveFolderSettings: View {
     @State private var selecting = false
     var body: some View {
         Section("Files") {
-            Button("Choose receive folder", systemImage: "folder") { selecting = true }
-                .disabled(model.busy)
+            Toggle(isOn: Binding(get: { model.autoSavePhotos }, set: { value in
+                Task { await model.enablePhotoSaving(value) }
+            })) {
+                Label("Automatically save received photos", systemImage: "photo.badge.arrow.down")
+            }.disabled(model.photoPermissionPending)
+            Button { selecting = true } label: {
+                Label { Text("Choose receive folder") } icon: { SettingGlyph(symbol: "folder") }
+            }.disabled(model.busy)
             Text(model.receiveFolderName).font(.caption).foregroundStyle(.secondary)
+            if model.folderUnavailable {
+                Button("Retry", systemImage: "arrow.clockwise") { model.retryFolder() }
+                Button("Use app storage", systemImage: "internaldrive") { model.retryFolder(reset: true) }
+                    .disabled(model.busy)
+            }
         }
         .fileImporter(isPresented: $selecting, allowedContentTypes: [.folder]) { result in
             switch result {

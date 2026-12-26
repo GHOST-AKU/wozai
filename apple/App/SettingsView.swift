@@ -1,44 +1,13 @@
 import SwiftUI
 import WozaiCore
-#if os(iOS)
 import ImageIO
 import PhotosUI
-import UIKit
 import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#else
+import AppKit
 #endif
-
-enum AppAccent: String, CaseIterable, Identifiable {
-    case system, purple, blue, teal, orange
-    var id: Self { self }
-    var title: LocalizedStringKey {
-        switch self {
-        case .system: return "System accent"
-        case .purple: return "Purple"
-        case .blue: return "Blue"
-        case .teal: return "Teal"
-        case .orange: return "Orange"
-        }
-    }
-    // Preset tint roles match Android Next.
-    func color(_ scheme: ColorScheme) -> Color {
-        let rgb: UInt32
-        switch self {
-        case .system:
-            #if os(iOS)
-            // Resolve the app's default accent independently of the active preset's tint.
-            return Color("AccentColor")
-            #else
-            return .accentColor
-            #endif
-        case .purple: rgb = scheme == .dark ? 0xD8BFFF : 0x624398
-        case .blue: rgb = scheme == .dark ? 0xAAC9FF : 0x185BAA
-        case .teal: rgb = scheme == .dark ? 0x85D6C8 : 0x006B61
-        case .orange: rgb = scheme == .dark ? 0xFFB783 : 0x984500
-        }
-        return Color(red: Double((rgb >> 16) & 255) / 255, green: Double((rgb >> 8) & 255) / 255,
-                     blue: Double(rgb & 255) / 255)
-    }
-}
 
 private struct WozaiAccentKey: EnvironmentKey { static let defaultValue = Color.accentColor }
 extension EnvironmentValues {
@@ -51,22 +20,32 @@ extension EnvironmentValues {
 @MainActor
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    #if os(macOS)
-    @Environment(\.colorScheme) private var colorScheme
-    #endif
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("accent") private var accent = AppAccent.purple
+    @AppStorage("lastManualAccent") private var lastManual = AppAccent.purple
+    private var systemAccent: Binding<Bool> {
+        Binding(get: { accent == .system }, set: { useSystem in
+            if useSystem {
+                if accent != .system { lastManual = accent }
+                accent = .system
+            } else {
+                accent = lastManual
+            }
+        })
+    }
     @State private var name = ""
+    @AppStorage("appLanguage") private var language = ""
 
     var body: some View {
         Form {
             Section("This device") {
-                #if os(iOS)
                 ProfileAvatarRow()
-                #endif
+                Toggle(isOn: Binding(get: { model.shareAvatar }, set: { model.setAvatarSharing($0) })) {
+                    SettingsLabel("Share avatar with connected devices", systemImage: "person.crop.circle.badge.checkmark")
+                }
                 HStack(spacing: 12) {
                     #if os(iOS)
-                    Image(systemName: "person.text.rectangle").foregroundStyle(.secondary).accessibilityHidden(true)
+                    SettingGlyph(symbol: "person.text.rectangle")
                     #endif
                     TextField("Device name", text: $name).disabled(model.busy)
                 }
@@ -76,6 +55,14 @@ struct SettingsView: View {
                 if model.busy { Text("Disconnect before changing the device name.").font(.caption).foregroundStyle(.secondary) }
             }
             Section("Appearance") {
+                Picker(selection: $language) {
+                    Text("System").tag("")
+                    Text(verbatim: "简体中文").tag("zh-Hans")
+                    Text(verbatim: "繁體中文").tag("zh-Hant")
+                    Text(verbatim: "English").tag("en")
+                    Text(verbatim: "日本語").tag("ja")
+                    Text(verbatim: "한국어").tag("ko")
+                } label: { SettingsLabel("Language", systemImage: "globe") }
                 Picker(selection: $appearance) {
                     Text("System").tag("system")
                     Text("Light").tag("light")
@@ -83,17 +70,11 @@ struct SettingsView: View {
                 } label: {
                     SettingsLabel("Theme", systemImage: "circle.lefthalf.filled")
                 }
-                #if os(iOS)
-                AccentColorSetting(selection: $accent)
-                #else
-                Picker("Accent color", selection: $accent) {
-                    ForEach(AppAccent.allCases) { swatch in
-                        Label { Text(swatch.title) } icon: {
-                            Image(systemName: "circle.fill").foregroundStyle(swatch.color(colorScheme))
-                        }.tag(swatch)
-                    }
+                Toggle(isOn: systemAccent) {
+                    SettingsLabel("System accent", systemImage: "circle.hexagongrid.fill")
                 }
-                #endif
+                AccentColorSetting(selection: $accent).disabled(accent == .system)
+                AppIconSetting(accent: accent)
             }
             #if os(iOS)
             Section {
@@ -101,8 +82,15 @@ struct SettingsView: View {
                     SettingsLabel("Message notifications", systemImage: "bell")
                 }
             }
+            #else
+            Section {
+                Button { Task { await MacAppDelegate.enable(settings: true) } } label: {
+                    SettingsLabel("Message notifications", systemImage: "bell")
+                }
+            }
             #endif
             ReceiveFolderSettings()
+            TrustedDevices()
             Section {
                 Toggle(isOn: Binding(get: { model.readReceiptsEnabled }, set: { value in
                     Task { await model.setReadReceiptsEnabled(value) }
@@ -163,7 +151,13 @@ struct SettingsView: View {
                         }
                         ShareLink(item: model.networkDiagnostics) { Label("Share connection diagnostics", systemImage: "square.and.arrow.up") }
                     }.navigationTitle("About")
-                } label: { Label("About", systemImage: "info.circle") }
+                } label: {
+                    #if os(iOS)
+                    SettingsLabel("About", systemImage: "info.circle")
+                    #else
+                    Label("About", systemImage: "info.circle")
+                    #endif
+                }
                 .accessibilityIdentifier("settingsAbout")
             }
         }
@@ -189,63 +183,7 @@ private struct SettingsLabel: View {
     }
 
     var body: some View {
-        #if os(iOS)
-        Label(title, systemImage: systemImage)
-        #else
-        Text(title)
-        #endif
-    }
-}
-
-#if os(iOS)
-private struct AccentColorSetting: View {
-    @Binding var selection: AppAccent
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.wozaiAccent) private var accent
-
-    var body: some View {
-        NavigationLink {
-            List(AppAccent.allCases) { swatch in
-                Button { selection = swatch } label: {
-                    HStack(spacing: 12) {
-                        colorPreview(swatch)
-                        Text(swatch.title)
-                        Spacer()
-                        if selection == swatch {
-                            Image(systemName: "checkmark")
-                                .fontWeight(.semibold)
-                                .foregroundStyle(accent)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .frame(minHeight: 36)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selection == swatch ? .isSelected : [])
-            }
-            .listStyle(.insetGrouped)
-            .modifier(PrivateRequestInset())
-            .navigationTitle("Accent color")
-            .navigationBarTitleDisplayMode(.inline)
-        } label: {
-            LabeledContent {
-                HStack(spacing: 6) {
-                    colorPreview(selection)
-                    Text(selection.title)
-                }
-            } label: {
-                Label("Accent color", systemImage: "paintpalette")
-            }
-        }
-    }
-
-    private func colorPreview(_ swatch: AppAccent) -> some View {
-        Circle()
-            .fill(swatch.color(colorScheme))
-            .frame(width: 18, height: 18)
-            .overlay { Circle().strokeBorder(.primary.opacity(0.12)) }
-            .accessibilityHidden(true)
+        Label { Text(title) } icon: { SettingGlyph(symbol: systemImage) }
     }
 }
 
@@ -253,30 +191,46 @@ private struct AccentColorSetting: View {
 private struct ProfileAvatarRow: View {
     @Environment(AppModel.self) private var model
     @State private var selection: PhotosPickerItem?
+    @Environment(\.palette) private var palette
+    @State private var editing: MobileProfileAvatar?
+    #if os(macOS)
+    @State private var importingAvatar = false
+    #endif
     @State private var failed = false
 
     var body: some View {
         PhotosPicker(selection: $selection, matching: .images) {
             HStack(spacing: 12) {
                 Group {
-                    if let data = model.profileAvatar, let image = UIImage(data: data) {
-                        Image(uiImage: image).resizable().scaledToFill()
+                    if let data = model.profileAvatar,
+                       let source = CGImageSourceCreateWithData(data as CFData, nil),
+                       let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                        Image(decorative: image, scale: 1).resizable().scaledToFill()
                     } else {
-                        Image(systemName: "person.crop.circle.fill").resizable().scaledToFit()
-                            .symbolRenderingMode(.hierarchical)
+                        Circle().fill(palette.fill.gradient)
+                            .overlay { Image(systemName: "person.fill").font(.title).foregroundStyle(palette.ink) }
                     }
                 }
-                .frame(width: 44, height: 44)
+                .frame(width: 60, height: 60)
                 .clipShape(Circle())
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "camera.fill").font(.caption2.bold()).foregroundStyle(palette.ink)
+                        .frame(width: 23, height: 23).background(palette.fill, in: Circle())
+                        .overlay { Circle().stroke(MobilePalette.card, lineWidth: 2) }
+                }
                 .accessibilityHidden(true)
                 VStack(alignment: .leading) {
-                    Text("Change avatar")
-                    Text("Saved on this device").font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: model.nickname).font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                    Text("Change avatar").font(.subheadline)
+                    if !model.shareAvatar { Text("Saved on this device").font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer()
                 if model.savingProfileAvatar { ProgressView().controlSize(.small) }
             }
         }
+        #if os(macOS)
+        .buttonStyle(.plain)
+        #endif
         .disabled(model.savingProfileAvatar)
         .onChange(of: selection) { _, item in
             guard let item, !model.savingProfileAvatar else { return }
@@ -288,19 +242,48 @@ private struct ProfileAvatarRow: View {
                     guard let photo = try await item.loadTransferable(type: MobileProfileAvatar.self) else {
                         throw CocoaError(.fileReadCorruptFile)
                     }
-                    try MobileProfileAvatar.save(photo.data)
-                    model.profileAvatar = photo.data
+                    editing = photo
                 } catch { failed = true }
             }
+        }
+        .sheet(item: $editing) { photo in
+            AvatarEditor(source: photo.image) { data in
+                try ProfileAvatarStorage.save(data)
+                model.updateAvatar(data)
+            }
+            #if os(iOS)
+            .presentationDetents([.large])
+            #else
+            .frame(width: 460, height: 540)
+            #endif
         }
         .alert("Could not update the avatar.", isPresented: $failed) {
             Button("OK", role: .cancel) {}
         }
+        #if os(macOS)
+        Button("Choose image from Finder…", systemImage: "folder.badge.plus") { importingAvatar = true }
+            .disabled(model.savingProfileAvatar)
+            .fileImporter(isPresented: $importingAvatar, allowedContentTypes: [.image]) { result in
+                guard !model.savingProfileAvatar else { return }
+                guard case let .success(url) = result else { failed = true; return }
+                model.savingProfileAvatar = true
+                Task {
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if access { url.stopAccessingSecurityScopedResource() }
+                        model.savingProfileAvatar = false
+                    }
+                    if let image = await MobileImages.shared.avatar(at: url) {
+                        editing = MobileProfileAvatar(image: image)
+                    } else { failed = true }
+                }
+            }
+        #endif
         if model.profileAvatar != nil {
             Button("Use default avatar", systemImage: "person.crop.circle") {
                 do {
-                    try MobileProfileAvatar.remove()
-                    model.profileAvatar = nil
+                    try ProfileAvatarStorage.remove()
+                    model.updateAvatar(nil)
                 } catch { failed = true }
             }
             .disabled(model.savingProfileAvatar)
@@ -308,49 +291,22 @@ private struct ProfileAvatarRow: View {
     }
 }
 
-struct MobileProfileAvatar: Transferable {
-    let data: Data
+struct MobileProfileAvatar: Identifiable, Transferable {
+    let id = UUID()
+    let image: CGImage
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .image) { imported in
-            guard let image = localImageThumbnail(at: imported.file, maximumPixelSize: 512) else {
+            let url = imported.file
+            guard let image = await MobileImages.shared.avatar(at: url) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            let side = min(image.width, image.height)
-            let crop = CGRect(x: (image.width - side) / 2, y: (image.height - side) / 2, width: side, height: side)
-            let data = NSMutableData()
-            guard let square = image.cropping(to: crop),
-                  let output = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
-                throw CocoaError(.fileWriteUnknown)
-            }
-            CGImageDestinationAddImage(output, square, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
-            guard CGImageDestinationFinalize(output) else { throw CocoaError(.fileWriteUnknown) }
-            return MobileProfileAvatar(data: data as Data)
+            return MobileProfileAvatar(image: image)
         }
-    }
-
-    private static func file(createDirectory: Bool = false) throws -> URL {
-        let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                     appropriateFor: nil, create: createDirectory)
-            .appendingPathComponent("NearbyIM", isDirectory: true)
-        if createDirectory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
-        return directory.appendingPathComponent("profile-avatar.jpg")
-    }
-
-    static func load() -> Data? {
-        guard let url = try? file(), let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              size > 0, size <= 1_048_576 else { return nil }
-        return try? Data(contentsOf: url)
-    }
-
-    static func save(_ data: Data) throws { try data.write(to: file(createDirectory: true), options: .atomic) }
-
-    static func remove() throws {
-        do { try FileManager.default.removeItem(at: file()) }
-        catch let error as CocoaError where error.code == .fileNoSuchFile {}
     }
 }
 
+#if os(iOS)
 private struct SettingsScrollEdge: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {

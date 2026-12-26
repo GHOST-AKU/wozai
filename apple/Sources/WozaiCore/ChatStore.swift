@@ -16,6 +16,9 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public let status: MessageStatus
     public let cursor: MessageCursor
     public var replyRow = ""
+    public var edited = false
+    public var recalled = false
+    public var queued = false
     public var mine = ""
     public var theirs = ""
     public var rowID: String { (outgoing ? "out-" : "in-") + id }
@@ -40,7 +43,17 @@ public struct Conversation: Identifiable, Equatable, Sendable {
 }
 
 /// SQLite FULL commits precede incoming ACKs; no full-history snapshots are rewritten.
+public struct HistoryMatch: Identifiable, Sendable {
+    public let id: Int64
+    public let peerID: String
+    public let row: String
+    public let snippet: String
+}
+
 public actor ChatStore {
+    private var livePeers = Set<String>()
+    func claim(_ id: String) -> Bool { livePeers.count < 4 && livePeers.insert(id).inserted }
+    func release(_ id: String) { livePeers.remove(id) }
     private let database: SQLiteDatabase
     public nonisolated let directory: URL
 
@@ -65,13 +78,14 @@ public actor ChatStore {
         try database.run("CREATE INDEX IF NOT EXISTS message_receipt_order ON messages(peer)")
         try database.run("DROP INDEX IF EXISTS message_order")
         let columns = try database.rows("PRAGMA table_info(messages)").map { $0["name"]?.text }
-        for name in ["replyRow", "mine", "theirs", "reactionID", "reactionRoot"] where !columns.contains(name) {
+        for name in ["replyRow", "mine", "theirs", "reactionID", "reactionRoot", "queuedID", "queuedRoot"] where !columns.contains(name) {
             try database.run("ALTER TABLE messages ADD COLUMN \(name) TEXT NOT NULL DEFAULT ''")
         }
-        for name in ["myRevision", "theirRevision"] where !columns.contains(name) {
+        for name in ["myRevision", "theirRevision", "revision", "recalled"] where !columns.contains(name) {
             try database.run("ALTER TABLE messages ADD COLUMN \(name) INTEGER NOT NULL DEFAULT 0")
         }
         try database.run("CREATE INDEX IF NOT EXISTS reaction_queue ON messages(peer,reactionID) WHERE reactionID<>''")
+        try database.run("CREATE TABLE IF NOT EXISTS hidden_files (key TEXT PRIMARY KEY)")
         try database.run("CREATE TABLE IF NOT EXISTS local_reads (peer TEXT NOT NULL,id TEXT NOT NULL,state TEXT NOT NULL,PRIMARY KEY(peer,id))")
         try database.run("CREATE TABLE IF NOT EXISTS photo_receipts (peer TEXT NOT NULL,root BLOB NOT NULL,id TEXT NOT NULL,outgoing INTEGER NOT NULL,read INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(peer,root,id,outgoing))")
         try database.run("CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
@@ -99,6 +113,7 @@ public actor ChatStore {
     }
 
     public func forget(peerID: String) throws {
+        try database.run("UPDATE messages SET queuedID='',queuedRoot='',reactionID='',reactionRoot='' WHERE peer=?", [.text(peerID)])
         try database.run("UPDATE contacts SET trusted=0,verified=0 WHERE id=?", [.text(peerID)])
     }
 
@@ -134,15 +149,57 @@ public actor ChatStore {
         return true
     }
 
-    public func saveOutgoing(peerID: String, frame: NIMFrame, replyRow: String = "") throws {
+    public func saveOutgoing(peerID: String, frame: NIMFrame, replyRow: String = "", root: Data? = nil) throws {
         _ = try frame.encoded(textLimit: TextLimits.extended)
-        try insert(peerID: peerID, frame: frame, replyRow: replyRow, outgoing: true, status: .pending)
+        try insert(peerID: peerID, frame: frame, replyRow: replyRow, outgoing: true, status: .pending, root: root)
     }
 
-    private func insert(peerID: String, frame: NIMFrame, replyRow: String, outgoing: Bool, status: MessageStatus) throws {
-        try database.run("INSERT INTO messages(peer,id,outgoing,body,time,status,replyRow) VALUES(?,?,?,?,?,?,?)",
-                         [.text(peerID), .text(frame.id), .integer(outgoing ? 1 : 0), .text(frame.body), .integer(Int64(frame.timestamp)), .text(status.rawValue), .text(replyRow)])
+    private func insert(peerID: String, frame: NIMFrame, replyRow: String, outgoing: Bool, status: MessageStatus, root: Data? = nil) throws {
+        try database.run("INSERT INTO messages(peer,id,outgoing,body,time,status,replyRow,queuedID,queuedRoot) VALUES(?,?,?,?,?,?,?,?,?)",
+                         [.text(peerID), .text(frame.id), .integer(outgoing ? 1 : 0), .text(frame.body), .integer(Int64(frame.timestamp)),  .text(status.rawValue), .text(replyRow),
+                          .text(root == nil ? "" : frame.id), .text(root?.base64EncodedString() ?? "")])
         try database.run("UPDATE contacts SET activity=? WHERE id=?", [.integer(Int64(Date().timeIntervalSince1970 * 1000)), .text(peerID)])
+    }
+
+    public func queueOffline(_ contact: Conversation, body: String, replyRow: String) throws {
+        guard try trustedRoot(peerID: contact.id) == contact.root, TextLimits.canSend(body, limit: TextLimits.legacy)
+        else { throw WozaiError.identityChanged }
+        let frame = NIMFrame(type: .text, id: UUID().uuidString.lowercased(), body: body,
+                             timestamp: UInt64(Date().timeIntervalSince1970 * 1000))
+        try saveOutgoing(peerID: contact.id, frame: frame, replyRow: replyRow, root: contact.root)
+    }
+
+    func mutate(_ frame: NIMFrame, peer: VerifiedPeer, outgoing: Bool) throws {
+        let target = String(decoding: frame.body.utf8.prefix(36), as: UTF8.self)
+        let body = String(decoding: frame.body.utf8.dropFirst(36), as: UTF8.self)
+        let recall = frame.type == .recall
+        let clear = recall ? ",mine='',theirs='',replyRow='',reactionID='',reactionRoot=''" : ""
+        let condition = outgoing ? " AND status IN ('delivered','read') AND queuedID=''" : ""
+        try database.run("UPDATE messages SET body=?,revision=?,recalled=?,queuedID=?,queuedRoot=?" + clear +
+            " WHERE peer=? AND id=? AND outgoing=? AND deleted=0 AND recalled=0 AND revision<?" + condition,
+            [.text(body), .integer(Int64(frame.timestamp)), .integer(recall ? 1 : 0), .text(outgoing ? frame.id : ""),
+             .text(outgoing ? peer.root.base64EncodedString() : ""), .text(peer.id), .text(target),
+             .integer(outgoing ? 1 : 0), .integer(Int64(frame.timestamp))])
+        if outgoing, try database.rows("SELECT changes() AS n").first?["n"]?.integer != 1 { throw WozaiError.busy }
+    }
+
+    func nextQueued(_ peer: VerifiedPeer, events: Bool, mutations: Bool, limit: Int) throws -> NIMFrame? {
+        let sql = "SELECT * FROM messages WHERE peer=? AND queuedRoot=? AND outgoing=1 AND deleted=0 AND queuedID<>'' AND length(CAST(body AS BLOB))<=?" +
+            (mutations ? "" : " AND revision=0") + " ORDER BY rowid LIMIT 1"
+        guard let row = try database.rows(sql, [.text(peer.id),.text(peer.root.base64EncodedString()),.integer(Int64(limit))]).first else { return nil }
+        let id = row["queuedID"]!.text, body = row["body"]!.text, reply = row["replyRow"]!.text
+        let revision = row["revision"]!.integer
+        if revision > 0 {
+            return NIMFrame(type: row["recalled"]!.integer == 1 ? .recall : .edit, id: id,
+                body: row["id"]!.text + body, timestamp: UInt64(revision))
+        }
+        let own = reply.hasPrefix("out-")
+        let prefix = events && !reply.isEmpty ? (own ? "s" : "p") + String(reply.dropFirst(own ? 4 : 3)) : ""
+        return NIMFrame(type: prefix.isEmpty ? .text : .reply, id: id, body: prefix + body, timestamp: UInt64(row["time"]!.integer))
+    }
+
+    func acknowledgeQueued(peerID: String, id: String) throws {
+        try database.run("UPDATE messages SET queuedID='',queuedRoot='',status=CASE WHEN status='read' THEN status ELSE 'delivered' END WHERE peer=? AND queuedID=? AND outgoing=1", [.text(peerID),.text(id)])
     }
 
     public func anchor(peerID: String, row: String) throws -> MessageCursor? {
@@ -154,13 +211,13 @@ public actor ChatStore {
     func receiveReaction(peerID: String, frame: NIMFrame) throws {
         guard frame.type == .reaction, let target = frame.reference else { throw WozaiError.protocolViolation }
         let version = SQLValue.integer(Int64(frame.timestamp))
-        try database.run("UPDATE messages SET theirs=?,theirRevision=? WHERE peer=? AND id=? AND outgoing=? AND deleted=0 AND theirRevision<?",
+        try database.run("UPDATE messages SET theirs=?,theirRevision=? WHERE peer=? AND id=? AND outgoing=? AND deleted=0 AND recalled=0 AND theirRevision<?",
                          [.text(target.value), version, .text(peerID), .text(target.id), .integer(target.senderOwns ? 0 : 1), version])
     }
 
     func toggle(_ message: ChatMessage, emoji: String, root: Data) throws -> NIMFrame {
         let key: [SQLValue] = [.text(message.peerID), .text(message.id), .integer(message.outgoing ? 1 : 0), .integer(message.cursor.sequence)]
-        let whereTarget = " WHERE peer=? AND id=? AND outgoing=? AND rowid=? AND deleted=0"
+        let whereTarget = " WHERE peer=? AND id=? AND outgoing=? AND rowid=? AND deleted=0 AND recalled=0"
         guard NIMFrame.reactions.contains(emoji),
               let row = try database.rows("SELECT mine,myRevision FROM messages" + whereTarget, key).first,
               row["myRevision"]!.integer < Int64.max else { throw WozaiError.invalidText }
@@ -184,12 +241,45 @@ public actor ChatStore {
         try database.run("UPDATE messages SET reactionID='',reactionRoot='' WHERE peer=? AND reactionID=? AND reactionID<>''", [.text(peerID), .text(id)])
     }
 
+    public func search(_ query: String, peerID: String?, before: Int64 = .max) throws -> [HistoryMatch] {
+        guard !query.isEmpty else { return [] }
+        let scope = peerID == nil ? "" : " AND peer=?"
+        var values: [SQLValue] = [.text(query), .integer(before)]
+        if let peerID { values.append(.text(peerID)) }
+        return try database.rows("""
+            SELECT rowid AS seq,peer,id,outgoing,substr(body,max(1,instr(lower(body),lower(?))-35),150) AS snippet
+            FROM messages WHERE deleted=0 AND recalled=0 AND rowid<? \(scope)
+            AND instr(lower(body),lower(?))>0 ORDER BY rowid DESC LIMIT 50
+            """, values + [.text(query)]).map { row in
+            HistoryMatch(id: row["seq"]!.integer, peerID: row["peer"]!.text,
+                         row: (row["outgoing"]!.integer == 1 ? "out-" : "in-") + row["id"]!.text,
+                         snippet: row["snippet"]!.text)
+        }
+    }
+
+    public func clearHistory(peerID: String, files: [String]) throws {
+        try database.run("BEGIN IMMEDIATE")
+        do {
+            let peer = [SQLValue.text(peerID)]
+            try database.run("UPDATE messages SET body='',deleted=1,queuedID='',queuedRoot='',mine='',theirs='',replyRow='',reactionID='',reactionRoot='' WHERE peer=?", peer)
+            try database.run("DELETE FROM local_reads WHERE peer=?", peer)
+            try database.run("DELETE FROM drafts WHERE peer=?", peer)
+            try database.run("DELETE FROM photo_receipts WHERE peer=?", peer)
+            for key in files { try database.run("INSERT OR IGNORE INTO hidden_files(key) VALUES(?)", [.text(key)]) }
+            try database.run("COMMIT")
+        } catch { try? database.run("ROLLBACK"); throw error }
+    }
+
+    public func hiddenFiles() throws -> Set<String> {
+        Set(try database.rows("SELECT key FROM hidden_files").map { $0["key"]!.text })
+    }
+
     public func deleteText(_ message: ChatMessage) throws {
         let key: [SQLValue] = [.text(message.peerID), .text(message.id)]
         // Keep the row identity for pagination and suppress replay without keeping its text.
         try database.run("BEGIN IMMEDIATE")
         do {
-            try database.run("UPDATE messages SET body='',deleted=1,mine='',theirs='',replyRow='',reactionID='',reactionRoot='' WHERE peer=? AND id=? AND outgoing=? AND rowid=?",
+            try database.run("UPDATE messages SET body='',deleted=1,queuedID='',queuedRoot='',mine='',theirs='',replyRow='',reactionID='',reactionRoot='' WHERE peer=? AND id=? AND outgoing=? AND rowid=?",
                              key + [.integer(message.outgoing ? 1 : 0), .integer(message.cursor.sequence)])
             if !message.outgoing {
                 try database.run("DELETE FROM local_reads WHERE peer=? AND id=lower(?)", key)
@@ -275,6 +365,7 @@ public actor ChatStore {
             let timestamp = UInt64(row["time"]!.integer)
             return ChatMessage(id: row["id"]!.text, peerID: peerID, body: row["body"]!.text, timestamp: timestamp, outgoing: row["outgoing"]!.integer == 1, status: status,
                                cursor: MessageCursor(sequence: row["sequence"]!.integer), replyRow: row["replyRow"]!.text,
+                               edited: row["revision"]!.integer > 0, recalled: row["recalled"]!.integer == 1, queued: !row["queuedID"]!.text.isEmpty,
                                mine: row["mine"]!.text, theirs: row["theirs"]!.text)
         }
         return MessagePage(messages: messages, hasEarlier: rows.count > 200)

@@ -115,6 +115,8 @@ struct TextMessageMenu: ViewModifier {
     let forward: () -> Void
     let delete: () -> Void
     let select: () -> Void
+    var edit: (() -> Void)? = nil
+    var recall: (() -> Void)? = nil
 
     func body(content: Content) -> some View {
         let quote = QuotedText.preview(text)
@@ -134,6 +136,8 @@ struct TextMessageMenu: ViewModifier {
             if canReply, !quote.isEmpty {
                 Button("Reply", systemImage: "arrowshape.turn.up.left") { reply(quote) }
             }
+            if let edit { Button("Edit message", systemImage: "pencil", action: edit) }
+            if let recall { Button("Recall message", systemImage: "arrow.uturn.backward", action: recall) }
             Button("Forward", systemImage: "arrowshape.turn.up.right", action: forward)
             Button("Copy message", systemImage: "doc.on.doc") {
                 #if os(macOS)

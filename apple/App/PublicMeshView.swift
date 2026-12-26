@@ -17,6 +17,7 @@ private struct MeshReport: FileDocument {
 struct PublicMeshView: View {
     @Environment(PublicMeshModel.self) private var model
     @Environment(\.wozaiAccent) private var accent
+    @Environment(\.palette) private var palette
     #if os(macOS)
     @State private var consent = false
     #else
@@ -44,6 +45,7 @@ struct PublicMeshView: View {
             if model.failed || model.sendFailed || !model.coreAvailable ||
                model.radioCode == "ble_permission_denied" || model.radioCode == "ble_unavailable" {
                 HStack {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     Text(verbatim: model.status)
                     Spacer(minLength: 8)
                     if model.failed { Button("Try again") { model.resume() } }
@@ -51,11 +53,28 @@ struct PublicMeshView: View {
                 .font(.subheadline)
                 .frame(maxWidth: 760)
                 .padding(.horizontal, 16).padding(.vertical, 8)
+            } else {
+                HStack(spacing: 12) {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.headline).foregroundStyle(palette.ink)
+                        .frame(width: 38, height: 38).background(palette.fill, in: Circle())
+                        .accessibilityHidden(true)
+                    networkStatus.labelStyle(.titleOnly)
+                    Spacer(minLength: 0)
+                }
+                .padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                .frame(maxWidth: 760).padding(.horizontal, 16).padding(.vertical, 6)
             }
             #else
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { networkStatus; Spacer(minLength: 8); receptionButton }
-                VStack(alignment: .leading, spacing: 8) { networkStatus; receptionButton }
+            HStack(spacing: 12) {
+                Image(systemName: "dot.radiowaves.left.and.right").font(.headline)
+                    .foregroundStyle(palette.ink).frame(width: 32, height: 32)
+                    .background(palette.fill, in: RoundedRectangle(cornerRadius: 9))
+                    .accessibilityHidden(true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { networkStatus.labelStyle(.titleOnly); Spacer(minLength: 8); receptionButton }
+                    VStack(alignment: .leading, spacing: 8) { networkStatus.labelStyle(.titleOnly); receptionButton }
+                }
             }
             .frame(maxWidth: 760)
             .padding(.horizontal, 16).padding(.vertical, 8)
@@ -69,6 +88,7 @@ struct PublicMeshView: View {
                 timeline
             }
         }
+        .background(palette.paper)
         #if os(iOS)
         .modifier(MobileChatInput(draft: Binding(get: { model.draft }, set: { model.draft = $0 }), showsEmoji: $emoji) { composer })
         .onChange(of: composerFocused) { _, focused in
@@ -84,6 +104,8 @@ struct PublicMeshView: View {
         #else
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .navigationTitle("Nearby")
+        .onAppear { model.timelineVisible = true }
+        .onDisappear { model.timelineVisible = false }
         #endif
         .toolbar {
             if let onPrivate {
@@ -212,7 +234,15 @@ struct PublicMeshView: View {
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .frame(minHeight: 44)
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22))
+                    #if os(iOS)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(composerFocused ? palette.tint : Color(uiColor: .separator),
+                                          lineWidth: composerFocused ? 1.5 : 0.5)
+                    }
+                    #else
                     .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary) }
+                    #endif
                     #if os(iOS)
                     .focused($composerFocused)
                     .accessibilityHint(model.running ? Text("Composes a public message") : Text(verbatim: model.status))
@@ -220,8 +250,7 @@ struct PublicMeshView: View {
                     .accessibilityHint(model.running ? Text("Composes a public message") : Text("Start public reception before sending."))
                     #endif
                 Button { model.send(composed, clearingDraft: model.draft) } label: {
-                    Label("Send", systemImage: "arrow.up.circle.fill").labelStyle(.iconOnly).font(.system(size: 30))
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                    MobileSendSymbol(title: "Send")
                 }.buttonStyle(.borderless).disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.canSend(composed))
             }
         }
@@ -287,11 +316,10 @@ struct PublicMeshView: View {
                     { proxy.scrollTo(target, anchor: .center) }
                 })
                 Text(message.time, format: .dateTime.hour().minute())
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption2)
+                    .foregroundStyle(message.own ? palette.ink : Color.secondary)
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(message.own ? accent.opacity(0.14) : Color.secondary.opacity(0.10),
-                        in: RoundedRectangle(cornerRadius: 16))
+            .modifier(MessageSurface(outgoing: message.own))
             .modifier(TextMessageMenu(text: message.body, canReply: !model.isSending, canReact: model.running && !model.isSending,
                 reply: { quote in
                     replyID = message.id

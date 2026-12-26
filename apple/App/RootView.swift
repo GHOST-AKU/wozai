@@ -77,6 +77,7 @@ struct RootView: View {
         }) { prompt in
             VStack(alignment: .leading, spacing: 20) {
                 Label("Receive file?", systemImage: "doc.badge.arrow.down").font(.title2)
+                Text(verbatim: model.fileSender(prompt.id)).font(.subheadline)
                 Text(verbatim: prompt.info.name).textSelection(.enabled)
                 Text(ByteCountFormatter.string(fromByteCount: Int64(prompt.info.size), countStyle: .file)).foregroundStyle(.secondary)
                 HStack {
@@ -98,6 +99,9 @@ struct RootView: View {
             #if os(iOS)
             if phase == .background { mesh.suspend();Task { await model.suspend() } }
             if phase == .active { mesh.resume();model.resume() }
+            #else
+            model.windowActive = phase == .active
+            mesh.windowActive = phase == .active
             #endif
         }
     }
@@ -191,12 +195,14 @@ private enum ChatActivityGroup: CaseIterable {
 private struct ChatsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.palette) private var palette
     @SceneStorage("selectedConversation") private var selection = ""
     @SceneStorage("lastConversationOpening") private var lastOpening = ""
     @State private var visibility = NavigationSplitViewVisibility.all
     @State private var path: [String] = []
     @State private var pendingOpening: AppModel.ConversationOpening?
     @State private var search = ""
+    @State private var history = false
     let findNearby: () -> Void
 
     private var usesTabletLayout: Bool {
@@ -266,13 +272,16 @@ private struct ChatsView: View {
     private var conversationList: some View {
         let conversations = filteredConversations
         return List {
+            if !search.isEmpty {
+                Button("Search messages and files", systemImage: "text.magnifyingglass") { history = true }
+            }
             ForEach(ChatActivityGroup.allCases, id: \.self) { group in
                 let contacts = conversations.filter { group.contains($0.lastActivity) }
                 if !contacts.isEmpty {
                     Section(group.title) {
                         ForEach(contacts) { contact in
                             let selected = usesTabletLayout && selection == contact.id
-                            let connected = model.connectionState == .connected && model.activePeer?.id == contact.id
+                            let connected = model.connected(contact.id)
                             Button { openConversation(contact.id) } label: {
                                 ConversationLabel(contact: contact, connected: connected, selected: selected)
                             }
@@ -289,6 +298,8 @@ private struct ChatsView: View {
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(palette.paper)
         .overlay {
             if model.conversations.isEmpty {
                 ContentUnavailableView {
@@ -299,12 +310,13 @@ private struct ChatsView: View {
                     Button("Find nearby devices", systemImage: "antenna.radiowaves.left.and.right", action: findNearby)
                         .buttonStyle(.borderedProminent)
                 }
-            } else if conversations.isEmpty {
+            } else if conversations.isEmpty && search.isEmpty {
                 ContentUnavailableView.search(text: search)
             }
         }
         .modifier(PrivateRequestInset(enabled: !usesTabletLayout))
         .mobileRootTitle("NearbyIM")
+        .sheet(isPresented: $history) { HistorySearch(query: search) }
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: usesTabletLayout ? .always : .automatic),
                     prompt: "Search conversations")
         .toolbar {
@@ -340,6 +352,7 @@ struct ChatConnectionIndicator: View {
     @Environment(AppModel.self) private var model
     @Environment(PublicMeshModel.self) private var mesh
     @Environment(\.wozaiAccent) private var accent
+    @Environment(\.palette) private var palette
     let action: () -> Void
 
     var body: some View {
@@ -358,10 +371,10 @@ struct ChatConnectionIndicator: View {
                 if mesh.running {
                     Text(mesh.neighbors.count, format: .number)
                         .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 4)
-                        .frame(minWidth: 16, minHeight: 16)
-                        .background(.regularMaterial, in: Capsule())
+                        .foregroundStyle(palette.ink)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(palette.fill, in: Capsule())
                         .offset(x: 4, y: -2)
                 }
             }
@@ -387,19 +400,19 @@ struct ChatConnectionIndicator: View {
     private var status: String {
         let connection: String
         switch model.connectionState {
-        case .idle: connection = String(localized: "Not connected")
-        case .connecting: connection = String(localized: "Connecting…")
-        case .awaitingConsent: connection = String(localized: "Private chat request")
+        case .idle: connection = String(appLocalized: "Not connected")
+        case .connecting: connection = String(appLocalized: "Connecting…")
+        case .awaitingConsent: connection = String(appLocalized: "Private chat request")
         case .connected:
             let transport = model.connectionPath.kind == .bluetoothLE
-                ? String(localized: "Bluetooth LE") : String(localized: "Local network")
-            connection = "\(transport) · \(String(localized: "Connected"))"
+                ? String(appLocalized: "Bluetooth LE") : String(appLocalized: "Local network")
+            connection = "\(transport) · \(String(appLocalized: "Connected"))"
         }
         let reception: String
         if mesh.running {
-            reception = String(localized: "Direct connections: \(mesh.neighbors.count)")
+            reception = String(appLocalized: "Direct connections: \(mesh.neighbors.count)")
         } else if mesh.starting {
-            reception = String(localized: "Starting reception…")
+            reception = String(appLocalized: "Starting reception…")
         } else {
             reception = mesh.status
         }
@@ -412,6 +425,7 @@ struct ChatConnectionIndicator: View {
 @MainActor
 private struct MacNavigation: View {
     @Environment(AppModel.self) private var model
+    @State private var history = false
     @SceneStorage("sidebarSelection") private var selection = "nearby"
 
     var body: some View {
@@ -422,11 +436,13 @@ private struct MacNavigation: View {
                     Label("Nearby", systemImage: "antenna.radiowaves.left.and.right").tag("mesh")
                     Section("Chats") {
                         ForEach(model.conversations) { contact in
-                            ConversationLabel(contact: contact).tag("chat:" + contact.id)
+                            ConversationLabel(contact: contact, connected: model.connected(contact.id))
+                                .tag("chat:" + contact.id)
                                 .accessibilityIdentifier("conversation-" + contact.id)
                         }
                     }
                 }
+                .listStyle(.sidebar)
                 .navigationTitle("NearbyIM")
                 .modifier(AdjustableSidebar(key: "macColumnFraction", total: geometry.size.width, initial: 240, minimum: 180))
             } detail: {
@@ -438,11 +454,16 @@ private struct MacNavigation: View {
             .navigationSplitViewStyle(.balanced)
         }
         .frame(minWidth: 600, minHeight: 420)
+        .sheet(isPresented: $history) { HistorySearch() }
         .toolbar {
+            ToolbarItem {
+                Button("Search messages and files", systemImage: "magnifyingglass") { history = true }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+            }
             ToolbarItem { Button("New chat", systemImage: "square.and.pencil") { selection = "nearby" }.help("Find nearby devices") }
         }
-        .onChange(of: model.connectionState) { _, value in
-            if value == .connected, let id = model.activePeer?.id { selection = "chat:" + id }
+        .onChange(of: mesh.openFromNotification, initial: true) { _, request in
+            if request != nil { selection = "mesh"; mesh.openFromNotification = nil }
         }
         .onChange(of: model.openedConversation) { _, opening in
             if let opening { selection = "chat:" + opening.peerID }
@@ -462,23 +483,14 @@ struct ConversationLabel: View {
     var connected = false
     #if os(iOS)
     var selected = false
-    @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 40
+    @Environment(\.palette) private var palette
+    @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 48
     #endif
 
     var body: some View {
         #if os(iOS)
         HStack(spacing: 12) {
-            Image(systemName: "person.crop.circle.fill")
-                .font(.system(size: avatarSize))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(accent)
-                .frame(width: avatarSize, height: avatarSize)
-                .overlay(alignment: .bottomTrailing) {
-                    if connected {
-                        Circle().fill(.green).frame(width: 10, height: 10)
-                    }
-                }
-                .accessibilityHidden(true)
+            ContactPicture(contact: contact, size: avatarSize, connected: connected)
             VStack(alignment: .leading, spacing: 4) {
                 if typeSize.isAccessibilitySize {
                     name
@@ -497,7 +509,11 @@ struct ConversationLabel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(selected ? accent.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 16))
+        .background(selected ? palette.fill.opacity(0.17) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(alignment: .leading) {
+            if selected { Capsule().fill(accent).frame(width: 3, height: 28) }
+        }
         .overlay(alignment: .bottom) {
             if !selected {
                 Divider().padding(.leading, avatarSize + 24).padding(.trailing, 12)
@@ -540,8 +556,7 @@ struct ConversationLabel: View {
 
     #if os(macOS)
     private var avatar: some View {
-            Image(systemName: "person.crop.circle.fill").font(.system(size: 36))
-                .symbolRenderingMode(.hierarchical).foregroundStyle(accent).accessibilityHidden(true)
+        ContactPicture(contact: contact, size: 36, connected: connected)
     }
     private var summary: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -632,6 +647,7 @@ private struct FileRequestBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Label("Receive file?", systemImage: "doc.badge.arrow.down").font(.subheadline.weight(.semibold))
+            Text(verbatim: model.fileSender(prompt.id)).font(.caption)
             Text(verbatim: prompt.info.name).font(.headline).lineLimit(2)
             Text(ByteCountFormatter.string(fromByteCount: Int64(prompt.info.size), countStyle: .file))
                 .font(.caption).foregroundStyle(.secondary)

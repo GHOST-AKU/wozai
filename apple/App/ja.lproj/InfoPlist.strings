@@ -3,3 +3,6 @@
 "NSCameraUsageDescription" = "相手のデバイスの識別用 QR コードを読み取り、セーフティコード全体を比較します。カメラ画像はこのデバイス内でのみ処理されます。";
 
 "NSBluetoothAlwaysUsageDescription" = "NearbyIMは、暗号化した個別チャットと、有効にした場合に近くの端末が読める公開メッシュにBluetoothを使用します。";
+
+"NSMicrophoneUsageDescription" = "音声メッセージを録音して確認後に送信します。";
+"NSPhotoLibraryAddUsageDescription" = "受信した画像を写真ライブラリに保存します。";

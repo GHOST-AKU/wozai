@@ -26,7 +26,7 @@ struct NearbyIMApp: App {
                 .environment(mesh)
                 .preferredColorScheme(colorScheme)
                 .modifier(AccentTint(accent: accent))
-                .frame(minWidth: 420, idealWidth: 480)
+                .frame(minWidth: 460, idealWidth: 560, minHeight: 460, idealHeight: 620)
         }
         #endif
     }
@@ -35,7 +35,8 @@ struct NearbyIMApp: App {
         WindowGroup {
             RootView()
                 #if os(macOS)
-                .onAppear { appDelegate.model = model }
+                .onAppear { appDelegate.bind(model, mesh); DockIcon.restore() }
+                .task(id: model.initialized) { appDelegate.routePending() }
                 #else
                 .onAppear { notifications.bind(model: model, mesh: mesh) }
                 .task(id: model.initialized) { if model.initialized { await notifications.handlePending() } }
@@ -56,11 +57,16 @@ struct NearbyIMApp: App {
 }
 
 private struct AccentTint: ViewModifier {
+    @AppStorage("appLanguage") private var language = ""
     @Environment(\.colorScheme) private var scheme
     let accent: AppAccent
+    @AppStorage("vividAccent") private var vivid = false
 
     func body(content: Content) -> some View {
-        content.tint(accent.color(scheme)).environment(\.wozaiAccent, accent.color(scheme))
+        let palette = MobilePalette(accent, scheme: scheme, vivid: vivid)
+        content.tint(palette.tint).environment(\.wozaiAccent, palette.tint).environment(\.palette, palette)
+            .environment(\.locale, language.isEmpty ? Locale.autoupdatingCurrent : Locale(identifier: language))
+
     }
 }
 
