@@ -191,6 +191,7 @@ private enum ChatActivityGroup: CaseIterable {
 private struct ChatsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.palette) private var palette
     @SceneStorage("selectedConversation") private var selection = ""
     @SceneStorage("lastConversationOpening") private var lastOpening = ""
     @State private var visibility = NavigationSplitViewVisibility.all
@@ -289,6 +290,8 @@ private struct ChatsView: View {
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(palette.paper)
         .overlay {
             if model.conversations.isEmpty {
                 ContentUnavailableView {
@@ -340,6 +343,7 @@ struct ChatConnectionIndicator: View {
     @Environment(AppModel.self) private var model
     @Environment(PublicMeshModel.self) private var mesh
     @Environment(\.wozaiAccent) private var accent
+    @Environment(\.palette) private var palette
     let action: () -> Void
 
     var body: some View {
@@ -358,10 +362,10 @@ struct ChatConnectionIndicator: View {
                 if mesh.running {
                     Text(mesh.neighbors.count, format: .number)
                         .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 4)
-                        .frame(minWidth: 16, minHeight: 16)
-                        .background(.regularMaterial, in: Capsule())
+                        .foregroundStyle(palette.ink)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(palette.fill, in: Capsule())
                         .offset(x: 4, y: -2)
                 }
             }
@@ -462,23 +466,14 @@ struct ConversationLabel: View {
     var connected = false
     #if os(iOS)
     var selected = false
-    @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 40
+    @Environment(\.palette) private var palette
+    @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 48
     #endif
 
     var body: some View {
         #if os(iOS)
         HStack(spacing: 12) {
-            Image(systemName: "person.crop.circle.fill")
-                .font(.system(size: avatarSize))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(accent)
-                .frame(width: avatarSize, height: avatarSize)
-                .overlay(alignment: .bottomTrailing) {
-                    if connected {
-                        Circle().fill(.green).frame(width: 10, height: 10)
-                    }
-                }
-                .accessibilityHidden(true)
+            ContactMonogram(name: contact.nickname, size: avatarSize, connected: connected)
             VStack(alignment: .leading, spacing: 4) {
                 if typeSize.isAccessibilitySize {
                     name
@@ -497,7 +492,11 @@ struct ConversationLabel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(selected ? accent.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 16))
+        .background(selected ? palette.fill.opacity(0.17) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(alignment: .leading) {
+            if selected { Capsule().fill(accent).frame(width: 3, height: 28) }
+        }
         .overlay(alignment: .bottom) {
             if !selected {
                 Divider().padding(.leading, avatarSize + 24).padding(.trailing, 12)

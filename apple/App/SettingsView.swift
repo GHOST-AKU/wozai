@@ -7,6 +7,7 @@ import UIKit
 import UniformTypeIdentifiers
 #endif
 
+#if os(macOS)
 enum AppAccent: String, CaseIterable, Identifiable {
     case system, purple, blue, teal, orange
     var id: Self { self }
@@ -19,17 +20,10 @@ enum AppAccent: String, CaseIterable, Identifiable {
         case .orange: return "Orange"
         }
     }
-    // Preset tint roles match Android Next.
     func color(_ scheme: ColorScheme) -> Color {
         let rgb: UInt32
         switch self {
-        case .system:
-            #if os(iOS)
-            // Resolve the app's default accent independently of the active preset's tint.
-            return Color("AccentColor")
-            #else
-            return .accentColor
-            #endif
+        case .system: return .accentColor
         case .purple: rgb = scheme == .dark ? 0xD8BFFF : 0x624398
         case .blue: rgb = scheme == .dark ? 0xAAC9FF : 0x185BAA
         case .teal: rgb = scheme == .dark ? 0x85D6C8 : 0x006B61
@@ -39,6 +33,8 @@ enum AppAccent: String, CaseIterable, Identifiable {
                      blue: Double(rgb & 255) / 255)
     }
 }
+
+#endif
 
 private struct WozaiAccentKey: EnvironmentKey { static let defaultValue = Color.accentColor }
 extension EnvironmentValues {
@@ -56,6 +52,19 @@ struct SettingsView: View {
     #endif
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("accent") private var accent = AppAccent.purple
+    #if os(iOS)
+    @AppStorage("lastManualAccent") private var lastManual = AppAccent.purple
+    private var systemAccent: Binding<Bool> {
+        Binding(get: { accent == .system }, set: { useSystem in
+            if useSystem {
+                if accent != .system { lastManual = accent }
+                accent = .system
+            } else {
+                accent = lastManual
+            }
+        })
+    }
+    #endif
     @State private var name = ""
 
     var body: some View {
@@ -66,7 +75,7 @@ struct SettingsView: View {
                 #endif
                 HStack(spacing: 12) {
                     #if os(iOS)
-                    Image(systemName: "person.text.rectangle").foregroundStyle(.secondary).accessibilityHidden(true)
+                    SettingGlyph(symbol: "person.text.rectangle")
                     #endif
                     TextField("Device name", text: $name).disabled(model.busy)
                 }
@@ -84,7 +93,11 @@ struct SettingsView: View {
                     SettingsLabel("Theme", systemImage: "circle.lefthalf.filled")
                 }
                 #if os(iOS)
-                AccentColorSetting(selection: $accent)
+                Toggle(isOn: systemAccent) {
+                    SettingsLabel("System accent", systemImage: "circle.hexagongrid.fill")
+                }
+                AccentColorSetting(selection: $accent).disabled(accent == .system)
+                AppIconSetting(accent: accent)
                 #else
                 Picker("Accent color", selection: $accent) {
                     ForEach(AppAccent.allCases) { swatch in
@@ -163,7 +176,13 @@ struct SettingsView: View {
                         }
                         ShareLink(item: model.networkDiagnostics) { Label("Share connection diagnostics", systemImage: "square.and.arrow.up") }
                     }.navigationTitle("About")
-                } label: { Label("About", systemImage: "info.circle") }
+                } label: {
+                    #if os(iOS)
+                    SettingsLabel("About", systemImage: "info.circle")
+                    #else
+                    Label("About", systemImage: "info.circle")
+                    #endif
+                }
                 .accessibilityIdentifier("settingsAbout")
             }
         }
@@ -190,7 +209,7 @@ private struct SettingsLabel: View {
 
     var body: some View {
         #if os(iOS)
-        Label(title, systemImage: systemImage)
+        Label { Text(title) } icon: { SettingGlyph(symbol: systemImage) }
         #else
         Text(title)
         #endif
@@ -198,61 +217,11 @@ private struct SettingsLabel: View {
 }
 
 #if os(iOS)
-private struct AccentColorSetting: View {
-    @Binding var selection: AppAccent
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.wozaiAccent) private var accent
-
-    var body: some View {
-        NavigationLink {
-            List(AppAccent.allCases) { swatch in
-                Button { selection = swatch } label: {
-                    HStack(spacing: 12) {
-                        colorPreview(swatch)
-                        Text(swatch.title)
-                        Spacer()
-                        if selection == swatch {
-                            Image(systemName: "checkmark")
-                                .fontWeight(.semibold)
-                                .foregroundStyle(accent)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .frame(minHeight: 36)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selection == swatch ? .isSelected : [])
-            }
-            .listStyle(.insetGrouped)
-            .modifier(PrivateRequestInset())
-            .navigationTitle("Accent color")
-            .navigationBarTitleDisplayMode(.inline)
-        } label: {
-            LabeledContent {
-                HStack(spacing: 6) {
-                    colorPreview(selection)
-                    Text(selection.title)
-                }
-            } label: {
-                Label("Accent color", systemImage: "paintpalette")
-            }
-        }
-    }
-
-    private func colorPreview(_ swatch: AppAccent) -> some View {
-        Circle()
-            .fill(swatch.color(colorScheme))
-            .frame(width: 18, height: 18)
-            .overlay { Circle().strokeBorder(.primary.opacity(0.12)) }
-            .accessibilityHidden(true)
-    }
-}
-
 @MainActor
 private struct ProfileAvatarRow: View {
     @Environment(AppModel.self) private var model
     @State private var selection: PhotosPickerItem?
+    @Environment(\.palette) private var palette
     @State private var editing: MobileProfileAvatar?
     @State private var failed = false
 
@@ -263,15 +232,21 @@ private struct ProfileAvatarRow: View {
                     if let data = model.profileAvatar, let image = UIImage(data: data) {
                         Image(uiImage: image).resizable().scaledToFill()
                     } else {
-                        Image(systemName: "person.crop.circle.fill").resizable().scaledToFit()
-                            .symbolRenderingMode(.hierarchical)
+                        Circle().fill(palette.fill.gradient)
+                            .overlay { Image(systemName: "person.fill").font(.title).foregroundStyle(palette.ink) }
                     }
                 }
-                .frame(width: 44, height: 44)
+                .frame(width: 60, height: 60)
                 .clipShape(Circle())
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "camera.fill").font(.caption2.bold()).foregroundStyle(palette.ink)
+                        .frame(width: 23, height: 23).background(palette.fill, in: Circle())
+                        .overlay { Circle().stroke(Color(uiColor: .secondarySystemGroupedBackground), lineWidth: 2) }
+                }
                 .accessibilityHidden(true)
                 VStack(alignment: .leading) {
-                    Text("Change avatar")
+                    Text(verbatim: model.nickname).font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                    Text("Change avatar").font(.subheadline)
                     Text("Saved on this device").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()

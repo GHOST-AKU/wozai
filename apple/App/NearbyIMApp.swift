@@ -58,9 +58,17 @@ struct NearbyIMApp: App {
 private struct AccentTint: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     let accent: AppAccent
+    #if os(iOS)
+    @AppStorage("vividAccent") private var vivid = false
+    #endif
 
     func body(content: Content) -> some View {
+        #if os(iOS)
+        let palette = MobilePalette(accent, scheme: scheme, vivid: vivid)
+        content.tint(palette.tint).environment(\.wozaiAccent, palette.tint).environment(\.palette, palette)
+        #else
         content.tint(accent.color(scheme)).environment(\.wozaiAccent, accent.color(scheme))
+        #endif
     }
 }
 

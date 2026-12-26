@@ -188,6 +188,9 @@ struct AttachmentBubble: View {
     @State private var photoVisible = false
     @State private var photoRead = false
     @Environment(\.wozaiAccent) private var accent
+    #if os(iOS)
+    @Environment(\.palette) private var palette
+    #endif
     @State private var preview: URL?
     @State private var image: CGImage?
     @State private var details = false
@@ -222,13 +225,25 @@ struct AttachmentBubble: View {
             if let image {
                 photoBubble(image)
             } else {
+                #if os(iOS)
+                Label {
+                    Text(verbatim: record.info.name).font(.headline).lineLimit(2)
+                } icon: {
+                    Image(systemName: isImage ? "photo" : "doc.fill").foregroundStyle(palette.ink)
+                        .frame(width: 36, height: 36).background(palette.fill, in: RoundedRectangle(cornerRadius: 10))
+                }
+                #else
                 Label { Text(verbatim: record.info.name).lineLimit(2) } icon: { Image(systemName: isImage ? "photo" : "doc") }
+                #endif
                 ViewThatFits(in: .horizontal) {
                     HStack { Text(status); Text(size) }
                     VStack(alignment: .leading) { Text(status); Text(size) }
                 }.font(.caption).foregroundStyle(.secondary)
                 if !complete && !["canceled", "failed"].contains(record.state) {
                     ProgressView(value: Double(record.offset), total: Double(max(1, record.info.size)))
+                        #if os(iOS)
+                        .tint(palette.fill)
+                        #endif
                     Text("\(ByteCountFormatter.string(fromByteCount: Int64(record.offset), countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: Int64(record.info.size), countStyle: .file))").font(.caption.monospacedDigit())
                 }
                 HStack {
@@ -254,7 +269,18 @@ struct AttachmentBubble: View {
         }
         .padding(image == nil ? 12 : 0)
         .background {
+            #if os(iOS)
+            if image == nil {
+                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(palette.received)
+                    .overlay {
+                        if record.outgoing {
+                            RoundedRectangle(cornerRadius: 18).strokeBorder(palette.fill, lineWidth: 1.5)
+                        }
+                    }
+            }
+            #else
             if image == nil { RoundedRectangle(cornerRadius: 12).fill(.quaternary) }
+            #endif
         }
         .frame(maxWidth: 420, alignment: record.outgoing ? .trailing : .leading)
         .onChange(of: visibleToRead, initial: true) { _, visible in visibilityChanged(visible) }
@@ -335,8 +361,14 @@ struct ReceiveFolderSettings: View {
     @State private var selecting = false
     var body: some View {
         Section("Files") {
+            #if os(iOS)
+            Button { selecting = true } label: {
+                Label { Text("Choose receive folder") } icon: { SettingGlyph(symbol: "folder") }
+            }.disabled(model.busy)
+            #else
             Button("Choose receive folder", systemImage: "folder") { selecting = true }
                 .disabled(model.busy)
+            #endif
             Text(model.receiveFolderName).font(.caption).foregroundStyle(.secondary)
         }
         .fileImporter(isPresented: $selecting, allowedContentTypes: [.folder]) { result in

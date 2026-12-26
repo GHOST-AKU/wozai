@@ -20,6 +20,7 @@ struct PublicMeshView: View {
     #if os(macOS)
     @State private var consent = false
     #else
+    @Environment(\.palette) private var palette
     @State private var emoji = false
     @FocusState private var composerFocused: Bool
     #endif
@@ -44,6 +45,7 @@ struct PublicMeshView: View {
             if model.failed || model.sendFailed || !model.coreAvailable ||
                model.radioCode == "ble_permission_denied" || model.radioCode == "ble_unavailable" {
                 HStack {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     Text(verbatim: model.status)
                     Spacer(minLength: 8)
                     if model.failed { Button("Try again") { model.resume() } }
@@ -51,6 +53,17 @@ struct PublicMeshView: View {
                 .font(.subheadline)
                 .frame(maxWidth: 760)
                 .padding(.horizontal, 16).padding(.vertical, 8)
+            } else {
+                HStack(spacing: 12) {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.headline).foregroundStyle(palette.ink)
+                        .frame(width: 38, height: 38).background(palette.fill, in: Circle())
+                        .accessibilityHidden(true)
+                    networkStatus.labelStyle(.titleOnly)
+                    Spacer(minLength: 0)
+                }
+                .padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                .frame(maxWidth: 760).padding(.horizontal, 16).padding(.vertical, 6)
             }
             #else
             ViewThatFits(in: .horizontal) {
@@ -70,6 +83,7 @@ struct PublicMeshView: View {
             }
         }
         #if os(iOS)
+        .background(palette.paper)
         .modifier(MobileChatInput(draft: Binding(get: { model.draft }, set: { model.draft = $0 }), showsEmoji: $emoji) { composer })
         .onChange(of: composerFocused) { _, focused in
             if focused { emoji = false }
@@ -212,7 +226,15 @@ struct PublicMeshView: View {
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .frame(minHeight: 44)
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22))
+                    #if os(iOS)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(composerFocused ? palette.tint : Color(uiColor: .separator),
+                                          lineWidth: composerFocused ? 1.5 : 0.5)
+                    }
+                    #else
                     .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary) }
+                    #endif
                     #if os(iOS)
                     .focused($composerFocused)
                     .accessibilityHint(model.running ? Text("Composes a public message") : Text(verbatim: model.status))
@@ -220,8 +242,12 @@ struct PublicMeshView: View {
                     .accessibilityHint(model.running ? Text("Composes a public message") : Text("Start public reception before sending."))
                     #endif
                 Button { model.send(composed, clearingDraft: model.draft) } label: {
+                    #if os(iOS)
+                    MobileSendSymbol(title: "Send")
+                    #else
                     Label("Send", systemImage: "arrow.up.circle.fill").labelStyle(.iconOnly).font(.system(size: 30))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
+                    #endif
                 }.buttonStyle(.borderless).disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.canSend(composed))
             }
         }
@@ -287,11 +313,20 @@ struct PublicMeshView: View {
                     { proxy.scrollTo(target, anchor: .center) }
                 })
                 Text(message.time, format: .dateTime.hour().minute())
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption2)
+                    #if os(iOS)
+                    .foregroundStyle(message.own ? palette.ink : Color.secondary)
+                    #else
+                    .foregroundStyle(.secondary)
+                    #endif
             }
+            #if os(iOS)
+            .modifier(MessageSurface(outgoing: message.own))
+            #else
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(message.own ? accent.opacity(0.14) : Color.secondary.opacity(0.10),
                         in: RoundedRectangle(cornerRadius: 16))
+            #endif
             .modifier(TextMessageMenu(text: message.body, canReply: !model.isSending, canReact: model.running && !model.isSending,
                 reply: { quote in
                     replyID = message.id
