@@ -36,7 +36,7 @@ private data class LicenseDocument(val title: String, val path: String)
 
 private val projectLicenses = listOf(
     LicenseDocument("WoZai · AGPL-3.0-only", "mesh-notices/LICENSE"),
-    LicenseDocument("AndroidX, Compose, Material 3 & Kotlin · Apache-2.0", "open-source/Apache-2.0.txt"),
+    LicenseDocument("AndroidX, CameraX, Compose, Material 3, Kotlin, Coil & Okio · Apache-2.0", "open-source/Apache-2.0.txt"),
     LicenseDocument("Google Material Icons · Apache-2.0", "open-source/material-icons-LICENSE.txt"),
     LicenseDocument("ZXing · Apache-2.0", "open-source/zxing-Apache-2.0.txt"),
     LicenseDocument("Noise Java · MIT", "open-source/noise-java-MIT.txt"),

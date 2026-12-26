@@ -49,7 +49,7 @@ class NextAttachmentReviewActivity : NextToolActivity() {
             return
         }
         selected.addAll(initial)
-        thumbnails = SelectionThumbnails(contentResolver)
+        thumbnails = SelectionThumbnails(applicationContext)
         setToolContent {
             LaunchedEffect(Unit) {
                 details = withContext(Dispatchers.IO) {

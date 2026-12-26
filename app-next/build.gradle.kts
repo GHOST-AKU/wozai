@@ -18,7 +18,10 @@ val sharedJava by tasks.registering(Sync::class) {
         // All screen entry points belong to the Compose app. Keep the frozen UI out of both compilers.
         exclude(
             "dev/ghost/nearbyim/*Activity.java", "**/AdaptiveScaffold.java", "**/AdaptiveReconnectActions.java",
-            "**/AvatarCropView.java", "**/AvatarView.java", "**/AndroidAvatars.java"
+            "**/AvatarCropView.java", "**/AvatarView.java", "**/AndroidAvatars.java",
+            "**/AvatarImages.java", "**/PhotoDecoder.java", "**/SelectionThumbnails.java",
+            "**/QrCameraFocus.java", "**/QrCameraPreview.java", "**/QrFocusPoint.java",
+            "**/QrPreviewGeometry.java", "**/verification/QrCodes.java", "**/core/ImageOrientation.java"
         )
     }
     from(rootProject.file("third_party/noise-java/src"))
@@ -131,6 +134,12 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("com.google.zxing:core:3.5.3")
+    val cameraVersion = "1.5.3"
+    implementation("androidx.camera:camera-camera2:$cameraVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraVersion")
+    implementation("androidx.camera:camera-compose:$cameraVersion")
+    implementation("androidx.exifinterface:exifinterface:1.4.1")
+    implementation("io.coil-kt.coil3:coil-core:3.3.0")
     implementation("androidx.window:window:1.5.1")
     implementation("androidx.window:window-java:1.5.1")
     implementation("androidx.core:core:1.16.0")

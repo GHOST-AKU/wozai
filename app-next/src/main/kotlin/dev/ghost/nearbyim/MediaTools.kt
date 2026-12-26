@@ -147,7 +147,7 @@ class AvatarActivity : NextToolActivity() {
             if (store == null) return@LaunchedEffect
             bitmap=null; busy=true; error=null
             try {
-                bitmap=withContext(Dispatchers.IO) { AvatarImages.decode(contentResolver,uri) }
+                bitmap=runInterruptible(Dispatchers.IO) { AvatarImages.decode(contentResolver,uri) }
                 busy=false
             } catch (e: CancellationException) { throw e } catch (_: Exception) { failure() }
               catch (_: OutOfMemoryError) { failure() }
@@ -192,7 +192,7 @@ class AvatarActivity : NextToolActivity() {
                         if (!busy) scope.launch {
                             busy=true; error=null
                             try {
-                                preview=withContext(Dispatchers.Default) {
+                                preview=runInterruptible(Dispatchers.Default) {
                                     val png=AvatarImages.encodeCrop(image,square)
                                     png to AvatarImages.preview(png)
                                 }
@@ -257,7 +257,7 @@ class PhotoActivity : NextToolActivity() {
             } catch (_: Exception) { notifyUser("attachmentFailed") }
         }
         LaunchedEffect(uri) {
-            try { image=withContext(Dispatchers.IO) { PhotoDecoder.decode(contentResolver,uri,2048) } }
+            try { image=runInterruptible(Dispatchers.IO) { PhotoDecoder.decode(contentResolver,uri,2048) } }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { failed=true }
             catch (_: OutOfMemoryError) { failed=true }

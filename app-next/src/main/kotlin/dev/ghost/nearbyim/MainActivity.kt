@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
     private var selection: AttachmentSelectionSession? = null
     private var selectionUris: ArrayList<Uri>? = null
     private var selectionConfirmed = false
-    private val attachmentThumbnails = lazy { SelectionThumbnails(contentResolver, 512) }
+    private val attachmentThumbnails = lazy { SelectionThumbnails(applicationContext, 512) }
     private var retryRecordId: String? = null
     private var routePermissionPending = false
     private var pickAfterRoute: Boolean? = null
