@@ -17,7 +17,7 @@ val sharedJava by tasks.registering(Sync::class) {
     from(rootProject.file("app/src/main/java")) {
         // All screen entry points belong to the Compose app. Keep the frozen UI out of both compilers.
         exclude(
-            "**/*Activity.java", "**/AdaptiveScaffold.java", "**/AdaptiveReconnectActions.java",
+            "dev/ghost/nearbyim/*Activity.java", "**/AdaptiveScaffold.java", "**/AdaptiveReconnectActions.java",
             "**/AvatarCropView.java", "**/AvatarView.java", "**/AndroidAvatars.java"
         )
     }
